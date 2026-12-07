@@ -1,8 +1,8 @@
 # woohey-mindmap
 
 A keyboard-first mind map that edits your Markdown file **in place**.
-Headings and list items become nodes; every edit writes back to the same `.md` file and leaves
-everything outside the edited span byte-for-byte unchanged (BOM, CRLF/mixed line endings, tabs,
+Headings and list items become nodes; every edit writes back to the same `.md` file, and map edits
+leave everything outside the edited span byte-for-byte unchanged (BOM, CRLF line endings, tabs,
 reference links, code blocks).
 
 [한국어](README.ko.md)
@@ -19,7 +19,8 @@ reference links, code blocks).
 ## Features
 
 - **Markdown is the source of truth.** The map is a view of your `.md` file. A safety check
-  re-parses every edit and refuses it if anything outside the edited range would change.
+  re-parses every map edit and refuses it if anything outside the edited range would change.
+  Typing directly in the outline is plain text editing and skips this check.
 - **Keyboard editing** — `Tab` child, `Enter` sibling, `⌘Enter` insert parent, `⌥↑↓` reorder,
   `⌥←→` outdent/indent, `Space`/`F2` edit title, `⌥.` fold, `⇧↑↓` select a range of siblings,
   `⌘C`/`⌘X`/`⌘V` subtrees, `⌘Z`/`⇧⌘Z` undo/redo. `⌘/` shows all shortcuts (`Ctrl` on Windows/Android).
@@ -75,6 +76,8 @@ test/fixtures/                Sample Markdown documents used by the tests
 
 ## Known limitations
 
+- Only UTF-8 files open. Files using lone CR line endings are refused, and files mixing LF and
+  CRLF are converted to one style after you confirm.
 - Keys pressed within the first frame (about 16 ms) after a dialog opens can still reach the
   title being edited behind it.
 - Only one window/tab of the app can be active at a time.
