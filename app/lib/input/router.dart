@@ -1,0 +1,641 @@
+// 입력 라우터: 맵의 키·포인터를 앱이 먼저 받는다.
+// 탐색은 MapController(화면 방향), 데이터 변경은 cmd.*, 제목 입력은 EditSession.
+//
+// 키 흐름:
+//   맵 Focus(onMapKey, 입력란의 조상) → 앱 루트 Focus(onGlobalKey, 조정자가 단다) → WidgetsApp 기본 단축키 → 플랫폼(입력기·입력란)
+//   handled = 처리하고 멈춤, ignored = 다음으로, skipRemainingHandlers = 앱 단축키는 건너뛰고 플랫폼으로.
+//
+// 클립보드: ⌘C·⌘X·⌘V 키를 맵 선택 상태에서 받아 MapClipboard(기본 Flutter Clipboard)로.
+//   응답은 비동기라 그동안 문서·선택·입력 상태가 바뀌었으면 뒤따르는 삭제·붙여넣기를 하지 않는다.
+// 웹 붙여넣기: 브라우저는 사용자 붙여넣기 동작 안에서만 클립보드를 넘긴다(navigator.clipboard.readText는 권한 창).
+//   → ⌘V를 skipRemainingHandlers로 브라우저에 넘기고, 트리 붙여넣기는 실제 DOM paste 이벤트(clipboardData)에서 그 순간 선택에
+//   한다(onBrowserPaste — 메뉴 붙여넣기도 같은 경로). 가상 루트(입력란 없음)도 같은 경로.
+// 웹 복사·잘라내기: ⌘C·⌘X 키는 위 키 경로, 브라우저 메뉴의 복사·잘라내기는 DOM copy·cut 이벤트(onBrowserCopy).
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:mindmap_core/commands.dart' as cmd;
+import 'package:mindmap_core/mindmap_core.dart' hide Clip, Path, Range;
+
+import '../map/edit_session.dart';
+import '../map/map_view.dart';
+import '../map/title_render.dart';
+import 'web_events_stub.dart' if (dart.library.js_interop) 'web_events_web.dart' as web;
+
+/// 수정 키 = 맥·iOS는 ⌘, 그 밖은 Ctrl. 웹에서도 defaultTargetPlatform은 브라우저가 알려 준 OS(navigator.platform·userAgent)다
+bool appleKeys() => defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.iOS;
+
+enum TopBarEdge { first, last }
+
+abstract interface class RouterHost {
+  /// 세션이 없으면(첫 화면) null
+  Session? session();
+  MapController get view;
+  EditSession get edit;
+
+  /// 선택·범위·접힘만 바뀐 뒤 표시 갱신(투영 다시 하기는 fold일 때만)
+  void sync(bool scroll, [bool reproject = false]);
+  void toast(String msg);
+  void toTopBar(TopBarEdge which);
+  void toggleLayout();
+  void help();
+
+  /// 성능 측정: 키 입력 시각
+  void mark(String label);
+  void toOutline(); // F6
+  void openNote(); // ⌥Enter
+  void toggleOutline(); // ⌘\
+
+  /// 포커스가 아웃라인·메모 안(그곳에서는 전역 키 중 ⌘\·⌘/만)
+  bool inPanel();
+
+  /// 아웃라인·메모에서 한글 조합 중·파일 전환 잠금(맵 명령 금지)
+  bool busy();
+
+  /// 아웃라인에서 미뤄 둔 커서→선택 동기를 지금(맵이 선택을 쓰기 직전)
+  void flush();
+  void save();
+  void saveAs();
+  void openFile();
+
+  /// 대화상자·메뉴가 열려 있다 — 전역 키를 받지 않는다
+  bool modalOpen();
+
+  /// 맵에 키보드 포커스(focusMap): 빈 곳 클릭을 뗀 뒤
+  void focusMap();
+
+  /// 제목 속 링크 ⌘클릭(safeHref 통과한 주소만). 웹은 window.open(url, '_blank', 'noopener')
+  void openLink(String url);
+
+  /// 터치 길게 누르기 메뉴를 연다(선택 노드 대상)
+  void touchMenu();
+
+  /// 길게 누르기 「링크 열기」: 링크가 여럿이면 고르기 목록(글, 주소)
+  void linkChooser(List<(String, String)> links);
+}
+
+/// 터치 도구줄·길게 누르기 메뉴: 선택 상태 동작. 각각 같은 키의 경로로 간다
+enum TouchAct { child, sibling, edit, note, up, down, left, right, delete, undo, redo, parent, fold, copy, cut, paste, range, link }
+
+/// 터치 도구줄 — 제목 편집 중 동작: 확정(Enter)·취소(Esc)·줄바꿈(⇧Enter)·확정 후 자식(Tab)
+enum TouchEdit { commit, cancel, newline, commitChild }
+
+/// 맵 선택 상태 클립보드(text/plain). 테스트는 가짜로 바꾼다
+abstract interface class MapClipboard {
+  Future<String?> read();
+  Future<void> write(String text);
+}
+
+class SystemMapClipboard implements MapClipboard {
+  const SystemMapClipboard();
+  @override
+  Future<String?> read() async => (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+  @override
+  Future<void> write(String text) => Clipboard.setData(ClipboardData(text: text));
+}
+
+const _copyFailed = '이 노드를 복사하지 못했습니다.';
+final _arrows = {
+  LogicalKeyboardKey.arrowUp: NavKey.up,
+  LogicalKeyboardKey.arrowDown: NavKey.down,
+  LogicalKeyboardKey.arrowLeft: NavKey.left,
+  LogicalKeyboardKey.arrowRight: NavKey.right,
+};
+bool _isEnter(LogicalKeyboardKey k) => k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+
+class InputRouter {
+  final RouterHost h;
+  final bool apple;
+  final MapClipboard clipboard;
+
+  /// 웹이면 ⌘V를 브라우저 붙여넣기로(armed 입력란 경유). 테스트에서 바꿀 수 있다
+  final bool browserPaste;
+
+  /// 맵 컨테이너: 입력란의 조상. 가상 루트처럼 입력란을 걸 수 없으면 이것이 포커스를 갖는다
+  final FocusNode mapFocus = FocusNode(debugLabel: 'map');
+  bool _emptyDown = false;
+
+  /// 터치 범위 선택 모드: 노드 탭이 ⇧클릭(같은 부모의 형제까지 범위). 길게 누르기 메뉴·도구줄 「범위 끝」으로 끈다
+  bool rangeMode = false;
+
+  InputRouter(this.h, {bool? apple, MapClipboard? clipboard, bool? browserPaste})
+    : apple = apple ?? appleKeys(),
+      clipboard = clipboard ?? const SystemMapClipboard(),
+      browserPaste = browserPaste ?? kIsWeb {
+    if (this.browserPaste) {
+      web.onPaste(onBrowserPaste);
+      web.onCopyCut(onBrowserCopy);
+    }
+  }
+
+  void dispose() => mapFocus.dispose();
+
+  Session get _s => h.session()!;
+  HardwareKeyboard get _kb => HardwareKeyboard.instance;
+  bool get _mod => apple ? _kb.isMetaPressed : _kb.isControlPressed;
+
+  /// ⌘S·⌘O(⇧ 포함): 어디서든(제목 입력·아웃라인·메모 안에서도) 전역 키로 간다
+  bool _isFileKey(KeyEvent e) =>
+      _mod && !_kb.isAltPressed && (e.logicalKey == LogicalKeyboardKey.keyS || e.logicalKey == LogicalKeyboardKey.keyO);
+  bool _isHelpKey(KeyEvent e) => _mod && !_kb.isAltPressed && e.logicalKey == LogicalKeyboardKey.slash;
+
+  /// 맵이 키 입력 대상이고 제목 편집 중이 아닌가
+  bool _mapActive() => mapFocus.hasFocus && !h.edit.editing;
+
+  /// 명령 결과를 반영한다. 원문이 바뀌었으면(거부가 아니면) 참
+  bool _run(cmd.CmdResult r) {
+    if (r is cmd.CmdFail) h.toast(r.userMessage);
+    h.sync(true);
+    return r is! cmd.CmdFail;
+  }
+
+  /// 범위 모드를 켜거나 끌 때마다 늘린다 — 늦게 끝난 잘라내기가 다른(새) 범위 모드를 끄지 않게
+  int _rangeEpoch = 0;
+
+  /// 범위 모드에서 지우거나 잘라내면 모드를 끝낸다(실제로 지워졌을 때만)
+  void _endRange() {
+    if (!rangeMode) return;
+    rangeMode = false;
+    _rangeEpoch++;
+    h.sync(false);
+  }
+
+  // ---------- 키 ----------
+  /// 맵 Focus의 onKeyEvent
+  KeyEventResult onMapKey(FocusNode node, KeyEvent e) {
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    final edit = h.edit;
+    if (h.session() == null || _isFileKey(e)) return KeyEventResult.ignored; // 전역 처리로(입력란 안이어도)
+    if (edit.editing) {
+      // 제목 편집 중 ⌘/: 초안을 확정하지 않고 도움말(닫으면 같은 편집으로). 한글 조합 중에는 무시
+      if (_isHelpKey(e)) {
+        if (!edit.composing && !h.modalOpen()) h.help();
+        return KeyEventResult.handled;
+      }
+      if (_isEnter(e.logicalKey) && !_kb.isShiftPressed && e is! KeyRepeatEvent && !edit.composing) h.mark('commit');
+      return edit.onKeyDown(e);
+    }
+    // 대화상자·메뉴가 열려 있으면 맵 키 없음. 포커스를 가져가지 않는 터치 메뉴가 열린 동안 armed 입력란에 글자도 안 들어가게 handled
+    if (h.modalOpen()) return KeyEventResult.handled;
+    // armed 입력란의 한글 조합은 입력란이 받는다(첫 글자 = 제목 새로 쓰기). 조합을 끝낸 키를 누르고 있는 동안·
+    // Enter·Tab 길게 누르기(반복)는 명령이 아니다(확정 직후 빈 형제 입력란이 열리지 않게)
+    final sw = edit.swallow(e);
+    if (sw != null) return sw;
+    if (h.busy()) return KeyEventResult.ignored; // 아웃라인·메모 조합 중 맵 명령 금지
+    return _mapKey(e);
+  }
+
+  /// 선택 상태 키
+  KeyEventResult _mapKey(KeyEvent e) {
+    const done = KeyEventResult.handled;
+    final s = _s;
+    final mod = _mod, alt = _kb.isAltPressed, shift = _kb.isShiftPressed;
+    final key = e.logicalKey;
+    final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
+    final arrow = _arrows[key];
+    if (arrow != null && !mod) {
+      h.mark(
+        alt
+            ? 'move'
+            : shift
+            ? 'range'
+            : 'nav',
+      );
+      if (alt) {
+        _structure(arrow, range);
+        return done;
+      }
+      if (shift) {
+        if (arrow == NavKey.up || arrow == NavKey.down) {
+          final r = extendRange(s, arrow == NavKey.up ? -1 : 1);
+          if (r != null) s.setRange(r);
+          h.sync(true);
+        }
+        return done;
+      }
+      final id = h.view.nav(arrow);
+      if (id != null) {
+        s.select(id);
+      } else if (s.range != null) {
+        s.setRange(null);
+      }
+      h.sync(true);
+      return done;
+    }
+    if (mod && !alt) {
+      if (_isEnter(key)) {
+        h.mark('add');
+        h.edit.beginPending(PendingHow.parent); // ⌘Enter 부모 삽입(XMind)
+        return done;
+      }
+      if (key == LogicalKeyboardKey.keyC) {
+        _copy();
+        return done;
+      }
+      if (key == LogicalKeyboardKey.keyX) {
+        _cut();
+        return done;
+      }
+      if (key == LogicalKeyboardKey.keyV) return _paste();
+      return KeyEventResult.ignored; // ⌘Z·줌·레이아웃 등 전역 키는 onGlobalKey
+    }
+    if (key == LogicalKeyboardKey.tab) {
+      if (shift) {
+        h.toTopBar(TopBarEdge.last);
+        return done;
+      }
+      h.mark('add');
+      h.edit.beginPending(PendingHow.child);
+      return done;
+    }
+    if (key == LogicalKeyboardKey.f6) {
+      h.toOutline();
+      return done;
+    }
+    if (_isEnter(key)) {
+      final meta = _kb.isMetaPressed, ctrl = _kb.isControlPressed;
+      if (alt && !meta && !ctrl && !shift) {
+        h.openNote();
+        return done;
+      } // ⌥Enter 메모
+      if (alt || meta || ctrl) return done;
+      h.mark('add');
+      h.edit.beginPending(shift ? PendingHow.before : PendingHow.after);
+      return done;
+    }
+    if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.f2) {
+      if (!_canEdit()) return done;
+      h.edit.beginAppend();
+      return done;
+    }
+    if (key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace) {
+      if (e is KeyRepeatEvent) return done; // 길게 눌러도 삭제 1회
+      h.mark('delete');
+      _run(range != null ? cmd.removeRange(s, range) : cmd.remove(s, s.selection));
+      return done;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (s.range != null) {
+        s.setRange(null);
+        h.sync(false);
+        return done;
+      }
+      h.toTopBar(TopBarEdge.first);
+      return done;
+    }
+    // ⌥. 접기·펼치기(맥에서 ⌥.는 '≥' 글자라 물리 키로 본다)
+    if (alt && e.physicalKey == PhysicalKeyboardKey.period) {
+      if (!s.toggleFold(s.selection)) return done;
+      h.sync(true, true);
+      return done;
+    }
+    // 글자: 가상 루트(파일명)는 제목을 쓸 수 없다
+    final ch = e.character;
+    if (ch != null && ch.length == 1 && !alt && !_canEdit()) return done;
+    return KeyEventResult.ignored;
+  }
+
+  bool _canEdit() {
+    final s = _s;
+    final n = s.selectedNode;
+    if (n.virtual && !(s.untitled && s.text.trim().isEmpty)) {
+      h.toast(cmd.MSG.virtualRoot);
+      return false;
+    }
+    return true;
+  }
+
+  // ⌥↑↓ 순서, ⌥←→ 화면 방향 기준 꺼내기·넣기(왼쪽 가지는 반대)
+  void _structure(NavKey key, RangeSel? range) {
+    final s = _s;
+    final left = h.view.has(s.selection) && h.view.isLeft(s.selection);
+    final k = left && (key == NavKey.left || key == NavKey.right) ? (key == NavKey.left ? NavKey.right : NavKey.left) : key;
+    final r = range != null
+        ? switch (k) {
+            NavKey.up => cmd.moveRangeUp(s, range),
+            NavKey.down => cmd.moveRangeDown(s, range),
+            NavKey.left => cmd.outdentRange(s, range),
+            NavKey.right => cmd.indentRange(s, range),
+          }
+        : switch (k) {
+            NavKey.up => cmd.moveUp(s, s.selection),
+            NavKey.down => cmd.moveDown(s, s.selection),
+            NavKey.left => cmd.outdent(s, s.selection),
+            NavKey.right => cmd.indent(s, s.selection),
+          };
+    _run(r);
+  }
+
+  /// 앱 루트 Focus의 onKeyEvent(맵 밖 상단 바에서도): 실행 취소·레이아웃·줌·도움말·파일. 편집 세션 안의 ⌘Z는 입력란 몫
+  KeyEventResult onGlobalKey(KeyEvent e) {
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    final edit = h.edit;
+    final key = e.logicalKey;
+    if (_isFileKey(e)) {
+      // 기본 동작(브라우저 페이지 저장·열기)은 늘 막는다
+      if (e is KeyRepeatEvent || h.modalOpen() || edit.composing || h.busy()) return KeyEventResult.handled;
+      if (key == LogicalKeyboardKey.keyO) {
+        h.openFile();
+      } else if (h.session() != null) {
+        _kb.isShiftPressed ? h.saveAs() : h.save();
+      }
+      return KeyEventResult.handled;
+    }
+    final s = h.session();
+    if (s == null || h.modalOpen()) return KeyEventResult.ignored;
+    if (edit.editing || edit.composing || h.busy()) return KeyEventResult.ignored;
+    if (!_mod || _kb.isAltPressed) return KeyEventResult.ignored;
+    final slash = key == LogicalKeyboardKey.slash, backslash = key == LogicalKeyboardKey.backslash;
+    // 아웃라인·메모 안: ⌘Z는 그 편집기가, 그 밖 전역 키는 ⌘\·⌘/만
+    if (h.inPanel() && !(slash || backslash)) return KeyEventResult.ignored;
+    if (backslash) {
+      h.toggleOutline();
+    } else if (key == LogicalKeyboardKey.keyZ) {
+      final redo = _kb.isShiftPressed;
+      h.mark(redo ? 'redo' : 'undo');
+      if (redo ? cmd.redo(s) : cmd.undo(s)) h.sync(true);
+    } else if (key == LogicalKeyboardKey.keyL && _kb.isShiftPressed) {
+      h.toggleLayout();
+    } else if (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add || key == LogicalKeyboardKey.numpadAdd) {
+      h.view.zoom(0.1);
+    } else if (key == LogicalKeyboardKey.minus || key == LogicalKeyboardKey.numpadSubtract) {
+      h.view.zoom(-0.1);
+    } else if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) {
+      h.view.fit();
+    } else if (slash) {
+      h.help();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  // ---------- 포인터(MapView 콜백) ----------
+  /// 누름. true면 MapView가 빈 곳 드래그로 화면을 옮긴다
+  bool onPointerDown(MapPointer p) {
+    h.flush(); // 아웃라인 타이핑 직후 클릭: 그 커서 노드를 먼저 선택에 반영(이 클릭이 그 뒤에 선택을 바꾼다)
+    _emptyDown = false;
+    final edit = h.edit;
+    // 한글 조합 중(제목 입력란·아웃라인·메모)에는 맵 클릭을 받지 않는다: 미확정 글자를 확정하거나 같은 입력란을
+    // 다른 노드에 쓰지 않게, 아웃라인 조합 중 맵 명령이 끼지 않게
+    if (h.session() == null || edit.composing || h.busy()) return false;
+    if ((p.buttons & kSecondaryButton) != 0) return false; // 우클릭: 메뉴·박스 선택 없음
+    final id = p.nodeId;
+    if (id == null) {
+      // 빈 곳(확장 버튼 포함): 브라우저에서는 맵 컨테이너가 포커스를 가져가 입력란이 blur된다 → 같은 규칙으로 끝내고,
+      // 뗀 뒤 맵 입력 대상으로(onPointerUp)
+      if (edit.editing) edit.finish(FinishHow.blur);
+      _emptyDown = true;
+      return true;
+    }
+    if ((p.buttons & kPrimaryButton) == 0) return false;
+    if (edit.editing && !edit.finish(FinishHow.blur)) return false; // 진행 중 편집은 blur 규칙으로 종료(거부되면 그대로)
+    final s = _s;
+    h.mark('click');
+    final r = _kb.isShiftPressed || rangeMode ? rangeTo(s, id) : null;
+    if (r != null) {
+      s.setRange(r);
+    } else {
+      s.select(id);
+    }
+    h.sync(false);
+    final n = s.nodeOf(s.selection);
+    if (n != null && n.virtual && !(s.untitled && s.text.trim().isEmpty)) {
+      mapFocus.requestFocus();
+    } else {
+      edit.arm(true);
+    }
+    return false;
+  }
+
+  void onPointerUp(MapPointer p) {
+    if (!_emptyDown) return;
+    _emptyDown = false;
+    h.focusMap();
+  }
+
+  /// 움직이지 않은 클릭: 확장 버튼·링크
+  void onClick(MapPointer p) {
+    final edit = h.edit;
+    // 조합 중(제목 입력란·아웃라인·메모)에는 펼치기·링크 열기도 받지 않는다
+    if (h.session() == null || edit.composing || h.busy()) return;
+    final ex = p.expander;
+    if (ex != null) {
+      // 편집 중이면 먼저 확정(blur 규칙). 거부되면 접지 않는다(편집 대상이 숨거나 입력이 다른 노드에 붙지 않게)
+      if (edit.editing && !edit.finish(FinishHow.blur)) return;
+      if (ex != pendingId && _s.toggleFold(ex)) h.sync(false, true);
+      return;
+    }
+    // 제목 속 링크: 클릭은 선택, ⌘클릭만 연다(http·https·mailto)
+    final link = p.link;
+    if (link == null || !_mod) return;
+    openHref(link);
+  }
+
+  /// 제목 속 링크 주소를 연다: safeHref를 통과한 주소만(⌘클릭·터치 「링크 열기」 같은 규칙)
+  void openHref(String link) {
+    final url = safeHref(link);
+    if (url != null) {
+      h.openLink(url);
+    } else {
+      h.toast('이 링크는 열 수 없습니다. http·https·mailto 주소만 엽니다.');
+    }
+  }
+
+  void onDoubleClick(MapPointer p) {
+    final id = p.nodeId;
+    if (id == null) return;
+    // 앞의 누름이 편집을 끝내지 못했으면(거부·조합 중) 그 입력을 그대로 둔다. 아웃라인·메모 조합 중에도 편집 시작 안 함
+    final edit = h.edit;
+    if (h.session() == null || edit.editing || edit.composing || h.busy()) return;
+    _s.select(id);
+    h.sync(false);
+    if (_canEdit()) edit.beginAppend();
+  }
+
+  /// 터치 길게 누르기: 누름(onPointerDown)이 그 노드를 선택(범위 모드면 범위 끝으로)한 뒤에만 메뉴
+  void onLongPress(MapPointer p) {
+    final s = h.session(), edit = h.edit;
+    if (s == null || p.nodeId == null || s.selection != p.nodeId || edit.editing || edit.composing || h.busy() || h.modalOpen()) return;
+    h.touchMenu();
+  }
+
+  /// 터치 도구줄·메뉴의 선택 상태 동작: 키와 같은 명령·거부 알림(루트 삭제 등). 편집·조합 중·대화상자·잠금이면 무시
+  void touch(TouchAct a) {
+    final s = h.session(), edit = h.edit;
+    if (s == null || edit.editing || edit.composing || h.modalOpen() || h.busy()) return;
+    h.flush(); // 아웃라인 타이핑 직후라도 커서 노드 기준으로(+ 버튼과 같다)
+    final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
+    switch (a) {
+      case TouchAct.child:
+        edit.beginPending(PendingHow.child); // Tab
+      case TouchAct.sibling:
+        edit.beginPending(PendingHow.after); // Enter(루트면 자식)
+      case TouchAct.parent:
+        edit.beginPending(PendingHow.parent); // ⌘Enter(범위면 범위째)
+      case TouchAct.edit:
+        if (_canEdit()) edit.beginAppend(); // Space·F2
+      case TouchAct.note:
+        h.openNote(); // ⌥Enter
+      case TouchAct.up:
+        _structure(NavKey.up, range); // ⌥↑
+      case TouchAct.down:
+        _structure(NavKey.down, range);
+      case TouchAct.left:
+        _structure(NavKey.left, range); // ⌥← 화면 방향(왼쪽 가지는 반대)
+      case TouchAct.right:
+        _structure(NavKey.right, range);
+      case TouchAct.delete:
+        // 지우면 범위 모드 끝(연달아 누른 삭제가 다음 노드를 범위처럼 지우지 않게). 거부(루트 등)면 그대로
+        if (_run(range != null ? cmd.removeRange(s, range) : cmd.remove(s, s.selection))) _endRange(); // Delete
+      case TouchAct.undo:
+        if (cmd.undo(s)) h.sync(true); // ⌘Z
+      case TouchAct.redo:
+        if (cmd.redo(s)) h.sync(true); // ⇧⌘Z
+      case TouchAct.fold:
+        if (s.toggleFold(s.selection)) h.sync(true, true); // ⌥.
+      case TouchAct.copy:
+        _copy();
+      case TouchAct.cut:
+        // 범위 모드에서 시작한 잘라내기가 실제로 지웠을 때만, 그 범위 모드가 그대로면 끝
+        final epoch = rangeMode ? _rangeEpoch : null;
+        _cut(() {
+          if (epoch == _rangeEpoch) _endRange();
+        });
+      case TouchAct.paste:
+        _paste();
+      case TouchAct.range:
+        rangeMode = !rangeMode;
+        _rangeEpoch++;
+        if (rangeMode) h.toast('범위 선택: 같은 부모의 형제를 탭하면 범위가 늘어납니다.');
+        h.sync(false);
+      case TouchAct.link:
+        // 하드웨어는 ⌘클릭(onClick). 터치는 링크 하나면 바로, 여럿이면 고르기
+        final links = titleLinks(s.selectedNode);
+        if (links.length == 1) {
+          openHref(links.single.$2);
+        } else if (links.length > 1) {
+          h.linkChooser(links);
+        }
+    }
+  }
+
+  /// 터치 도구줄의 편집 중 동작
+  void touchEdit(TouchEdit a) {
+    final edit = h.edit;
+    if (h.session() == null || !edit.editing || h.modalOpen()) return;
+    switch (a) {
+      case TouchEdit.commit:
+        edit.endComposing(); // 외장 Shift를 누르고 있어도 줄바꿈이 아니라 확정(⇧Enter 특례는 입력기 완료 동작만)
+        edit.finish(FinishHow.enter);
+      case TouchEdit.cancel:
+        edit.cancel();
+      case TouchEdit.newline:
+        edit.newline();
+      case TouchEdit.commitChild:
+        edit.endComposing();
+        edit.finish(FinishHow.tab);
+    }
+  }
+
+  /// + 버튼(AddHandles 콜백): Tab·Enter와 같은 pending 경로
+  void addFromHandle(PendingHow how) {
+    if (h.busy()) return; // 아웃라인·메모 조합 중 맵 명령 금지
+    h.flush(); // 아웃라인 타이핑 직후라도 커서 노드 기준으로
+    final edit = h.edit;
+    if (edit.editing && !edit.finish(FinishHow.blur)) return;
+    edit.beginPending(how);
+  }
+
+  // ---------- 클립보드: 맵 선택 상태에서만. 편집 중이면 입력란 기본 ----------
+  String? _copyText() {
+    final s = _s;
+    final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
+    try {
+      return range != null ? cmd.copyRange(s, range) : cmd.copy(s, s.selection);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 선택(범위면 범위째)을 클립보드에
+  void _copy() {
+    if (!_mapActive() || h.busy()) return;
+    final t = _copyText();
+    if (t == null) return h.toast(_copyFailed);
+    clipboard.write(t).catchError((Object _) => h.toast(_copyFailed));
+  }
+
+  /// 지금 상태(세션·원문 rev·선택·범위)를 기억하고, 비동기 클립보드 응답 뒤 그대로이며 맵 선택 상태인지 확인하는 함수
+  bool Function() _unchanged() {
+    final s = _s, rev = s.rev, id = s.selection, range = s.range;
+    return () =>
+        h.session() == s && s.rev == rev && s.selection == id && s.range == range && _mapActive() && !h.edit.composing && !h.busy() && !h.modalOpen();
+  }
+
+  // 잘라내기 = 복사 + 삭제(실행 취소 1회). 클립보드에 넣지 못했으면 지우지 않는다. 기다리는 동안 상태가 바뀌었으면 지우지 않는다(복사는 됨)
+  void _cut([VoidCallback? removed]) {
+    if (!_mapActive() || h.busy()) return;
+    final t = _copyText();
+    if (t == null) return h.toast(_copyFailed);
+    final s = _s;
+    final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
+    final id = s.selection;
+    final same = _unchanged();
+    clipboard.write(t).then((_) {
+      if (!same()) return;
+      h.mark('delete');
+      if (_run(range != null ? cmd.removeRange(s, range) : cmd.remove(s, id))) removed?.call();
+    }, onError: (Object _) => h.toast(_copyFailed));
+  }
+
+  KeyEventResult _paste() {
+    if (!_mapActive() || h.busy()) return KeyEventResult.handled;
+    // 웹: 입력란(armed)이든 가상 루트(맵 컨테이너)든 브라우저 paste 이벤트로 → onBrowserPaste(Clipboard API 권한 창 없음)
+    if (browserPaste) return KeyEventResult.skipRemainingHandlers;
+    final s = _s;
+    final id = s.selection;
+    final same = _unchanged();
+    void into(String? t) {
+      if (same()) _pasteInto(s, id, t ?? '');
+    }
+
+    clipboard.read().then(into, onError: (Object _) => into(''));
+    return KeyEventResult.handled;
+  }
+
+  /// 웹 DOM paste 이벤트: 맵 선택 상태면 그 순간 선택에 붙이고 true(브라우저 기본 붙여넣기를 막는다).
+  /// 편집 중·아웃라인·메모·대화상자면 false(포커스된 입력란 기본 동작)
+  bool onBrowserPaste(String text) {
+    if (!_clipActive()) return false;
+    _pasteInto(_s, _s.selection, text);
+    return true;
+  }
+
+  /// DOM 클립보드 이벤트를 맵이 받을 때: 키와 같은 조건(맵 선택 상태·조합 아님·대화상자 없음·잠금 없음)
+  bool _clipActive() => h.session() != null && _mapActive() && !h.edit.composing && !h.busy() && !h.modalOpen();
+
+  /// 웹 DOM copy·cut 이벤트(브라우저 메뉴의 복사·잘라내기). 맵 선택 상태가 아니면 false(브라우저 기본 동작).
+  /// 맞으면 true(기본 동작을 막는다): setData로 하위 트리 원문을 넣고, cut은 넣었을 때만 지운다(실행 취소 1회).
+  /// ⌘C·⌘X 키는 _mapKey가 처리해 keydown 기본 동작이 막히므로 이 이벤트가 따로 오지 않는다(중복 없음)
+  bool onBrowserCopy(bool cut, bool Function(String text) setData) {
+    if (!_clipActive()) return false;
+    final t = _copyText();
+    if (t == null || !setData(t)) {
+      h.toast(_copyFailed);
+      return true;
+    }
+    if (!cut) return true;
+    final s = _s;
+    final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
+    h.mark('delete');
+    _run(range != null ? cmd.removeRange(s, range) : cmd.remove(s, s.selection));
+    return true;
+  }
+
+  void _pasteInto(Session s, String id, String text) {
+    h.mark('paste');
+    _run(cmd.paste(s, id, text));
+  }
+}

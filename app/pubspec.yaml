@@ -1,0 +1,40 @@
+name: woohey_mindmap
+description: "woohey-mindmap — 마크다운 원본 마인드맵(웹·macOS·Windows·iOS·Android)"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.1
+
+dependencies:
+  file_selector: ^1.1.0
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  mindmap_core:
+    path: packages/mindmap_core
+  path_provider: ^2.1.6
+  url_launcher: ^6.3.3
+  web: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  url_launcher_platform_interface: ^2.3.2
+
+flutter:
+  uses-material-design: true
+  # 웹 동봉 글꼴(lib/ui/fonts.dart) — Noto Sans KR·Noto Sans Symbols 하위 집합, OFL(assets/fonts/OFL.txt)
+  fonts:
+    - family: NotoSansKR
+      fonts:
+        - asset: assets/fonts/NotoSansKR-Regular.ttf
+        - asset: assets/fonts/NotoSansKR-Bold.ttf
+          weight: 700
+    - family: NotoSansSymbols2UI
+      fonts:
+        - asset: assets/fonts/NotoSansSymbols2-UI.ttf
+    - family: NotoSansSymbolsUI
+      fonts:
+        - asset: assets/fonts/NotoSansSymbols-UI.ttf
