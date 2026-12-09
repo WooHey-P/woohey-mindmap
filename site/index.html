@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ko" data-lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>woohey-mindmap — 마크다운 파일을 그대로 펼치는 마인드맵</title>
+<meta name="description" content="내 .md 파일을 열어 단축키로 마인드맵을 키우세요. 저장은 같은 파일에 하고, 맵에서 고치지 않은 부분은 그대로 둡니다. 무료 · 오픈소스(MIT).">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js')</script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main"><span lang="ko">본문으로 건너뛰기</span><span lang="en">Skip to content</span></a>
+
+<header class="wrap nav">
+  <a class="brand" href="./" aria-label="woohey-mindmap">
+    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 11c4 0 4-6 8-6M6 11c4 0 4 6 8 6"/></g><circle cx="5" cy="11" r="3" fill="var(--color-accent)"/><circle cx="17" cy="5" r="2.5" fill="currentColor"/><circle cx="17" cy="17" r="2.5" fill="currentColor"/></svg>
+    woohey-mindmap
+  </a>
+  <div class="nav__end">
+    <div class="langs" role="group" aria-label="Language">
+      <button type="button" data-set="ko" aria-pressed="true" aria-label="KO 한국어">KO</button>
+      <button type="button" data-set="en" aria-pressed="false" aria-label="EN English">EN</button>
+    </div>
+    <a class="gh" href="https://github.com/WooHey-P/woohey-mindmap">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main">
+  <!-- 2 · 첫 화면 -->
+  <section class="wrap hero">
+    <h1><span lang="ko">마크다운 파일을 그대로 펼치는 마인드맵</span><span lang="en">A mind map that edits your Markdown file in place</span></h1>
+    <p class="hero__sub">
+      <span lang="ko">내 <code>.md</code> 파일을 열어 단축키로 마인드맵을 키우세요. 저장은 같은 파일에 하고, 맵에서 고치지 않은 부분은 그대로 둡니다.</span>
+      <span lang="en">Open a <code>.md</code> file and build your mind map with keyboard shortcuts. Changes are saved to the same file, and what you didn’t edit stays as it was.</span>
+    </p>
+
+    <div class="cta">
+      <a class="btn btn--primary" id="cta-main" href="#download"><span lang="ko">내려받기</span><span lang="en">Download</span></a>
+      <a class="btn btn--ghost" id="cta-web" href="app/" hidden><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
+      <a id="cta-all" href="#download" hidden><span lang="ko">모든 플랫폼 보기</span><span lang="en">All platforms</span></a>
+    </div>
+    <p class="cta__meta" id="cta-meta">
+      <span lang="ko">무료 · 오픈소스(MIT) · v0.1.0</span>
+      <span lang="en">Free · Open source (MIT) · v0.1.0 · The app interface is in Korean.</span>
+    </p>
+
+    <p class="diagram__caption" id="dia-cap">
+      <span lang="ko">헤딩과 목록 항목이 노드가 됩니다. 맵에서 고치면 같은 줄이 바뀌고, 원문을 고치면 맵이 따라옵니다.</span>
+      <span lang="en">Headings and list items become nodes. Edit a node and the same line changes; edit the text and the map follows.</span>
+    </p>
+    <!-- the diagram: one file, two views -->
+    <figure class="diagram" aria-labelledby="dia-cap">
+      <div class="pane">
+        <div class="pane__label"><b>trip.md</b><span lang="ko">원문</span><span lang="en">source</span></div>
+<pre class="src" lang="ko"><span data-l class="h"># 여행 준비</span><span data-l class="h is-sel">## 짐</span><span data-l>- 여권</span><span data-l class="h">## 일정</span><span data-l>- 교토</span></pre>
+<pre class="src" lang="en"><span data-l class="h"># Trip plan</span><span data-l class="h is-sel">## Packing</span><span data-l>- Passport</span><span data-l class="h">## Schedule</span><span data-l>- Kyoto</span></pre>
+      </div>
+      <div class="joint" aria-hidden="true"><span lang="ko">같은 파일</span><span lang="en">same file</span></div>
+      <div class="pane map">
+        <div class="pane__label"><b lang="ko">맵</b><b lang="en">Map</b></div>
+        <svg viewBox="0 0 440 180" role="img" aria-labelledby="map-title">
+          <title id="map-title" data-ko="여행 준비 → 짐(여권), 일정(교토)" data-en="Trip plan → Packing (Passport), Schedule (Kyoto)">여행 준비 → 짐(여권), 일정(교토)</title>
+          <path class="edge" d="M122 90C149 90 149 41 176 41M122 90C149 90 149 139 176 139M268 41H330M268 139H330"/>
+          <g class="node node--root"><rect x="10" y="70" width="112" height="40" rx="9"/><text x="66" y="90" lang="ko">여행 준비</text><text x="66" y="90" lang="en">Trip plan</text></g>
+          <g class="node node--sel"><rect x="176" y="24" width="92" height="34" rx="8"/><text x="222" y="41" lang="ko">짐</text><text x="222" y="41" lang="en">Packing</text></g>
+          <g class="node"><rect x="176" y="122" width="92" height="34" rx="8"/><text x="222" y="139" lang="ko">일정</text><text x="222" y="139" lang="en">Schedule</text></g>
+          <g class="node"><rect x="330" y="26" width="100" height="30" rx="7"/><text x="380" y="41" lang="ko">여권</text><text x="380" y="41" lang="en">Passport</text></g>
+          <g class="node"><rect x="330" y="124" width="100" height="30" rx="7"/><text x="380" y="139" lang="ko">교토</text><text x="380" y="139" lang="en">Kyoto</text></g>
+        </svg>
+      </div>
+    </figure>
+  </section>
+
+  <!-- 3 · 로컬 우선 -->
+  <section class="wrap sec split" aria-labelledby="local-h">
+    <div class="split__head">
+    <h2 id="local-h"><span class="md" aria-hidden="true">## </span><span lang="ko">문서는 내 기기에 남습니다</span><span lang="en">Your documents stay on your device</span></h2>
+    <p class="foot-note">
+      <span lang="ko">UTF-8 마크다운 파일을 지원합니다. 줄바꿈 형식이 섞인 파일은 열 때 확인을 받고, 저장할 때 한 형식으로 맞춥니다. 웹 버전은 앱 파일과 일부 글꼴을 인터넷에서 받습니다.</span>
+      <span lang="en">UTF-8 Markdown files are supported. Files with mixed line endings ask you first, then are saved with one style. The web version downloads the app and some fonts from the internet.</span>
+    </p>
+    </div>
+    <ul class="points">
+      <li>
+        <h3><span lang="ko">계정 없이 씁니다</span><span lang="en">No account required</span></h3>
+        <p><span lang="ko">앱이 내 디스크의 <code>.md</code> 파일을 직접 열고 저장합니다. 문서 내용을 어디에도 올리지 않습니다. 웹 버전도 마찬가지입니다.</span><span lang="en">The app opens and saves <code>.md</code> files on your disk directly. Your Markdown is never uploaded — the web version included.</span></p>
+      </li>
+      <li>
+        <h3><span lang="ko">마크다운 파일이 곧 원본</span><span lang="en">Your Markdown file is the source of truth</span></h3>
+        <p><span lang="ko">다른 형식으로 바꾸지 않습니다. 다른 에디터, Git, 노트 앱에서 그대로 열립니다.</span><span lang="en">Nothing is converted to another format. Open it in your editor or notes app, or track changes with Git.</span></p>
+      </li>
+      <li>
+        <h3><span lang="ko">고친 곳만 바뀝니다</span><span lang="en">Only what you edit changes</span></h3>
+        <p><span lang="ko">맵에서 편집하면 앱이 바뀐 범위와 결과 구조를 확인하고, 다른 곳이 바뀌면 그 편집을 하지 않습니다.</span><span lang="en">When you edit in the map, the app checks the changed range and the resulting structure, and refuses edits that would touch anything else.</span></p>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 4 · 기능 -->
+  <section class="wrap sec" aria-labelledby="feat-h">
+    <h2 id="feat-h"><span class="md" aria-hidden="true">## </span><span lang="ko">키보드로 생각을 펼칩니다</span><span lang="en">Grow your ideas from the keyboard</span></h2>
+    <figure class="shot-wide">
+      <img src="img/desktop-map-outline.png" width="1177" height="848" loading="lazy"
+           data-alt-ko="데스크톱에서 맵과 아웃라인을 함께 연 화면" data-alt-en="Map and outline side by side on desktop" alt="데스크톱에서 맵과 아웃라인을 함께 연 화면">
+      <figcaption><span lang="ko">macOS · 맵과 아웃라인 · 다크 모드</span><span lang="en">macOS · map and outline · dark mode</span></figcaption>
+    </figure>
+    <div class="feat-wrap">
+      <ul class="feats">
+        <li class="feat feat--lead"><div class="keys" aria-hidden="true"><kbd>Tab</kbd><kbd>Enter</kbd><kbd>⌘Enter</kbd></div><h3><span lang="ko">단축키로 빠르게</span><span lang="en">Fast shortcuts</span></h3>
+          <p><span lang="ko"><kbd>Tab</kbd> 자식, <kbd>Enter</kbd> 아래 형제, <kbd>⌘Enter</kbd> 부모 삽입(Windows·Android는 <kbd>Ctrl</kbd>). 전체 단축키는 앱에서 <kbd>⌘/</kbd>(<kbd>Ctrl /</kbd>).</span><span lang="en"><kbd>Tab</kbd> child, <kbd>Enter</kbd> sibling, <kbd>⌘Enter</kbd> insert parent (<kbd>Ctrl</kbd> on Windows/Android). <kbd>⌘/</kbd> (<kbd>Ctrl /</kbd>) lists them all.</span></p></li>
+        <li class="feat"><h3><span lang="ko">아웃라인 ↔ 맵</span><span lang="en">Outline ↔ map</span></h3>
+          <p><span lang="ko">마크다운 원문과 맵이 양쪽으로 맞춰지고, 실행 취소도 함께합니다.</span><span lang="en">The raw Markdown and the map stay in sync both ways and share one undo history.</span></p></li>
+        <li class="feat"><h3><span lang="ko">메모</span><span lang="en">Notes</span></h3>
+          <p><span lang="ko">노드 아래 본문을 따로 적습니다.</span><span lang="en">Write body text under any node.</span></p></li>
+        <li class="feat"><h3><span lang="ko">붙여넣기</span><span lang="en">Paste</span></h3>
+          <p><span lang="ko">마크다운이나 XMind에서 복사한 들여쓰기 글을 그대로 가지로.</span><span lang="en">Paste Markdown or indented text from XMind as branches.</span></p></li>
+        <li class="feat"><h3><span lang="ko">안전한 저장</span><span lang="en">Safe saving</span></h3>
+          <p><span lang="ko">저장할 때 다른 프로그램이 파일을 바꿨는지 확인하고, 저장하지 않은 작업은 이 기기에 백업합니다.</span><span lang="en">Before saving, the app checks whether another program changed the file, and keeps unsaved work backed up on this device.</span></p></li>
+        <li class="feat"><h3><span lang="ko">한글 입력·터치</span><span lang="en">Korean input and touch</span></h3>
+          <p><span lang="ko">글자를 조합하는 동안에는 단축키가 끼어들지 않고, 휴대폰에서는 하단 도구줄로 편집합니다.</span><span lang="en">Shortcuts never fire while a character is being composed, and phones get a bottom toolbar.</span></p></li>
+      </ul>
+      <div class="phones">
+        <figure>
+          <img src="img/android-range.png" width="448" height="1000" loading="lazy"
+               data-alt-ko="Android에서 형제 범위를 고른 화면" data-alt-en="Selecting a range of siblings on Android" alt="Android에서 형제 범위를 고른 화면">
+          <figcaption>Android</figcaption>
+        </figure>
+        <figure>
+          <img src="img/ios-toolbar.png" width="460" height="1000" loading="lazy"
+               data-alt-ko="iPhone 하단 도구줄 화면" data-alt-en="Bottom toolbar on iPhone" alt="iPhone 하단 도구줄 화면">
+          <figcaption><span lang="ko">iPhone · iOS는 준비 중</span><span lang="en">iPhone · iOS coming later</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 · 내려받기 -->
+  <section class="band" id="download" aria-labelledby="dl-h">
+   <div class="wrap">
+    <h2 id="dl-h"><span class="md" aria-hidden="true">## </span><span lang="ko">내려받기</span><span lang="en">Download</span></h2>
+    <div class="dl">
+      <div class="dl__row">
+        <div class="dl__name">macOS</div>
+        <div class="dl__req"><span lang="ko">macOS 12 이상 · Apple Silicon·Intel. Apple 공증을 받지 않아 처음 열 때 macOS에서 직접 허용해야 합니다(<a href="#help-mac">macOS 첫 실행 방법</a>).</span><span lang="en">macOS 12 or later · Apple Silicon and Intel. macOS asks you to approve the app manually the first time you open it (<a href="#help-mac">how to open on macOS</a>).</span></div>
+        <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-macos.zip"><span lang="ko">내려받기 (.zip)</span><span lang="en">Download (.zip)</span></a>
+      </div>
+      <div class="dl__row">
+        <div class="dl__name">Android</div>
+        <div class="dl__req"><span lang="ko">Android 7.0 이상. 설치를 허용해야 합니다(<a href="#help-android">Android 설치 방법</a>).</span><span lang="en">Android 7.0 or later. You need to allow the install (<a href="#help-android">how to install on Android</a>).</span></div>
+        <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-android.apk"><span lang="ko">APK 내려받기</span><span lang="en">Download APK</span></a>
+      </div>
+      <div class="dl__row">
+        <div class="dl__name"><span lang="ko">웹</span><span lang="en">Web</span></div>
+        <div class="dl__req"><span lang="ko">설치 없음. 데스크톱 Chrome·Edge에서 확인했습니다. 파일을 직접 열 수 없는 브라우저에서는 앱이 안내를 띄웁니다.</span><span lang="en">No install. Tested on desktop Chrome and Edge. Browsers without direct file access show a notice.</span><strong class="dl__warn" id="web-warn" hidden><span lang="ko">지금 이 브라우저에서는 열 수 없습니다.</span><span lang="en">This browser can’t open files.</span></strong></div>
+        <a class="btn btn--ghost" href="app/"><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
+      </div>
+      <div class="dl__row">
+        <div class="dl__name">Windows</div>
+        <div class="dl__req"><span lang="ko">그동안 웹 버전을 쓰세요.</span><span lang="en">Use the web version for now.</span></div>
+        <span class="dl__status"><span lang="ko">준비 중</span><span lang="en">Coming later</span></span>
+      </div>
+      <div class="dl__row">
+        <div class="dl__name">iOS · iPadOS</div>
+        <div class="dl__req"></div>
+        <span class="dl__status"><span lang="ko">준비 중</span><span lang="en">Coming later</span></span>
+      </div>
+    </div>
+    <p class="dl__ver"><span lang="ko">v0.1.0 · </span><span lang="en">v0.1.0 · </span><a href="https://github.com/WooHey-P/woohey-mindmap/releases/latest"><span lang="ko">릴리스 노트</span><span lang="en">Release notes</span></a></p>
+   </div>
+  </section>
+
+  <!-- 6 · 설치 도움말 -->
+  <section class="wrap sec sec--tight" aria-labelledby="help-h">
+    <h2 id="help-h"><span class="md" aria-hidden="true">## </span><span lang="ko">설치 도움말</span><span lang="en">Install help</span></h2>
+    <div class="help">
+      <details id="help-mac">
+        <summary><span lang="ko">macOS에서 처음 열기</span><span lang="en">Opening on macOS for the first time</span></summary>
+        <div class="body">
+          <ol lang="ko">
+            <li>내려받은 zip을 풀고 앱을 <strong>응용 프로그램</strong> 폴더로 옮깁니다.</li>
+            <li>앱을 한 번 열면 차단 안내가 뜹니다. 닫습니다.</li>
+            <li>버전에 맞게 허용합니다.
+              <ul>
+                <li><strong>macOS 13 이상:</strong> <strong>시스템 설정 → 개인정보 보호 및 보안</strong>에서 아래로 내려 <strong>「그래도 열기」</strong>를 누르고, 다시 뜨는 안내에서 <strong>「열기」</strong>를 누릅니다(<a href="https://support.apple.com/ko-kr/102445">Apple 지원</a>).</li>
+                <li><strong>macOS 12:</strong> Finder에서 앱을 Control-클릭 → <strong>열기</strong> → <strong>열기</strong>. 또는 <strong>시스템 환경설정 → 보안 및 개인 정보 보호 → 일반</strong>에서 <strong>「확인 없이 열기」</strong>(차단 후 약 1시간 동안 보입니다, <a href="https://support.apple.com/ko-kr/guide/mac-help/mh40616/12.0/mac/12.0">macOS 12 사용 설명서</a>).</li>
+              </ul>
+            </li>
+          </ol>
+          <ol lang="en">
+            <li>Unzip the download and move the app to <strong>Applications</strong>.</li>
+            <li>Open it once. macOS shows a warning — close it.</li>
+            <li>Allow it for your version.
+              <ul>
+                <li><strong>macOS 13 or later:</strong> go to <strong>System Settings → Privacy &amp; Security</strong>, scroll down, click <strong>Open Anyway</strong>, then <strong>Open</strong> in the prompt (<a href="https://support.apple.com/en-us/102445">Apple Support</a>).</li>
+                <li><strong>macOS 12:</strong> in the Finder, Control-click the app → <strong>Open</strong> → <strong>Open</strong>. Or use <strong>System Preferences → Security &amp; Privacy → General → Open Anyway</strong> (shown for about an hour after the block, <a href="https://support.apple.com/en-us/guide/mac-help/mh40616/12.0/mac/12.0">macOS 12 User Guide</a>).</li>
+              </ul>
+            </li>
+          </ol>
+          <p class="help__note"><span lang="ko">macOS 15 Sequoia부터는 Control-클릭 → 열기로 넘어갈 수 없습니다. 회사·학교가 관리하는 Mac은 막혀 있을 수 있습니다.</span><span lang="en">Since macOS 15 Sequoia, Control-click → Open no longer bypasses this. Macs managed by a company or school may block it.</span></p>
+        </div>
+      </details>
+      <details id="help-android">
+        <summary><span lang="ko">Android에 설치하기</span><span lang="en">Installing on Android</span></summary>
+        <div class="body">
+          <ul lang="ko">
+            <li><strong>Android 8.0 이상:</strong> APK를 연 앱(브라우저·파일 앱)에 「이 출처 허용」을 켭니다.</li>
+            <li><strong>Android 7.x:</strong> 설정 → 보안 → 「알 수 없는 출처」를 켭니다.</li>
+            <li>업데이트는 새 APK를 그대로 덮어 설치합니다.</li>
+          </ul>
+          <ul lang="en">
+            <li><strong>Android 8.0 or later:</strong> allow installs from the app that opened the APK (browser or Files).</li>
+            <li><strong>Android 7.x:</strong> Settings → Security → turn on Unknown sources.</li>
+            <li>To update, install the new APK over the old one.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="ko">웹 버전이 열리는 브라우저</span><span lang="en">Browsers for the web version</span></summary>
+        <div class="body"><p><span lang="ko">데스크톱 Chrome·Edge에서 확인했습니다. 파일을 직접 열고 저장하는 기능이 없는 브라우저(예: 사파리·Firefox)에서는 앱이 안내 화면을 띄웁니다.</span><span lang="en">Tested on desktop Chrome and Edge. Browsers without direct file access (such as Safari and Firefox) show a notice instead.</span></p></div>
+      </details>
+      <details>
+        <summary><span lang="ko">원본을 어디까지 그대로 두나요</span><span lang="en">How much of my file stays untouched?</span></summary>
+        <div class="body">
+          <ul lang="ko">
+            <li>UTF-8 파일만 엽니다. 단독 CR 줄바꿈 파일은 열지 않습니다.</li>
+            <li>LF와 CRLF가 섞인 파일은 열 때 알리고, 확인하면 많이 쓰인 쪽으로 맞춥니다.</li>
+            <li>맵에서 편집하면 바뀐 범위와 구조를 확인합니다. 아웃라인에 직접 입력하는 것은 일반 텍스트 편집이라 이 확인을 거치지 않습니다.</li>
+          </ul>
+          <ul lang="en">
+            <li>Only UTF-8 files open. Files with lone CR line endings are refused.</li>
+            <li>Files mixing LF and CRLF are converted to the more common style after you confirm.</li>
+            <li>Map edits are checked for range and structure. Typing in the outline is plain text editing and skips this check.</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- 7 · 오픈소스 -->
+  <section class="wrap sec sec--tight" aria-labelledby="oss-h">
+    <h2 id="oss-h"><span class="md" aria-hidden="true">## </span><span lang="ko">오픈소스</span><span lang="en">Open source</span></h2>
+    <p class="sec__lead"><span lang="ko">MIT 라이선스로 공개합니다. Flutter로 만들었고, 마크다운 파서는 micromark·mdast를 Dart로 옮긴 것입니다.</span><span lang="en">Released under the MIT license. Built with Flutter; the Markdown parser is a Dart port of micromark and mdast.</span></p>
+    <div class="oss">
+      <a href="https://github.com/WooHey-P/woohey-mindmap"><span lang="ko">소스 코드</span><span lang="en">Source code</span></a>
+      <a href="https://github.com/WooHey-P/woohey-mindmap#build"><span lang="ko">소스에서 빌드</span><span lang="en">Build from source</span></a>
+      <a href="https://github.com/WooHey-P/woohey-mindmap/blob/main/THIRD_PARTY_NOTICES.md"><span lang="ko">제3자 고지</span><span lang="en">Third-party notices</span></a>
+    </div>
+  </section>
+</main>
+
+<!-- 8 · 바닥글 -->
+<footer class="wrap foot">
+  <span>© 2026 WooHey-P</span>
+  <a href="https://github.com/WooHey-P/woohey-mindmap">GitHub</a>
+  <a href="https://github.com/WooHey-P/woohey-mindmap/blob/main/LICENSE">MIT License</a>
+  <span><span lang="ko">이 사이트는 방문 분석 스크립트를 쓰지 않습니다.</span><span lang="en">This site uses no analytics scripts.</span></span>
+</footer>
+</body>
+</html>

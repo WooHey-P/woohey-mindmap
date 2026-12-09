@@ -1,0 +1,82 @@
+// Language switch + device-matched main button. The page stays readable without this script.
+(() => {
+  const root = document.documentElement;
+  const REL = 'https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/';
+  const both = (ko, en) => `<span lang="ko">${ko}</span><span lang="en">${en}</span>`;
+  const titles = {
+    ko: 'woohey-mindmap — 마크다운 파일을 그대로 펼치는 마인드맵',
+    en: 'woohey-mindmap — A mind map that edits your Markdown file in place',
+  };
+
+  function setLang(lang, save) {
+    root.lang = lang;
+    root.dataset.lang = lang;
+    document.title = titles[lang];
+    for (const b of document.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', String(b.dataset.set === lang));
+    for (const img of document.querySelectorAll('img[data-alt-ko]')) img.alt = img.dataset[lang === 'ko' ? 'altKo' : 'altEn'];
+    for (const t of document.querySelectorAll('title[data-ko]')) t.textContent = t.dataset[lang];
+    if (save) try { localStorage.setItem('lang', lang); } catch {}
+  }
+
+  let saved = null;
+  try { saved = localStorage.getItem('lang'); } catch {}
+  setLang(saved === 'ko' || saved === 'en' ? saved : (navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en', false);
+  for (const b of document.querySelectorAll('[data-set]')) b.addEventListener('click', () => setLang(b.dataset.set, true));
+
+  // Help links (#help-mac, #help-android): open the folded section they point to.
+  function openHelp(id) {
+    const d = id && document.getElementById(id);
+    if (!(d instanceof HTMLDetailsElement)) return;
+    d.open = true;
+    d.querySelector('summary').focus();
+  }
+  // After the default hash jump, which would otherwise move focus back to <body>.
+  const later = (id) => setTimeout(() => openHelp(id), 0);
+  for (const a of document.querySelectorAll('a[href^="#help-"]')) a.addEventListener('click', () => later(a.hash.slice(1)));
+  addEventListener('load', () => later(location.hash.slice(1)));
+
+  // Main button: first matching rule wins (Android → iPhone/iPad → macOS → others).
+  const ua = navigator.userAgent;
+  const web = 'showOpenFilePicker' in window && 'showDirectoryPicker' in window && 'locks' in navigator;
+  const kind = /Android/i.test(ua) ? 'android'
+    : /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
+    : /Macintosh|Mac OS X/.test(ua) ? 'mac'
+    : web ? 'web' : 'other';
+
+  document.getElementById('web-warn').hidden = web;
+
+  const main = document.getElementById('cta-main');
+  const webBtn = document.getElementById('cta-web');
+  const all = document.getElementById('cta-all');
+  const meta = document.getElementById('cta-meta');
+  const tail = both('무료 · 오픈소스(MIT) · v0.1.0', 'Free · Open source (MIT) · v0.1.0 · The app interface is in Korean.');
+
+  switch (kind) {
+    case 'android':
+      main.href = REL + 'woohey-mindmap-android.apk';
+      main.innerHTML = both('Android APK 내려받기', 'Download APK for Android');
+      meta.innerHTML = both('Android 7.0 이상 · ', 'Android 7.0 or later · ') + tail;
+      all.hidden = false;
+      break;
+    case 'ios':
+      main.innerHTML = both('모든 플랫폼 보기', 'See all platforms');
+      meta.innerHTML = both('iOS·iPadOS는 준비 중입니다 · ', 'iOS and iPadOS are coming later · ') + tail;
+      break;
+    case 'mac':
+      main.href = REL + 'woohey-mindmap-macos.zip';
+      main.innerHTML = both('macOS용 내려받기', 'Download for macOS');
+      meta.innerHTML = both('macOS 12 이상 · Apple Silicon·Intel · ', 'macOS 12 or later · Apple Silicon and Intel · ') + tail;
+      webBtn.hidden = !web;
+      all.hidden = false;
+      break;
+    case 'web':
+      main.href = 'app/';
+      main.innerHTML = both('브라우저에서 바로 열기', 'Open in your browser');
+      meta.innerHTML = both('설치 없음 · ', 'No install · ') + tail;
+      all.hidden = false;
+      break;
+    case 'other':
+      main.innerHTML = both('지원 플랫폼 보기', 'See supported platforms');
+      break;
+  }
+})();
