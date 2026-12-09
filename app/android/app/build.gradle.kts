@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing lives outside the repo: key.properties (storeFile, keyAlias) at
+// WOOHEY_MINDMAP_KEY_PROPERTIES or ~/.config/woohey-mindmap/key.properties, and the password in
+// WOOHEY_MINDMAP_KEY_PASSWORD (tool/build_release.sh reads it from the macOS Keychain).
+// Without key.properties, release builds fall back to the debug key so anyone can build from source.
+val keyProps = Properties().apply {
+    val path = System.getenv("WOOHEY_MINDMAP_KEY_PROPERTIES")
+        ?: "${System.getProperty("user.home")}/.config/woohey-mindmap/key.properties"
+    val f = file(path)
+    if (f.isFile) f.inputStream().use { load(it) }
 }
 
 android {
@@ -15,7 +28,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "dev.woohey.woohey_mindmap"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -29,11 +41,22 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        val password = System.getenv("WOOHEY_MINDMAP_KEY_PASSWORD")
+        // Both are needed; otherwise debug signing (tool/build_release.sh checks the APK certificate).
+        if (!keyProps.isEmpty && password != null) {
+            create("release") {
+                storeFile = file(keyProps.getProperty("storeFile"))
+                keyAlias = keyProps.getProperty("keyAlias")
+                storePassword = password
+                keyPassword = password
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }

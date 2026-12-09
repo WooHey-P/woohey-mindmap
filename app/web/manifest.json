@@ -1,11 +1,11 @@
 {
-    "name": "woohey_mindmap",
-    "short_name": "woohey_mindmap",
+    "name": "woohey-mindmap",
+    "short_name": "woohey-mindmap",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#f6f5f2",
+    "theme_color": "#2458d6",
+    "description": "A keyboard-first mind map that edits your Markdown file in place.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
