@@ -49,7 +49,7 @@
   const webBtn = document.getElementById('cta-web');
   const all = document.getElementById('cta-all');
   const meta = document.getElementById('cta-meta');
-  const tail = both('무료 · 오픈소스(MIT) · v0.1.0', 'Free · Open source (MIT) · v0.1.0 · The app interface is in Korean.');
+  const tail = both('무료 · 오픈소스(MIT) · v0.1.0', 'Free · Open source (MIT) · v0.1.0 · Korean-only interface');
 
   switch (kind) {
     case 'android':
@@ -60,7 +60,7 @@
       break;
     case 'ios':
       main.innerHTML = both('모든 플랫폼 보기', 'See all platforms');
-      meta.innerHTML = both('iOS·iPadOS는 준비 중입니다 · ', 'iOS and iPadOS are coming later · ') + tail;
+      meta.innerHTML = both('iOS·iPadOS 앱 준비 중 · ', 'iOS and iPadOS apps planned · ') + tail;
       break;
     case 'mac':
       main.href = REL + 'woohey-mindmap-macos.zip';
@@ -72,7 +72,7 @@
     case 'web':
       main.href = 'app/';
       main.innerHTML = both('브라우저에서 바로 열기', 'Open in your browser');
-      meta.innerHTML = both('설치 없음 · ', 'No install · ') + tail;
+      meta.innerHTML = both('설치 없이 사용 · ', 'Nothing to install · ') + tail;
       all.hidden = false;
       break;
     case 'other':
