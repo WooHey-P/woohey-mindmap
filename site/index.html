@@ -144,7 +144,7 @@
     <div class="dl">
       <div class="dl__row">
         <div class="dl__name">macOS</div>
-        <div class="dl__req"><span lang="ko">macOS 12 이상 · Apple Silicon·Intel. Apple 공증을 받지 않은 앱이라 처음 열 때 직접 허용해야 합니다(<a href="#help-mac">처음 여는 방법</a>).</span><span lang="en">macOS 12 or later · Apple Silicon and Intel. The app isn’t notarized by Apple, so you’ll need to allow it manually the first time you open it (<a href="#help-mac">how to open it</a>).</span></div>
+        <div class="dl__req"><span lang="ko">macOS 12 이상 · Apple Silicon·Intel. Apple 공증을 받은 앱입니다(<a href="#help-mac">설치 방법</a>).</span><span lang="en">macOS 12 or later · Apple Silicon and Intel. Notarized by Apple (<a href="#help-mac">how to install</a>).</span></div>
         <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-macos.zip"><span lang="ko">ZIP 내려받기</span><span lang="en">Download ZIP</span></a>
       </div>
       <div class="dl__row">
@@ -177,29 +177,17 @@
     <h2 id="help-h"><span class="md" aria-hidden="true">## </span><span lang="ko">설치 도움말</span><span lang="en">Install help</span></h2>
     <div class="help">
       <details id="help-mac">
-        <summary><span lang="ko">macOS에서 처음 열기</span><span lang="en">Opening on macOS for the first time</span></summary>
+        <summary><span lang="ko">macOS에 설치하기</span><span lang="en">Installing on macOS</span></summary>
         <div class="body">
           <ol lang="ko">
             <li>내려받은 zip을 풀고 앱을 <strong>응용 프로그램</strong> 폴더로 옮깁니다.</li>
-            <li>앱을 한 번 열어 차단 안내가 뜨면 닫습니다.</li>
-            <li>macOS 버전에 따라 다음과 같이 허용합니다.
-              <ul>
-                <li><strong>macOS 13 이상:</strong> <strong>시스템 설정 → 개인정보 보호 및 보안</strong>에서 아래로 내려 <strong>「그래도 열기」</strong>를 누르고, 다시 뜨는 안내에서 <strong>「열기」</strong>를 누릅니다(<a href="https://support.apple.com/ko-kr/102445">Apple 지원</a>).</li>
-                <li><strong>macOS 12:</strong> Finder에서 앱을 Control-클릭한 뒤 <strong>「열기」</strong>를 누르고, 다시 뜨는 안내에서 <strong>「열기」</strong>를 누릅니다. 또는 <strong>시스템 환경설정 → 보안 및 개인 정보 보호 → 일반</strong>에서 <strong>「확인 없이 열기」</strong>를 누릅니다(차단 후 약 1시간 동안만 보입니다. <a href="https://support.apple.com/ko-kr/guide/mac-help/mh40616/12.0/mac/12.0">macOS 12 사용 설명서</a>).</li>
-              </ul>
-            </li>
+            <li>앱을 엽니다. 인터넷에서 받은 앱이라는 확인 창이 뜨면 <strong>「열기」</strong>를 누릅니다.</li>
           </ol>
           <ol lang="en">
             <li>Unzip the download and move the app to <strong>Applications</strong>.</li>
-            <li>Open it once. macOS shows a warning — close it.</li>
-            <li>Allow it for your version.
-              <ul>
-                <li><strong>macOS 13 or later:</strong> go to <strong>System Settings → Privacy &amp; Security</strong>, scroll down, click <strong>Open Anyway</strong>, then <strong>Open</strong> in the prompt (<a href="https://support.apple.com/en-us/102445">Apple Support</a>).</li>
-                <li><strong>macOS 12:</strong> in the Finder, Control-click the app → <strong>Open</strong> → <strong>Open</strong>. Or use <strong>System Preferences → Security &amp; Privacy → General → Open Anyway</strong> (available for about an hour after macOS blocks the app; <a href="https://support.apple.com/en-us/guide/mac-help/mh40616/12.0/mac/12.0">macOS 12 User Guide</a>).</li>
-              </ul>
-            </li>
+            <li>Open it. When macOS asks about an app downloaded from the internet, click <strong>Open</strong>.</li>
           </ol>
-          <p class="help__note"><span lang="ko">macOS 15 Sequoia부터는 Control-클릭 → 열기로는 열리지 않으니 위의 macOS 13 이상 방법을 따릅니다. 회사·학교가 관리하는 Mac에서는 이 방법도 막혀 있을 수 있습니다.</span><span lang="en">Starting with macOS 15 Sequoia, Control-click → Open no longer works; use the macOS 13 steps above. Macs managed by a company or school may block this entirely.</span></p>
+          <p class="help__note"><span lang="ko">Apple 공증을 받은 앱이라 따로 허용할 필요가 없습니다. 회사·학교가 관리하는 Mac에서는 설치가 막혀 있을 수 있습니다.</span><span lang="en">The app is notarized by Apple, so no extra approval is needed. Macs managed by a company or school may still block it.</span></p>
         </div>
       </details>
       <details id="help-android">
