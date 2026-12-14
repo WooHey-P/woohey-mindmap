@@ -1,0 +1,11 @@
+// Download page + web app as Workers static assets at woohey-mindmap.woohey-p.com.
+// Build first: sh site/build.sh (assembles build/site), then: wrangler deploy
+// No SPA fallback: a missing file is a 404, never index.html.
+{
+  "name": "woohey-mindmap",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./build/site" },
+  "routes": [{ "pattern": "woohey-mindmap.woohey-p.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

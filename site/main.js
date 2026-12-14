@@ -3,15 +3,10 @@
   const root = document.documentElement;
   const REL = 'https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/';
   const both = (ko, en) => `<span lang="ko">${ko}</span><span lang="en">${en}</span>`;
-  const titles = {
-    ko: 'woohey-mindmap — 마크다운 파일을 그대로 펼치는 마인드맵',
-    en: 'woohey-mindmap — A mind map that edits your Markdown file in place',
-  };
 
   function setLang(lang, save) {
     root.lang = lang;
     root.dataset.lang = lang;
-    document.title = titles[lang];
     for (const b of document.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', String(b.dataset.set === lang));
     for (const img of document.querySelectorAll('img[data-alt-ko]')) img.alt = img.dataset[lang === 'ko' ? 'altKo' : 'altEn'];
     for (const t of document.querySelectorAll('title[data-ko]')) t.textContent = t.dataset[lang];
@@ -43,6 +38,8 @@
     : /Macintosh|Mac OS X/.test(ua) ? 'mac'
     : web ? 'web' : 'other';
 
+  // The rest only applies to the download page.
+  if (!document.getElementById('cta-main')) return;
   document.getElementById('web-warn').hidden = web;
 
   const main = document.getElementById('cta-main');

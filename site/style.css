@@ -279,3 +279,12 @@ figcaption { margin-top: var(--space-xs); color: var(--color-muted); font-size: 
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0ms !important; }
 }
+
+/* privacy page: a plain readable document */
+.doc { padding-block: var(--space-2xl) 0; max-width: var(--measure); }
+.doc h1 { font-size: var(--text-2xl); font-weight: 800; }
+.doc__date { margin-top: var(--space-xs); color: var(--color-muted); font-size: var(--text-sm); }
+.doc > div > p:first-child { margin-top: var(--space-lg); }
+.doc h2 { margin-top: var(--space-xl); margin-bottom: var(--space-sm); font-size: var(--text-lg); font-weight: 700; }
+.doc ul { margin: 0; padding-left: 1.3em; }
+.doc li + li { margin-top: var(--space-xs); }
