@@ -8,7 +8,7 @@
 PRODUCT_NAME = woohey_mindmap
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = dev.woohey.wooheyMindmap
+PRODUCT_BUNDLE_IDENTIFIER = com.woohey.mindmap
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 WooHey-P. MIT License.

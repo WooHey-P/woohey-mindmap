@@ -1,4 +1,4 @@
-package dev.woohey.woohey_mindmap
+package com.woohey.mindmap
 
 import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity

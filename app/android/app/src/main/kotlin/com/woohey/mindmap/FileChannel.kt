@@ -1,4 +1,4 @@
-package dev.woohey.woohey_mindmap
+package com.woohey.mindmap
 
 import android.app.Activity
 import android.content.ActivityNotFoundException

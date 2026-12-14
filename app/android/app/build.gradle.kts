@@ -18,7 +18,7 @@ val keyProps = Properties().apply {
 }
 
 android {
-    namespace = "dev.woohey.woohey_mindmap"
+    namespace = "com.woohey.mindmap"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -28,7 +28,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.woohey.woohey_mindmap"
+        applicationId = "com.woohey.mindmap"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
