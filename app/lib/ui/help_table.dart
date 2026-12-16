@@ -1,5 +1,7 @@
 // 단축키 도움말 표(⌘/). 라우터(input/router.dart)와 편집 세션·아웃라인·메모의 실제 배정을 옮긴 것 —
 // 배정을 바꾸면 이 표도 함께 고친다. 맥이 아니면 ⌘·⌥·⇧를 Ctrl·Alt·Shift로 보여 준다(helpTable).
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import '../input/router.dart' show appleKeys;
 
 typedef HelpRow = (String keys, String what);
@@ -52,6 +54,8 @@ const help = <HelpGroup>[
   ('어디서나 (대화상자·파일 메뉴 밖)', [
     ('⌘S · ⇧⌘S', '저장 · 다른 이름으로 저장 (제목 편집 중이면 확정하고 저장)'),
     ('⌘O', '열기 (새 맵은 파일 메뉴)'),
+    // Chromium의 폴더 선택(showDirectoryPicker)은 홈·다운로드 폴더 자체를 막는다(web_access.dart pickDir)
+    if (kIsWeb) ('', '웹에서는 다운로드·홈 폴더 자체에 저장할 수 없음 — 그 안에 폴더를 만들어 고른다'),
     ('⌘/', '이 도움말 열기 · 닫기'),
     ('', '한글 조합 중(제목·아웃라인·메모)에는 이 키들이 작동하지 않음 — 조합을 먼저 끝낸 뒤'),
   ]),
