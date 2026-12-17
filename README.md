@@ -1,9 +1,7 @@
 # woohey-mindmap
 
-A keyboard-first mind map that edits your Markdown file **in place**.
-Headings and list items become nodes; every edit writes back to the same `.md` file, and map edits
-leave everything outside the edited span byte-for-byte unchanged (BOM, CRLF line endings, tabs,
-reference links, code blocks).
+A keyboard-first mind map. Maps are saved as a single `.whmind` file — images and styling
+included — and Markdown (`.md`) can be imported and exported.
 
 [한국어](README.ko.md)
 
@@ -18,17 +16,23 @@ reference links, code blocks).
 
 ## Features
 
-- **Markdown is the source of truth.** The map is a view of your `.md` file. A safety check
-  re-parses every map edit and refuses it if anything outside the edited range would change.
-  Typing directly in the outline is plain text editing and skips this check.
+- **One file per map** — `.whmind` is a zip package holding the tree (JSON) and images.
+- **11 structures** — mind map, logic chart, brace, org chart, tree, timeline, fishbone, tree table,
+  matrix and grid, with line and topic shapes.
+- **Styling and images** — topic shape, colors and branch colors, map themes, backgrounds and fonts,
+  pasted images (`⇧⌘K` style panel).
+- **Relationships, boundaries and summaries** — link distant topics (`⌘L`), group a branch (`⇧⌘B`),
+  summarize a run of siblings, floating topics, free layout with tidy.
+- **Markdown import and export** — opening a `.md` file imports it as a new map and leaves the original
+  untouched; any map can be exported to `.md`.
 - **Keyboard editing** — `Tab` child, `Enter` sibling, `⌘Enter` insert parent, `⌥↑↓` reorder,
   `⌥←→` outdent/indent, `Space`/`F2` edit title, `⌥.` fold, `⇧↑↓` select a range of siblings,
   `⌘C`/`⌘X`/`⌘V` subtrees, `⌘Z`/`⇧⌘Z` undo/redo. `⌘/` shows all shortcuts (`Ctrl` on Windows/Android).
-- **Outline panel** with the raw Markdown, kept in sync both ways and sharing one undo history.
+- **Outline panel** kept in sync with the map both ways, sharing one undo history.
 - **Notes** for the body text under a node (`⌥Enter`).
 - **Paste** Markdown or XMind-style indented text as subtrees.
-- **Safe saving** — detects external changes before writing, keeps a backup of unsaved work, and
-  keeps a copy of the original if a write fails midway.
+- **Safe saving** — maps opened from a file auto-save after 3 seconds, external changes are detected
+  before writing, unsaved work is backed up, and a copy of the original is kept if a write fails midway.
 - **Korean IME aware** — commands never fire while a character is being composed.
 - **Touch editing** on phones and tablets — bottom toolbar, long-press menu, full-screen outline on phones.
 
