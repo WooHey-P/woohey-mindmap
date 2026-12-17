@@ -21,15 +21,40 @@ class MainFlutterWindow: NSWindow {
 ///   저장 중인 파일의 접근을 닫으면 다음 저장이 막히므로 — 열린 파일이 매우 많아지는 사용 패턴이 생기면 오래된 것부터 닫는다
 final class Bookmarks {
   private static var opened: [String: URL] = [:]
+  private static var channel: FlutterMethodChannel?
+  private static var pending: [String] = []
+  private static var ready = false // Dart가 takeIncoming으로 받을 준비를 알린 뒤에는 바로 보낸다
+
+  /// OS가 연 파일 경로(AppDelegate). Dart가 준비 전이면 모아 둔다
+  static func incoming(_ paths: [String]) {
+    guard !paths.isEmpty else { return }
+    if ready, let ch = channel { ch.invokeMethod("incoming", arguments: paths) } else { pending += paths }
+  }
 
   static func register(_ messenger: FlutterBinaryMessenger) {
-    FlutterMethodChannel(name: "woohey_mindmap/bookmarks", binaryMessenger: messenger).setMethodCallHandler { call, result in
+    let ch = FlutterMethodChannel(name: "woohey_mindmap/bookmarks", binaryMessenger: messenger)
+    channel = ch
+    ch.setMethodCallHandler { call, result in
       let a = call.arguments as? [String: Any] ?? [:]
       do {
         switch call.method {
+        case "takeIncoming":
+          ready = true
+          result(pending)
+          pending = []
         case "bookmark":
           guard let path = a["path"] as? String else { throw Fail("TypeError") }
           result(try make(URL(fileURLWithPath: path)))
+        case "clipboardImage":
+          // 맵 ⌘V 그림(lib/input/router.dart SystemMapClipboard): PNG 그대로, 없으면 TIFF → PNG
+          let pb = NSPasteboard.general
+          if let d = pb.data(forType: .png) {
+            result(FlutterStandardTypedData(bytes: d))
+          } else if let t = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: t), let p = rep.representation(using: .png, properties: [:]) {
+            result(FlutterStandardTypedData(bytes: p))
+          } else {
+            result(nil)
+          }
         case "resolve":
           guard let b64 = a["bookmark"] as? String, let data = Data(base64Encoded: b64), let path = a["path"] as? String else { throw Fail("TypeError") }
           result(try resolve(data, path))

@@ -31,14 +31,45 @@ class FileChannel(private val activity: Activity, messenger: BinaryMessenger) : 
     private val main = Handler(Looper.getMainLooper())
     private var picked: ((Uri?) -> Unit)? = null
     private val cr get() = activity.contentResolver
+    private val channel = MethodChannel(messenger, "woohey_mindmap/file")
+    private var ready = false // Dart가 takeIncoming으로 받을 준비를 알린 뒤에는 바로 보낸다
+    private val pending = mutableListOf<Uri>() // 앱을 띄운 인텐트 등 Dart 준비 전에 온 파일
 
     init {
-        MethodChannel(messenger, "woohey_mindmap/file").setMethodCallHandler(this)
+        channel.setMethodCallHandler(this)
+    }
+
+    /** 파일 관리자 등에서 이 앱으로 연 파일(VIEW 인텐트 — MainActivity). 영구 권한은 주는 제공자만(못 받으면 이번 실행 동안만) */
+    fun incoming(intent: Intent?) {
+        val u = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
+        if (u.scheme != "content") return
+        if (!ready) {
+            pending += u
+            return
+        }
+        io.execute {
+            val l = listOf(opened(u))
+            main.post { if (l.isNotEmpty()) channel.invokeMethod("incoming", l) }
+        }
+    }
+
+    /** 권한·이름 조회에 실패하면 {error, name} — Dart가 알린다 */
+    private fun opened(u: Uri): Map<String, String> = try {
+        take(u)
+        info(u)
+    } catch (e: Exception) {
+        mapOf("error" to ((e as? Fail)?.name ?: if (e is SecurityException) "NotAllowedError" else "NotReadableError"), "name" to (u.lastPathSegment ?: ""))
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val id = call.argument<String>("id")
         when (call.method) {
+            "takeIncoming" -> {
+                ready = true
+                val us = pending.toList()
+                pending.clear()
+                run(result) { us.map { opened(it) } }
+            }
             "pickOpen" -> pick(openIntent(null), result) { u -> u?.let { take(it); info(it) } }
             "pickDir" -> pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(GRANT), result) { u -> u?.let { take(it); dirInfo(it) } }
             "existing" -> run(result) { child(tree(call), name(call))?.let { info(it) } }
@@ -95,10 +126,10 @@ class FileChannel(private val activity: Activity, messenger: BinaryMessenger) : 
         return true
     }
 
-    /** .md는 제공자마다 text/markdown·text/plain·application/octet-stream으로 보고한다 → 셋 다 보여 준다 */
+    /** .md는 제공자마다 text/markdown·text/plain·application/octet-stream, .whmind는 알려지지 않아 octet-stream·zip으로 보고한다 → 모두 보여 주고 앱이 바이트로 식별 */
     private fun openIntent(initial: Uri?) = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).addFlags(GRANT)
         .setType("*/*")
-        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"))
+        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/vnd.woohey.whmind+zip", "application/zip", "text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"))
         .apply { if (initial != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial) }
 
     // ---------- 권한 ----------

@@ -166,7 +166,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Semantics(header: true, child: Text('woohey mindmap', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: c.text))),
               const SizedBox(height: 4),
-              Text('내 .md 파일을 키보드로 펼치는 마인드맵', style: TextStyle(fontSize: 14, color: c.muted)),
+              Text(FileFlow.whmindDefault ? '키보드로 펼치는 마인드맵 — 그림·꾸밈까지 .whmind 파일 하나에, .md는 가져오기·내보내기' : '내 .md 파일을 키보드로 펼치는 마인드맵',
+                  style: TextStyle(fontSize: 14, color: c.muted)),
               const SizedBox(height: 24),
               Wrap(spacing: 10, runSpacing: 10, children: [
                 AppButton(

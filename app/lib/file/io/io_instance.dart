@@ -42,4 +42,14 @@ class IoInstance implements AppInstance {
   String get busyTitle => appBusyTitle;
   @override
   String get busyBody => appBusyBody;
+
+  // 창은 넘겨받지 않는다(OS가 이미 연 창을 앞으로 가져온다)
+  @override
+  bool get canHandOver => false;
+  @override
+  Future<({HandOver answer, String? why})> askHandOver() async => (answer: HandOver.no, why: null);
+  @override
+  void serveHandOver(Future<String?> Function() prepare, void Function() resume) {}
+  @override
+  void onLost(void Function() f) {}
 }

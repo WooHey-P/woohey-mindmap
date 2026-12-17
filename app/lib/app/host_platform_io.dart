@@ -41,4 +41,7 @@ class _IoHostPlatform implements HostPlatform {
   void openUrl(String url) {
     launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).then((_) {}, onError: (Object _) {});
   }
+
+  @override
+  void reload() {}
 }

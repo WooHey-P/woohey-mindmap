@@ -233,7 +233,7 @@ class _PickAccess extends IoAccess {
 }
 
 class _Host implements FlowHost {
-  Session? s;
+  DocSession? s;
   final _q = <(String, void Function(String?))>[];
   Future<(String, void Function(String?))> next() async {
     for (var i = 0; i < 2000 && _q.isEmpty; i++) {
@@ -253,9 +253,9 @@ class _Host implements FlowHost {
   @override
   Future<String?> askText(String title, String body, String value, String okLabel) => _push(title);
   @override
-  Session? session() => s;
+  DocSession? session() => s;
   @override
-  Future<void> load(Session x) async => s = x;
+  Future<void> load(DocSession x) async => s = x;
   @override
   List<Editing> drafts() => const [];
   @override

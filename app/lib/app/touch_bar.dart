@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../input/router.dart';
 import '../map/title_render.dart' show titleLinks;
+import '../doc/wh_session.dart';
 import 'controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -57,6 +58,7 @@ class TouchBar extends StatelessWidget {
             btn('sibling', '+형제', () => act(TouchAct.sibling), semantics: '아래에 형제 추가'),
             btn('edit', '편집', () => act(TouchAct.edit)),
             btn('note', '메모', () => act(TouchAct.note)),
+            btn('deco', '꾸밈', () => act(TouchAct.deco)),
             btn('up', '↑', () => act(TouchAct.up), semantics: '위로 옮기기'),
             btn('down', '↓', () => act(TouchAct.down), semantics: '아래로 옮기기'),
             btn('left', '←', () => act(TouchAct.left), semantics: '왼쪽으로 옮기기'),
@@ -98,6 +100,7 @@ class TouchMenu extends StatelessWidget {
     final entries = <(String, String, TouchAct)>[
       if (titleLinks(s.selectedNode).isNotEmpty) ('link', '링크 열기', TouchAct.link),
       ('parent', '부모 삽입', TouchAct.parent),
+      if (s is WhSession) ('relation', '관계선 잇기', TouchAct.relation),
       ('fold', folded ? '펼치기' : '접기', TouchAct.fold),
       ('copy', '복사', TouchAct.copy),
       ('cut', '잘라내기', TouchAct.cut),

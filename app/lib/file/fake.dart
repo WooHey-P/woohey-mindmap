@@ -8,13 +8,20 @@ import 'store.dart';
 class FakeFile implements FileHandle {
   @override
   final String name;
-  FakeFile(this.name);
+  final String dir; // 하위 폴더 접두('' = 문서 폴더, 'assets/')
+  FakeFile(this.name, [this.dir = '']);
+  String get key => '$dir$name';
 }
 
+/// 폴더. prefix ''가 문서 폴더(docs), 'assets/' 같은 하위 폴더는 [FakeAccess.subdir]
 class FakeDir implements DirHandle {
+  final String prefix;
+  FakeDir([this.prefix = '']);
   @override
-  String get name => 'docs';
+  String get name => prefix.isEmpty ? 'docs' : prefix.substring(0, prefix.length - 1).split('/').last;
 }
+
+String _k(FileHandle h) => h is FakeFile ? h.key : h.name;
 
 class FakeAccess extends FileAccess {
   final files = <String, Uint8List>{};
@@ -43,6 +50,7 @@ class FakeAccess extends FileAccess {
   bool dirCancel = false;
   int dirPicks = 0;
   int writes = 0;
+  int reads = 0; // readBytes 횟수(크기 상한이 읽기 전에 막는지 — 그림)
   int aborts = 0;
   bool isSupported = true;
   final dir = FakeDir();
@@ -59,6 +67,24 @@ class FakeAccess extends FileAccess {
     final n = queue.isEmpty ? null : queue.removeAt(0);
     if (n == null || n == 'cancel') throw const AccessError('AbortError');
     return n;
+  }
+
+  /// OS가 연 파일 흉내: [launch]가 받는 쪽에 넘긴다(받기 전이면 모아 둔다 — 앱을 띄운 파일)
+  void Function(List<FileHandle> files)? _incoming;
+  final _launched = <String>[];
+  void launch(List<String> names) {
+    final f = _incoming;
+    if (f == null) return _launched.addAll(names);
+    f([for (final n in names) FakeFile(n)]);
+  }
+
+  @override
+  void listenIncoming(void Function(List<FileHandle> files) onFiles, {void Function(String message)? onError}) {
+    _incoming = onFiles;
+    if (_launched.isEmpty) return;
+    final l = [..._launched];
+    _launched.clear();
+    launch(l);
   }
 
   @override
@@ -83,17 +109,23 @@ class FakeAccess extends FileAccess {
   }
 
   @override
-  Future<FileHandle?> existing(DirHandle dir, String name) async => files.containsKey(name) ? FakeFile(name) : null;
+  Future<FileHandle?> existing(DirHandle dir, String name) async {
+    final p = (dir as FakeDir).prefix;
+    if (dirs.contains('$p$name/')) throw const AccessError('TypeMismatchError');
+    return files.containsKey('$p$name') ? FakeFile(name, p) : null;
+  }
 
   @override
   Future<FileHandle> create(DirHandle dir, String name) async {
-    files.putIfAbsent(name, () => Uint8List(0));
-    return FakeFile(name);
+    final p = (dir as FakeDir).prefix;
+    files.putIfAbsent('$p$name', () => Uint8List(0));
+    return FakeFile(name, p);
   }
 
   @override
   Future<Uint8List> readBytes(FileHandle h) async {
-    final b = files[h.name];
+    reads++;
+    final b = files[_k(h)];
     if (b == null) throw const AccessError('NotFoundError', 'gone');
     return Uint8List.fromList(b);
   }
@@ -105,7 +137,7 @@ class FakeAccess extends FileAccess {
       final buf = Uint8List.fromList(bytes);
       if (delay > Duration.zero) await Future<void>.delayed(delay);
       if (fail == 'close') throw const AccessError('InvalidStateError', 'close failed');
-      files[h.name] = buf;
+      files[_k(h)] = buf;
       writes++;
     } catch (_) {
       aborts++;
@@ -116,15 +148,56 @@ class FakeAccess extends FileAccess {
   @override
   Future<Perm> permission(FileHandle h, {required bool write, required bool request}) async {
     if (permDelay > Duration.zero) await Future<void>.delayed(permDelay);
-    final q = perm[h.name] ?? Perm.granted;
+    final q = perm[_k(h)] ?? Perm.granted;
     if (q == Perm.granted || !request) return q;
     requests++;
-    perm[h.name] = requestResult;
+    perm[_k(h)] = requestResult;
     return requestResult;
   }
 
   @override
-  Future<bool?> sameEntry(FileHandle? a, FileHandle? b) async => a != null && b != null && a.name == b.name;
+  Future<bool?> sameEntry(FileHandle? a, FileHandle? b) async => a != null && b != null && _k(a) == _k(b);
+
+  // ---------- 그림 폴더 ----------
+  /// 있는 하위 폴더(접두, 끝 '/'). 문서 폴더는 늘 있다
+  final dirs = <String>{};
+
+  /// 폴더 권한(접두 → 값, 없으면 granted). 'dir:'+접두
+  final dirPerm = <String, Perm>{};
+  int dirRequests = 0;
+
+  @override
+  bool get imagesSupported => true;
+
+  @override
+  Future<Perm> dirPermission(DirHandle d, {required bool write, required bool request}) async {
+    final k = 'dir:${(d as FakeDir).prefix}';
+    final q = dirPerm[k] ?? Perm.granted;
+    if (q == Perm.granted || !request) return q;
+    dirRequests++;
+    dirPerm[k] = requestResult;
+    return requestResult;
+  }
+
+  @override
+  Future<DirHandle?> subdir(DirHandle d, String name, {bool create = false}) async {
+    final p = '${(d as FakeDir).prefix}$name/';
+    if (files.containsKey('${d.prefix}$name')) throw const AccessError('TypeMismatchError');
+    if (dirs.contains(p) || files.keys.any((k) => k.startsWith(p))) return FakeDir(p); // 파일이 있으면 폴더도 있다(FAKEFS 새로고침)
+    if (!create) return null;
+    if (fail == 'mkdir') throw const AccessError('NotAllowedError', 'mkdir failed');
+    dirs.add(p);
+    return FakeDir(p);
+  }
+
+  @override
+  Future<int?> fileSize(FileHandle h) async => files[_k(h)]?.length;
+
+  @override
+  Object? dirToRecord(DirHandle d) => {'fake': (d as FakeDir).prefix};
+
+  @override
+  DirHandle? dirFromRecord(Object? r) => r is Map && r['fake'] is String ? FakeDir(r['fake'] as String) : null;
 }
 
 /// 메모리 저장소 + 테스트 훅(__failBackup·__failStore·__backupDelay·__docDelay·__failGetBackup·__failDocs)
@@ -187,6 +260,18 @@ class FakeStore extends Store {
     return [...docs.values];
   }
 
+  /// 문서별 그림 폴더 기록(putDoc과 따로 둔다 — 지우지 않는다)
+  final docDirs = <String, Object?>{};
+
+  @override
+  Future<Object?> docDir(String docId) async {
+    _open();
+    return docDirs[docId];
+  }
+
+  @override
+  Future<void> putDocDir(String docId, Object? rec) => _write(() => rec == null ? docDirs.remove(docId) : docDirs[docId] = rec);
+
   @override
   Future<void> putDoc(DocRec d) async {
     if (docDelay > Duration.zero) await Future<void>.delayed(docDelay);
@@ -194,7 +279,10 @@ class FakeStore extends Store {
   }
 
   @override
-  Future<void> deleteDoc(String docId) => _write(() => docs.remove(docId));
+  Future<void> deleteDoc(String docId) => _write(() {
+    docs.remove(docId);
+    docDirs.remove(docId); // 실제 저장소처럼 한 레코드째(권장 9)
+  });
 
   @override
   Future<List<Recent>> recent() async {

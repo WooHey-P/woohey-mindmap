@@ -1,0 +1,453 @@
+// 꾸밈 패널(오른쪽 사이드바, XMind식 상시 패널). 선택을 따라 내용이 바뀌고, 누르면 바로 반영한다.
+// 버튼은 마우스로 눌러도 포커스를 가져가지 않는다(맵이 키 입력을 지킨다). 글자 칸(경계 제목·요약)은 Enter·포커스를 떠날 때 반영.
+// Esc는 맵으로, ⇧⌘K(패널 안)는 닫기. 휴대폰은 같은 패널을 맵 아래쪽 시트로(app.dart).
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../map/deco.dart';
+import '../map/layout.dart' show Connector, MapStructure, defaultConnector;
+import '../map/map_style.dart';
+import '../map/map_view.dart' show CheckBoxMark;
+import 'controller.dart';
+import 'structure_thumb.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+const decoColorNames = {
+  DecoColor.red: '빨강', DecoColor.orange: '주황', DecoColor.yellow: '노랑', DecoColor.green: '초록', //
+  DecoColor.teal: '청록', DecoColor.blue: '파랑', DecoColor.purple: '보라', DecoColor.gray: '회색',
+};
+const decoShapeNames = {DecoShape.rect: '상자', DecoShape.pill: '둥근', DecoShape.plain: '밑줄'};
+
+/// 패널 대상: 노드 하나 또는 .whmind 형제 범위(range — 범위·요약만). why가 있으면 꾸밀 수 없다(이유를 보인다)
+class DecoTarget {
+  final String key; // 대상이 바뀌면 글자 칸을 새로
+  final String name;
+  final String visible; // 보이는 제목 원문(마커를 붙이거나 뗀다)
+  final Deco deco;
+  final bool root;
+  final bool range;
+  final bool tree; // .whmind: 관계선·떠 있는 토픽
+  final bool images; // 「그림 넣기…」(그림을 지원하는 플랫폼만)
+  final String? why;
+  final List<(String, String)> relations; // 이 노드의 관계선 (id, 보일 글)
+  final List<(String, String)> floats; // 문서의 떠 있는 토픽 (id, 제목)
+  final String? nodeId; // 노드 하나일 때
+  final bool map; // 맵 선택(배경): 맵 설정(레이아웃 등)
+  final bool? checked; // 할 일(null = 체크 상자 없음)
+  const DecoTarget(
+      {required this.key,
+      this.nodeId,
+      this.map = false,
+      this.checked,
+      required this.name,
+      required this.visible,
+      required this.deco,
+      this.root = false,
+      this.range = false,
+      this.tree = false,
+      this.images = false,
+      this.why,
+      this.relations = const [],
+      this.floats = const []});
+
+  /// 꾸밀 수 없는 대상(그림만 넣을 수 있으면 images)
+  factory DecoTarget.blocked(String why, List<(String, String)> floats, {String name = '', bool images = false}) =>
+      DecoTarget(key: 'blocked:$why', name: name, visible: '', deco: Deco.none, why: why, images: images, tree: floats.isNotEmpty, floats: floats);
+}
+
+class DecoPanel extends StatefulWidget {
+  final AppController c;
+  final bool sheet; // 휴대폰 아래쪽 시트
+  const DecoPanel({super.key, required this.c, this.sheet = false});
+
+  @override
+  State<DecoPanel> createState() => _DecoPanelState();
+}
+
+class _DecoPanelState extends State<DecoPanel> {
+  AppController get c => widget.c;
+  final _bTitle = TextEditingController();
+  final _summary = TextEditingController();
+  final _bFocus = FocusNode(debugLabel: 'deco-boundary-title');
+  final _sFocus = FocusNode(debugLabel: 'deco-summary');
+  String? _key;
+  String? _error;
+  bool _held = false; // 글자 칸에 반영하지 못한(검증에 걸린) 초안이 있다 — 그 글자를 반영하거나 대상이 바뀔 때만 풀린다
+
+  @override
+  void initState() {
+    super.initState();
+    c.decoDraft = (commit: _commit, dirty: _dirty, composing: () => _composing);
+    // 글자 칸을 떠나면 반영(Enter와 같다)
+    _bFocus.addListener(() {
+      if (!_bFocus.hasFocus) _commitText();
+    });
+    _sFocus.addListener(() {
+      if (!_sFocus.hasFocus) _commitText();
+    });
+  }
+
+  @override
+  void dispose() {
+    if (c.decoDraft?.commit == _commit) c.decoDraft = null;
+    _bTitle.dispose();
+    _summary.dispose();
+    _bFocus.dispose();
+    _sFocus.dispose();
+    super.dispose();
+  }
+
+  /// 대상이 바뀌었거나(다른 노드) 칸을 쓰는 중이 아니면 칸을 파일 값으로 맞춘다(실행 취소 등)
+  void _sync(DecoTarget t) {
+    final changed = t.key != _key;
+    if (changed) {
+      _key = t.key;
+      _error = null;
+      _held = false;
+    }
+    // 반영하지 못한(검증에 걸린) 글자는 포커스를 떠나도·다른 꾸밈을 눌러도 그대로 둔다 — 고치거나 지울 때까지
+    final held = _held;
+    if (changed || (!_bFocus.hasFocus && !held)) _set(_bTitle, t.deco.boundary ?? '');
+    if (changed || (!_sFocus.hasFocus && !held)) _set(_summary, t.deco.summary ?? '');
+  }
+
+  void _set(TextEditingController ctl, String v) {
+    if (ctl.text != v) ctl.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+  }
+
+  bool get _composing => [_bTitle, _summary].any((t) => t.value.composing.isValid && !t.value.composing.isCollapsed);
+
+  /// 버튼 꾸밈: 쓰던 글자를 먼저 반영하고(걸리면 버튼 동작도 하지 않는다 — 초안 보존) 그 뒤의 꾸밈에 f를 적용
+  void _apply(Deco Function(Deco d) f, [String Function(String visible)? vis]) {
+    if (!_commit()) return;
+    final t = c.decoTarget();
+    if (t.key != _key || t.why != null) return;
+    final err = c.decoApply(t, f(t.deco), vis == null ? t.visible : vis(t.visible));
+    if (mounted) setState(() => _error = err);
+  }
+
+  /// 글자 칸 값으로 만든 꾸밈
+  Deco _fromFields(DecoTarget t) {
+    final b = _bTitle.text.trim(), s = _summary.text.trim();
+    return t.deco.copyWith(
+      boundary: t.deco.boundary == null ? null : () => b,
+      summary: t.root ? null : () => s.isEmpty ? null : s, // 루트 요약은 그리지 않을 뿐 지우지 않는다
+    );
+  }
+
+  /// 반영할 글자(지금 대상이 칸을 채운 그 대상이고 꾸밀 수 있을 때만). 바꿀 것이 없으면 null
+  (DecoTarget, Deco)? _pending() {
+    if (!mounted || c.s == null) return null;
+    final t = c.decoTarget();
+    if (t.key != _key || t.why != null) return null;
+    final next = _fromFields(t);
+    return next == t.deco ? null : (t, next);
+  }
+
+  bool _dirty() => _pending() != null;
+
+  /// 반영(Enter·포커스 떠남·저장·선택 바꾸기 전). 조합 중이거나 검증에 걸리면 false(글자는 그대로)
+  bool _commit() {
+    if (!mounted || c.s == null) return true;
+    final t = c.decoTarget();
+    if (t.key != _key || t.why != null) return true; // 다른 대상·꾸밀 수 없음: 반영할 것 없음(보존은 대상이 바뀔 때 _sync가 푼다)
+    final next = _fromFields(t);
+    if (next == t.deco) {
+      // 글자를 저장된 값으로 되돌렸다: 걸려 있던 상태도 푼다(남기면 실행 취소한 값을 다음 저장이 되살린다)
+      if (_held || _error != null) {
+        setState(() {
+          _held = false;
+          _error = null;
+        });
+      }
+      return true;
+    }
+    if (_composing) return false;
+    final err = c.decoApply(t, next, t.visible);
+    setState(() {
+      _error = err;
+      _held = err != null;
+    });
+    return err == null;
+  }
+
+  void _commitText() => _commit();
+
+  Widget _field(BuildContext context, Key key, TextEditingController ctl, FocusNode focus, String label, {bool enabled = true}) {
+    final col = AppColors.of(context);
+    return Semantics(
+      label: label,
+      child: TextField(
+        key: key,
+        controller: ctl,
+        focusNode: focus,
+        enabled: enabled,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: TextStyle(fontSize: 13, color: col.text),
+        onSubmitted: (_) {
+          if (_commit()) c.focusMap(); // 거부되면 칸에 남아 고친다
+        },
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: label,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: col.controlLine), borderRadius: BorderRadius.circular(6)),
+          disabledBorder: OutlineInputBorder(borderSide: BorderSide(color: col.line), borderRadius: BorderRadius.circular(6)),
+          focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: col.focus, width: 2), borderRadius: BorderRadius.circular(6)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final col = AppColors.of(context);
+    final mc = c.view.colorsFor(context); // 견본은 맵 색(테마)으로
+    final t = c.decoTarget();
+    _sync(t);
+    final on = t.why == null; // 누를 수 있다
+    VoidCallback? act(VoidCallback f) => on ? f : null;
+    final d = t.deco;
+    final marker = leadingMarker(t.visible);
+    Widget label(String s) => Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: col.muted)));
+    Widget row(List<Widget> xs) => Wrap(spacing: 4, runSpacing: 4, children: xs);
+    Widget btn(String key, String text, VoidCallback? run, {bool? pressed, String? sem, Widget? child}) =>
+        AppButton(key: ValueKey(key), pressed: pressed, semanticsLabel: sem, onPressed: run, height: 28, fontSize: 12, padding: const EdgeInsets.symmetric(horizontal: 8), child: child ?? Text(text));
+    Widget swatch(Color c, {double w = 12, double h = 12}) => Container(width: w, height: h, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)));
+    if (t.map) return _frame(context, t, col, _mapBody(context, t, label, btn));
+    final body = <Widget>[
+      if (t.why != null)
+        Padding(padding: const EdgeInsets.only(top: 10), child: Text(t.why!, key: const ValueKey('deco-why'), style: TextStyle(fontSize: 13, color: col.muted, height: 1.5))),
+      if (!t.key.startsWith('blocked:')) ...[
+        if (!t.range) ...[
+          label('마커'),
+          row([
+            for (final m in markerEmojis)
+              btn('deco-marker-$m', m, act(() => _apply((d) => d, (v) => toggleMarker(v, m))), pressed: marker == m, sem: '마커 $m'),
+          ]),
+          if (t.tree && t.nodeId != null) ...[
+            label('할 일 ⇧⌘X'),
+            row([
+              for (final (v, text) in const [(null, '없음'), (false, '할 일'), (true, '완료')])
+                btn('deco-check-${v ?? 'none'}', text, act(() => c.setCheck(t.nodeId!, v)), pressed: t.checked == v),
+            ]),
+          ],
+          label('채우기'),
+          row([
+            btn('deco-fill-none', '없음', act(() => _apply((d) => d.copyWith(fill: () => null))), pressed: d.fill == null),
+            for (final x in DecoColor.values)
+              btn('deco-fill-${x.name}', '', act(() => _apply((d) => d.copyWith(fill: () => x))),
+                  pressed: d.fill == x, sem: decoColorNames[x], child: Row(mainAxisSize: MainAxisSize.min, children: [swatch(mc.deco(x).$1), const SizedBox(width: 4), Text(decoColorNames[x]!)])),
+          ]),
+          label('모양'),
+          // 상자 = 기본: 맵 토픽 모양을 따른다(루트는 상자 — 계획 D1)
+          row([
+            for (final x in DecoShape.values)
+              btn('deco-shape-${x.name}', x == DecoShape.rect ? '기본' : decoShapeNames[x]!, act(() => _apply((d) => d.copyWith(shape: x))), pressed: d.shape == x, sem: x == DecoShape.rect ? '모양 기본(맵 토픽 모양)' : null),
+          ]),
+          label('가지 색(이 노드와 하위로 가는 선)'),
+          row([
+            btn('deco-branch-none', '기본', act(() => _apply((d) => d.copyWith(branch: () => null))), pressed: d.branch == null),
+            for (final x in DecoColor.values)
+              btn('deco-branch-${x.name}', '', act(() => _apply((d) => d.copyWith(branch: () => x))),
+                  pressed: d.branch == x, sem: '가지 ${decoColorNames[x]}', child: Row(mainAxisSize: MainAxisSize.min, children: [swatch(mc.branchOf(x), w: 14, h: 3), const SizedBox(width: 4), Text(decoColorNames[x]!)])),
+          ]),
+        ],
+        label(t.range ? '범위(고른 형제들을 상자로)' : '경계(이 노드와 하위 전체를 상자로)'),
+        Row(children: [
+          btn('deco-boundary', d.boundary != null ? '켜짐' : '꺼짐', act(() => _apply((d) => d.copyWith(boundary: () => d.boundary == null ? '' : null))),
+              pressed: d.boundary != null),
+          const SizedBox(width: 6),
+          Expanded(child: _field(context, const ValueKey('deco-boundary-title'), _bTitle, _bFocus, '경계 제목(선택)', enabled: on && d.boundary != null)),
+        ]),
+        label(t.root ? '요약(루트에는 쓸 수 없습니다)' : t.range ? '요약(고른 형제들을 괄호로 묶고 옆에 글자)' : '요약(자식 전체를 괄호로 묶고 옆에 글자)'),
+        _field(context, const ValueKey('deco-summary'), _summary, _sFocus, '요약 글자 — Enter로 반영, 비우면 없음', enabled: on && !t.root),
+        if (t.tree && !t.range) ...[
+          label('관계선'),
+          for (final (id, text) in t.relations)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(children: [
+                Expanded(child: Text(text, style: TextStyle(fontSize: 13, color: col.text), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                btn('deco-unrel-$id', '지우기', act(() => c.decoUnrel(id)), sem: '관계선 지우기 $text'),
+              ]),
+            ),
+          btn('deco-relation', '관계선 잇기… ⌘L', act(c.relationKey)),
+        ],
+      ],
+      if (t.tree) ...[
+        label('떠 있는 토픽(빈 곳 더블클릭으로도 추가)'),
+        row([
+          btn('deco-float', '추가…', act(c.decoAddFloat)),
+        ]),
+      ],
+      if (t.images) ...[
+        label('그림'),
+        btn('deco-image', '그림 넣기…', c.locked || c.edit.editing ? null : c.decoImage),
+      ],
+      if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, key: const ValueKey('deco-error'), style: TextStyle(fontSize: 13, color: col.danger))),
+      const SizedBox(height: 16),
+    ];
+    return _frame(context, t, col, body);
+  }
+
+  /// 맵 선택 상태의 패널: 레이아웃 고르기 · 떠 있는 토픽 추가(맵 설정은 이 자리에 더 들어온다)
+  List<Widget> _mapBody(BuildContext context, DecoTarget t, Widget Function(String) label, Widget Function(String, String, VoidCallback?, {bool? pressed, String? sem, Widget? child}) btn) {
+    final col = AppColors.of(context);
+    final v = c.view;
+    final cur = v.structure, line = v.connector, shape = v.topicShape, st = v.style;
+    final mc = v.colorsFor(context);
+    // 체크박스 모양 켜고 끄기: 표시는 CheckBoxMark, 누르기·키보드·화면 읽기(toggled)는 AppButton 하나
+    Widget check(String key, String text, bool on, VoidCallback run) => AppButton(
+          key: ValueKey(key),
+          pressed: on,
+          semanticsLabel: text,
+          onPressed: run,
+          height: 30,
+          fontSize: 12,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            CheckBoxMark(checked: on, size: 14, color: col.text, fill: col.accent, onFill: col.accentText),
+            const SizedBox(width: 6),
+            Text(text),
+          ]),
+        );
+    Widget swatch(Color fill, Color edge) => Container(width: 14, height: 14, decoration: BoxDecoration(color: fill, border: Border.all(color: edge), borderRadius: BorderRadius.circular(3)));
+    // 썸네일 카드(높이 28 고정 btn에는 들어가지 않는다). 키·눌림·키보드 동작은 AppButton 그대로
+    Widget card(String key, String text, VoidCallback run, bool pressed, Widget thumb) => AppButton(
+          key: ValueKey(key),
+          pressed: pressed,
+          semanticsLabel: text,
+          onPressed: run,
+          height: thumb is StructureThumb ? thumb.size.height + 26 : 28,
+          fontSize: 12,
+          padding: const EdgeInsets.all(4),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [thumb, const SizedBox(height: 2), Text(text)]),
+        );
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text('토픽을 누르면 그 토픽의 꾸밈으로 돌아갑니다.', style: TextStyle(fontSize: 12, color: col.muted)),
+      ),
+      label('구조 ⇧⌘L'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final s in MapStructure.gallery)
+          // 그 구조로 바꿨을 때의 선(고른 선이 없으면 그 구조의 기본)
+          card('map-layout-${s.name}', s.label, () => c.setLayout(s), cur == s, StructureThumb(structure: s, connector: v.pickedConnector ?? defaultConnector(s), shape: shape, colors: mc)),
+      ]),
+      label('선 모양'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final k in Connector.values)
+          card('map-connector-${k.name}', k.label, () => c.setConnector(k), line == k, StructureThumb(structure: cur, connector: k, shape: shape, colors: mc, size: const Size(64, 40))),
+      ]),
+      label('토픽 모양(꾸밈 모양이 「기본」인 토픽)'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in DecoShape.values) btn('map-shape-${x.name}', decoShapeNames[x]!, () => c.setTopicShape(x), pressed: shape == x, sem: '토픽 모양 ${decoShapeNames[x]}'),
+      ]),
+      // ---- 맵 설정 ----
+      label('색 테마'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in MapTheme.values)
+          btn('map-opt-theme-${x.name}', x.label, () => c.setMapOption('theme', x.name), pressed: st.theme == x, sem: '색 테마 ${x.label}', child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (x != MapTheme.auto) ...[swatch(x.colors(mc).bg, x.colors(mc).branch), const SizedBox(width: 2), swatch(x.colors(mc).root, x.colors(mc).root), const SizedBox(width: 4)],
+            Text(x.label),
+          ])),
+      ]),
+      label('바탕'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in MapBg.values)
+          btn('map-opt-background-${x.name}', x.label, () => c.setMapOption('background', x.name), pressed: st.background == x, sem: '바탕 ${x.label}', child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (x.color != null) ...[swatch(x.color!, col.controlLine), const SizedBox(width: 4)],
+            Text(x.label),
+          ])),
+      ]),
+      label('글꼴'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in MapFont.values) btn('map-opt-font-${x.name}', x.label, () => c.setMapOption('font', x.name), pressed: st.font == x, sem: '글꼴 ${x.label}'),
+      ]),
+      label('선 굵기'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in LineWidth.values) btn('map-opt-lineWidth-${x.name}', x.label, () => c.setMapOption('lineWidth', x.name), pressed: st.lineWidth == x, sem: '선 굵기 ${x.label}'),
+      ]),
+      label('보기'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final (key, text, _) in mapToggles)
+          if (key != 'freeLayout' && key != 'overlap') // 배치 설정은 아래 「배치」 칸
+            btn('map-opt-$key', text, () => c.setMapOption(key, !st.flag(key)), pressed: st.flag(key), sem: text),
+      ]),
+      // ---- 배치: 기본은 정렬, 체크하면 자유 배치 — .whmind만(노드 자리를 파일에 저장) ----
+      if (t.tree) ...[
+        label('배치'),
+        check('map-opt-freeLayout', '자유 배치 — 끌어서 자리 옮기기', st.freeLayout, () => c.setMapOption('freeLayout', !st.freeLayout)),
+        if (st.freeLayout) ...[
+          const SizedBox(height: 4),
+          check('map-opt-overlap', '겹쳐 놓기 허용', st.overlap, () => c.setMapOption('overlap', !st.overlap)),
+          if (!freeStructures.contains(cur))
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('자유 배치는 이 구조에서는 쓰지 않습니다(나무형·트리 구조도만).', style: TextStyle(fontSize: 12, color: col.muted)))
+          else ...[
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('끌면 자리 옮기기, ⌥를 누르고 끌면 부모 바꾸기, ⌥⇧+방향키로 20씩. 끄면 다시 정렬된 모습(옮긴 자리는 남아 다시 켜면 돌아옴). 터치에서 부모를 바꾸려면 잘라내기·붙여넣기.', style: TextStyle(fontSize: 12, color: col.muted))),
+            Padding(padding: const EdgeInsets.only(top: 4), child: btn('map-free-reset', '전체 정렬 ⌥⌘0', c.tidyAll, sem: '전체 정렬')),
+          ],
+        ],
+      ],
+      if (t.tree) ...[
+        label('떠 있는 토픽(빈 곳 더블클릭으로도 추가)'),
+        btn('deco-float', '추가…', c.decoAddFloat),
+      ],
+      const SizedBox(height: 16),
+    ];
+  }
+
+  Widget _frame(BuildContext context, DecoTarget t, AppColors col, List<Widget> body) {
+    return Focus(
+      focusNode: c.decoFocus,
+      onKeyEvent: (_, e) {
+        if (e is KeyUpEvent || _composing) return KeyEventResult.ignored;
+        final kb = HardwareKeyboard.instance;
+        // ⇧⌘K(패널 안): 닫고 맵으로. 전역 키는 패널 안에서 ⌘\·⌘/만 받으므로 여기서
+        if (e.logicalKey == LogicalKeyboardKey.keyK && kb.isShiftPressed && (kb.isMetaPressed || kb.isControlPressed)) {
+          c.closeDeco();
+          return KeyEventResult.handled;
+        }
+        if (e.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+        c.focusMap(); // 패널은 열린 채 맵으로
+        return KeyEventResult.handled;
+      },
+      child: Semantics(
+        container: true,
+        label: '꾸밈',
+        explicitChildNodes: true,
+        child: DecoratedBox(
+          key: const ValueKey('deco-panel'),
+          decoration: BoxDecoration(
+            color: col.surface,
+            border: widget.sheet ? Border(top: BorderSide(color: col.line)) : Border(left: BorderSide(color: col.line)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+              child: Row(children: [
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(t.name.isEmpty ? '꾸밈' : '꾸밈 — ${t.name}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: col.text)),
+                  ),
+                ),
+                AppButton(key: const ValueKey('deco-close'), icon: true, style: BtnStyle.ghost, semanticsLabel: '꾸밈 패널 닫기', onPressed: c.closeDeco, child: const Text('✕')),
+              ]),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: body),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}

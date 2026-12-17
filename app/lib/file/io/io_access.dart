@@ -39,7 +39,13 @@ class IoFile implements FileHandle {
 class IoDir implements DirHandle {
   final String path;
   final String? label;
-  IoDir(this.path, {this.label});
+
+  /// macOS 폴더 북마크(그림 폴더 기록 — 재실행 뒤 폴더째 접근). 하위 폴더는 부모 범위를 쓰므로 null
+  String? bookmark;
+
+  /// 그림 폴더 안(assets/ 등): 링크(심볼릭)인 폴더·파일은 거부한다(C2)
+  final bool strict;
+  IoDir(this.path, {this.label, this.bookmark, this.strict = false});
   @override
   String get name => label ?? _base(path);
 }
@@ -61,10 +67,10 @@ AccessError ioError(Object e) {
 }
 
 const mdTypes = fs.XTypeGroup(
-  label: '마크다운',
-  extensions: ['md', 'markdown'],
-  mimeTypes: ['text/markdown', 'text/x-markdown', 'text/plain'],
-  uniformTypeIdentifiers: ['net.daringfireball.markdown', 'public.plain-text'],
+  label: '마인드맵·마크다운',
+  extensions: ['whmind', 'md', 'markdown'],
+  mimeTypes: ['application/vnd.woohey.whmind+zip', 'text/markdown', 'text/x-markdown', 'text/plain'],
+  uniformTypeIdentifiers: ['dev.woohey.whmind', 'net.daringfireball.markdown', 'public.plain-text'],
 );
 
 final _rand = Random.secure();
@@ -160,6 +166,22 @@ class IoAccess extends FileAccess {
   /// 이 플랫폼에서 모르는 핸들(예전·다른 플랫폼 기록 — io_store.dart): 없는 파일로 다룬다
   static IoFile _io(FileHandle h) => h is IoFile ? h : throw const AccessError('NotFoundError', '이 기기에서 모르는 파일 기록');
 
+  /// macOS: Finder 「열기」·파일을 앱 아이콘에 끌어 놓기(macos/Runner/AppDelegate.swift `application(_:open:)`). 띄운 파일은 takeIncoming으로
+  @override
+  void listenIncoming(void Function(List<FileHandle> files) onFiles, {void Function(String message)? onError}) {
+    final ch = bookmarks;
+    if (ch == null) return;
+    Future<void> take(Object? paths) async {
+      if (paths is! List || paths.isEmpty) return;
+      onFiles([for (final p in paths) await _withBookmark('$p')]);
+    }
+
+    ch.setMethodCallHandler((c) async {
+      if (c.method == 'incoming') await take(c.arguments);
+    });
+    ch.invokeMethod<List<Object?>>('takeIncoming').then(take, onError: (Object _) => onError?.call('Finder에서 연 파일을 받지 못했습니다. 파일 열기로 다시 여세요.'));
+  }
+
   @override
   Future<FileHandle?> pickOpen() async {
     String? p;
@@ -173,19 +195,114 @@ class IoAccess extends FileAccess {
 
   @override
   Future<DirHandle?> pickDir() async {
+    final String? p;
     try {
-      final p = await fs.getDirectoryPath();
-      return p == null ? null : IoDir(p);
+      p = await fs.getDirectoryPath();
     } catch (e) {
       throw ioError(e);
     }
+    if (p == null) return null;
+    final ch = bookmarks;
+    String? bm;
+    if (ch != null) {
+      try {
+        bm = await ch.invokeMethod<String>('bookmark', {'path': p}); // 경로 범용(폴더도) — 그림 폴더 기록용
+      } catch (_) {}
+    }
+    final d = IoDir(p, bookmark: bm);
+    _openedDirs.add(p); // 방금 고른 폴더는 이번 실행에서 접근 가능
+    return d;
   }
+
+  // ---------- 그림 폴더 ----------
+  final _openedDirs = <String>{};
+
+  @override
+  bool get imagesSupported => true;
+
+  @override
+  DirHandle? knownParent(FileHandle doc) => bookmarks == null && doc is IoFile ? IoDir(_parent(doc.path)) : null; // 샌드박스 없음(Windows·Linux)
+
+  /// macOS: 기록의 폴더 북마크를 해석해 접근을 연다(실행마다 한 번). 옮겨졌으면 false
+  Future<bool> _readyDir(IoDir d) async {
+    final ch = bookmarks;
+    if (ch == null || _openedDirs.contains(d.path)) return true;
+    final bm = d.bookmark;
+    if (bm == null) return false;
+    try {
+      final r = await ch.invokeMapMethod<String, Object?>('resolve', {'bookmark': bm, 'path': d.path});
+      if (r == null || r['moved'] == true) return false;
+      _openedDirs.add(d.path);
+      final fresh = r['bookmark'];
+      if (fresh is String) d.bookmark = fresh;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<Perm> dirPermission(DirHandle d, {required bool write, required bool request}) async {
+    final dir = d as IoDir;
+    if (!await _readyDir(dir)) return Perm.denied; // 다시 고르게(폴더 피커)
+    return await Directory(dir.path).exists() ? Perm.granted : Perm.denied;
+  }
+
+  static bool _okName(String name) => name.isNotEmpty && name != '.' && name != '..' && !name.contains(RegExp(r'[/\\:\x00]'));
+
+  @override
+  Future<DirHandle?> subdir(DirHandle d, String name, {bool create = false}) async {
+    final dir = d as IoDir;
+    if (!_okName(name)) throw const AccessError('TypeMismatchError');
+    await _readyDir(dir);
+    final p = _join(dir, name);
+    final t = await FileSystemEntity.type(p, followLinks: false);
+    switch (t) {
+      case FileSystemEntityType.directory:
+        return IoDir(p, strict: true);
+      case FileSystemEntityType.notFound:
+        if (!create) return null;
+        try {
+          await Directory(p).create();
+        } catch (e) {
+          throw ioError(e);
+        }
+        return IoDir(p, strict: true);
+      default:
+        throw const AccessError('TypeMismatchError'); // 파일·링크
+    }
+  }
+
+  @override
+  Future<int?> fileSize(FileHandle h) async {
+    try {
+      return await File(_io(h).path).length();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  DirHandle imageRoot(DirHandle d) {
+    final x = d as IoDir;
+    return IoDir(x.path, label: x.label, bookmark: x.bookmark, strict: true);
+  }
+
+  @override
+  Object? dirToRecord(DirHandle d) => {'path': (d as IoDir).path, if (d.bookmark != null) 'bookmark': d.bookmark};
+
+  @override
+  DirHandle? dirFromRecord(Object? r) => r is Map && r['path'] is String ? IoDir(r['path'] as String, bookmark: r['bookmark'] as String?) : null;
 
   String _join(DirHandle dir, String name) => '${(dir as IoDir).path}${Platform.pathSeparator}$name';
 
   @override
   Future<FileHandle?> existing(DirHandle dir, String name) async {
     final p = _join(dir, name);
+    final strict = (dir as IoDir).strict;
+    if (strict && !_okName(name)) throw const AccessError('TypeMismatchError');
+    if (strict && await FileSystemEntity.isLink(p)) throw const AccessError('TypeMismatchError'); // 그림 폴더 안 링크 거부(C2)
+    if (strict) return await File(p).exists() ? IoFile(p) : null; // 접근은 폴더 범위가 연다 — 파일 북마크 불필요
     final t = await FileSystemEntity.type(p);
     return switch (t) {
       FileSystemEntityType.notFound => null,
@@ -197,12 +314,14 @@ class IoAccess extends FileAccess {
   @override
   Future<FileHandle> create(DirHandle dir, String name) async {
     final p = _join(dir, name);
+    final strict = (dir as IoDir).strict;
+    if (strict && (!_okName(name) || await FileSystemEntity.isLink(p))) throw const AccessError('TypeMismatchError');
     try {
       await File(p).create(); // 이미 있으면 그대로(내용 불변)
     } catch (e) {
       throw ioError(e);
     }
-    return _withBookmark(p);
+    return strict ? IoFile(p) : _withBookmark(p);
   }
 
   @override

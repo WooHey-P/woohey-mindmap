@@ -74,14 +74,30 @@ class WebAccess extends FileAccess {
   @override
   bool supported() => _isFn(globalContext, 'showOpenFilePicker') && _isFn(globalContext, 'showDirectoryPicker') && web.window.navigator['locks'] != null;
 
+  /// 설치한 PWA의 파일 연결(web/manifest.json `file_handlers`) — launchQueue. 설치 안 한 탭·지원 안 하는 브라우저는 없음
+  @override
+  void listenIncoming(void Function(List<FileHandle> files) onFiles, {void Function(String message)? onError}) {
+    final q = globalContext['launchQueue'];
+    if (q == null || !q.isA<JSObject>()) return;
+    (q as JSObject).callMethod('setConsumer'.toJS, ((JSObject params) {
+      final fs = params['files'];
+      if (fs == null || !fs.isA<JSArray>()) return;
+      onFiles([
+        for (final h in (fs as JSArray<web.FileSystemHandle>).toDart)
+          if (h.kind == 'file') WebFile(h as web.FileSystemFileHandle),
+      ]);
+    }).toJS);
+  }
+
   @override
   Future<FileHandle?> pickOpen() => _js(() async {
     try {
       final opts = {
         'types': [
           {
-            'description': '마크다운',
+            'description': '마인드맵·마크다운',
             'accept': {
+              'application/vnd.woohey.whmind+zip': ['.whmind'],
               'text/markdown': ['.md', '.markdown'],
             },
           },
@@ -151,6 +167,48 @@ class WebAccess extends FileAccess {
     if (q == Perm.granted || !request || !_isFn(p, 'requestPermission')) return q;
     return _perm((await p.requestPermission(desc).toDart).toDart);
   });
+
+  // ---------- 그림 폴더 ----------
+  @override
+  bool get imagesSupported => true;
+
+  @override
+  Future<Perm> dirPermission(DirHandle d, {required bool write, required bool request}) => _js(() async {
+    final p = _PermHandle((d as WebDir).js);
+    final desc = {'mode': write ? 'readwrite' : 'read'}.jsify()!;
+    final q = _isFn(p, 'queryPermission') ? _perm((await p.queryPermission(desc).toDart).toDart) : Perm.granted;
+    if (q == Perm.granted || !request || !_isFn(p, 'requestPermission')) return q;
+    return _perm((await p.requestPermission(desc).toDart).toDart);
+  });
+
+  @override
+  Future<DirHandle?> subdir(DirHandle d, String name, {bool create = false}) => _js(() async {
+    try {
+      return WebDir(await (d as WebDir).js.getDirectoryHandle(name, web.FileSystemGetDirectoryOptions(create: create)).toDart);
+    } catch (e) {
+      if (domName(e) == 'NotFoundError' && !create) return null;
+      rethrow; // 같은 이름의 파일이면 TypeMismatchError
+    }
+  });
+
+  @override
+  Future<int?> fileSize(FileHandle h) async {
+    try {
+      return (await (h as WebFile).js.getFile().toDart).size;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Object? dirToRecord(DirHandle d) => (d as WebDir).js; // IndexedDB에 핸들 그대로(구조화 복제)
+
+  @override
+  DirHandle? dirFromRecord(Object? r) {
+    if (r == null) return null;
+    final j = r as JSAny; // 저장소가 돌려준 JS 값
+    return j.isA<web.FileSystemDirectoryHandle>() ? WebDir(j as web.FileSystemDirectoryHandle) : null;
+  }
 
   @override
   Future<bool?> sameEntry(FileHandle? a, FileHandle? b) async {

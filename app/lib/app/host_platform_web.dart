@@ -43,4 +43,7 @@ class _WebHostPlatform implements HostPlatform {
 
   @override
   void openUrl(String url) => web.window.open(url, '_blank', 'noopener');
+
+  @override
+  void reload() => web.window.location.reload();
 }

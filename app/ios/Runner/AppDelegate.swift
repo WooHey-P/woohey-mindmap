@@ -28,8 +28,12 @@ final class FileChannel: NSObject, UIDocumentPickerDelegate {
   private let io = DispatchQueue(label: "woohey.file") // 파일 작업과 opened는 이 줄에서만
   private var opened: [String: (url: URL, started: Bool, fresh: String?)] = [:]
   private var picked: ((URL?) -> Void)?
+  private var channel: FlutterMethodChannel?
+  private var ready = false // Dart가 takeIncoming으로 받을 준비를 알린 뒤에는 바로 보낸다
+  private static var pending: [URL] = [] // 채널이 생기기 전·Dart 준비 전에 OS가 연 파일
 
   private static let mdTypes: [UTType] = [
+    UTType("dev.woohey.whmind"), UTType(filenameExtension: "whmind"),
     UTType("net.daringfireball.markdown"), UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown"), .plainText,
   ].compactMap { $0 }
 
@@ -38,12 +42,29 @@ final class FileChannel: NSObject, UIDocumentPickerDelegate {
   static func register(_ r: FlutterPluginRegistrar) {
     let me = FileChannel(r)
     shared = me
-    FlutterMethodChannel(name: "woohey_mindmap/file", binaryMessenger: r.messenger()).setMethodCallHandler(me.handle)
+    let ch = FlutterMethodChannel(name: "woohey_mindmap/file", binaryMessenger: r.messenger())
+    me.channel = ch
+    ch.setMethodCallHandler(me.handle)
+  }
+
+  /// OS가 연 파일(SceneDelegate, 메인 스레드). 접근을 열고 {id, name, bookmark}로 보낸다
+  static func incoming(_ urls: [URL]) {
+    guard !urls.isEmpty else { return }
+    guard let me = shared, me.ready else { pending += urls; return }
+    me.io.async {
+      let files = urls.map { me.opened($0) }
+      DispatchQueue.main.async { me.channel?.invokeMethod("incoming", arguments: files) }
+    }
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let a = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "takeIncoming":
+      ready = true
+      let urls = Self.pending
+      Self.pending = []
+      run(result) { urls.map { self.opened($0) } }
     case "pickOpen":
       pick(Self.mdTypes, result) { url in try url.map { try self.track($0) } }
     case "pickDir":
@@ -114,6 +135,11 @@ final class FileChannel: NSObject, UIDocumentPickerDelegate {
     var out: [String: Any] = ["id": id, "name": url.lastPathComponent]
     if let b = try? url.bookmarkData() { out["bookmark"] = b.base64EncodedString() }
     return out
+  }
+
+  /// OS가 연 파일: 접근을 열고 {id, name, bookmark}. 실패하면 {error, name} — Dart가 알린다
+  private func opened(_ url: URL) -> [String: Any] {
+    do { return try track(url) } catch { return ["error": flutterError(error).code, "name": url.lastPathComponent] }
   }
 
   /// id의 URL: 이번 실행에서 연 것, 없으면 북마크를 해석해 연다(재실행 뒤)

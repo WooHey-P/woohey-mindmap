@@ -44,7 +44,7 @@ class Host implements OutlineHost, NoteHost {
     });
   }
 
-  final Session s;
+  final DocSession s;
   late final OutlineView outline;
   late final NotePanel note;
   final mapFocus = FocusNode(debugLabel: 'map');
@@ -70,7 +70,7 @@ class Host implements OutlineHost, NoteHost {
   }
 
   @override
-  Session session() => s;
+  DocSession session() => s;
   @override
   void cursor(bool docChanged) => cursorToMap();
   @override

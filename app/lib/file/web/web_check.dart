@@ -1,6 +1,6 @@
 // 웹 실기기 확인용(빌드 옵션 --dart-define=FAKEFS=true 일 때만): 파일 선택 창은 자동화할 수 없어 메모리 파일(FakeAccess)을 쓴다.
-// 바이트는 localStorage에 두어 새로고침해도 남고, 브라우저 콘솔·자동화 도구에서
-// window.__fakeFS.set(이름, base64) · get(이름) → base64 · pick(이름…) · names() 로 다룬다. 단일 탭 잠금은 실제 Web Locks.
+// 바이트는 localStorage에 두어 새로고침해도 남고, 브라우저 콘솔·Orca eval에서
+// window.__fakeFS.set(이름, base64) · get(이름) → base64 · pick(이름…) · launch(이름 — OS에서 파일로 열기) · names() 로 다룬다. 단일 탭 잠금은 실제 Web Locks.
 // 저장소(백업·최근 파일)는 메모리라 새로고침하면 비어 있다(강제 종료 복구는 실제 빌드로 사용자가 확인).
 import 'dart:convert';
 import 'dart:js_interop';
@@ -52,6 +52,7 @@ FileServices createCheckServices() {
       return b == null ? null : base64.encode(b).toJS;
     }).toJS
     ..['pick'] = ((JSString name) => fa.queue.add(name.toDart)).toJS
+    ..['launch'] = ((JSString name) => fa.launch([name.toDart])).toJS // OS에서 파일로 앱 열기 흉내
     ..['names'] = (() => fa.files.keys.join('\n').toJS).toJS;
   (web.window as JSObject)['__fakeFS'] = api;
   return FileServices(access: fa, store: FakeStore(), instance: WebInstance());

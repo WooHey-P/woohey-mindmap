@@ -5,20 +5,37 @@
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:file_selector/file_selector.dart' as fs;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show GestureBinding, PointerEvent, PointerHoverEvent;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
+import 'package:mindmap_core/commands.dart' as cmd;
 import 'package:mindmap_core/mindmap_core.dart' hide Clip, Path, Range, titleLines;
 
 import '../file/flow.dart';
+import '../file/instance.dart';
 import '../file/platform.dart';
 import '../file/store.dart' show Editing, Recent;
 import '../input/router.dart';
+import '../file/access.dart';
+import 'package:mindmap_core/model.dart' show resourceName;
+
+import '../doc/wh_session.dart';
+import '../file/assets.dart';
+import '../map/deco.dart';
+import '../map/map_images.dart';
 import '../map/edit_session.dart';
+import '../map/layout.dart' show Connector, MapStructure;
 import '../map/map_view.dart';
 import '../map/title_render.dart';
 import '../note/note_panel.dart';
+import '../outline/outline_tree.dart';
 import '../outline/outline_view.dart';
+import '../ui/help_table.dart' show keyLabel;
+import 'context_menu.dart';
+import 'deco_panel.dart' show DecoTarget;
 import 'dialogs.dart';
 import 'touch_bar.dart' show MoreSheet;
 import 'hints.dart';
@@ -62,9 +79,18 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         ui = UiWording(files.access.wording.web) {
     edit = EditSession(_EditHost(this));
     router = InputRouter(this, apple: apple, clipboard: clipboard, browserPaste: browserPaste);
-    outline = OutlineView(_OutlineHost(this));
+    outlineText = OutlineView(_OutlineHost(this));
+    outlineTree = OutlineTree(_OutlineHost(this), toast: toast, onInput: () => flow.backup());
     note = NotePanel(_NoteHost(this));
     flow = FileFlow(this, files.access, files.store);
+    view.images = MapImages(
+      onChange: () {
+        if (s != null) view.render(edit.pending);
+        _notify();
+      },
+      scope: () => _imageScope(),
+      loader: _loadImage,
+    );
     // 입력란 글자가 바뀌면 미확정 제목도 즉시 백업
     edit.controller.addListener(() {
       final t = edit.controller.text;
@@ -75,8 +101,59 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     // 포커스가 맵 밖(상단 바 등)이면 선택은 링 없이 밑줄로(포커스 링은 실제 입력 대상 하나에만)
     FocusManager.instance.addListener(_focusChanged);
     // 아웃라인·메모의 한글 조합 시작·끝·포커스에 힌트를 다시 그린다(조합 중에는 ⌘/가 작동하지 않으니 「⌘/」를 숨김)
-    outline.addListener(chrome);
+    view.semMenu = (id) {
+      final at = view.menuAnchor(id);
+      if (at != null) contextMenu(MapPointer(nodeId: id, buttons: 0, position: view.screenRectOf(id)!.center), at);
+    };
+    view.semTap = (id) {
+      final s = this.s;
+      if (s == null || s.nodeOf(id) == null || busy() || modalOpen() || edit.editing) return;
+      if (!decoRelease()) return; // 꾸밈 패널 초안은 지금 노드에 먼저(검증 실패면 선택 유지)
+      clearMulti();
+      _leaveMapSel(); // 같은 토픽을 골라도 맵 선택 끝
+      s.select(id);
+      sync(true);
+      focusMap();
+    };
+    outlineText.addListener(chrome);
+    outlineTree.addListener(chrome);
     note.addListener(chrome);
+    HardwareKeyboard.instance.addHandler(_onHwKey);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+  }
+
+  // ---------- 자동 저장: 마지막 행동(키·누름·스크롤·편집 반영)에서 autoSaveDelay 동안 조용하면 파일에 저장 ----------
+  /// null이면 끔(테스트 기본 — test/flutter_test_config.dart)
+  static Duration? autoSaveDelay = const Duration(seconds: 3);
+  Timer? _autoTimer;
+
+  void _poke() {
+    final d = autoSaveDelay;
+    if (d == null || _disposed) return;
+    _autoTimer?.cancel();
+    _autoTimer = Timer(d, _autoTick);
+  }
+
+  bool _onHwKey(KeyEvent _) {
+    _poke();
+    return false; // 키는 그대로 흘려보낸다
+  }
+
+  void _onPointer(PointerEvent e) {
+    if (e is! PointerHoverEvent) _poke(); // 마우스를 움직이기만 하는 것은 행동이 아니다
+  }
+
+  void _autoTick() {
+    _autoTimer = null;
+    final s = this.s;
+    if (s == null || !s.dirty) return;
+    // 입력 중(제목·아웃라인·메모 초안·조합)·대화상자·잇기·파일 작업 중이면 미뤘다가 끝난 뒤 저장
+    if (locked || modalOpen() || busy() || flow.working || flow.saving || edit.editing || edit.composing || _outlinePending || outlineTree.editing != null || (note.open && note.changed) || relFrom != null) {
+      return _poke();
+    }
+    flow.autoSave().then((ok) {
+      if (ok && identical(this.s, s) && s.dirty) _poke(); // 저장하는 동안 생긴 편집
+    });
   }
 
   final FileServices files;
@@ -102,13 +179,17 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   final helpButton = FocusNode(debugLabel: 'btn-help');
   final menuFocus = FocusNode(debugLabel: 'file-menu', canRequestFocus: false, skipTraversal: true);
 
-  Session? s;
+  DocSession? s;
   @override
   final view = MapController();
   @override
   late final EditSession edit;
   late final InputRouter router;
-  late final OutlineView outline;
+  late final OutlineView outlineText;
+  late final OutlineTree outlineTree;
+
+  /// 지금 문서의 아웃라인: .whmind = 트리 목록, .md = 원문 편집기
+  OutlineSurface get outline => s is WhSession ? outlineTree : outlineText;
   late final NotePanel note;
   late final FileFlow flow;
 
@@ -124,7 +205,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
 
   /// 붙일 노드를 잃은 미확정 입력(전체 글). 사용자가 버릴 때까지 백업에 남긴다
   List<String> orphans = [];
-  String layoutName = '오른쪽 트리';
+  String get layoutName => view.structure.label;
 
   // 상단 바 상태(showStatus)
   SaveStatus saveStatus = SaveStatus.saved;
@@ -158,7 +239,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   // ---------- 부팅 ----------
   Future<void> start() async {
     hintPref = await platform.loadHint();
-    platform.onBeforeUnload(() => unsaved);
+    platform.onBeforeUnload(() => unsaved && !_leaving); // 다른 탭에 넘기고 떠날 때는 묻지 않는다(백업이 넘어감)
     final desktop = !kIsWeb && (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows || defaultTargetPlatform == TargetPlatform.linux);
     if (desktop) _exit = AppLifecycleListener(onExitRequested: _onExitRequested);
     if (!files.access.supported()) return _screen(Screen.unsupported); // 파일 열기 자체를 막고 안내 한 장만
@@ -170,10 +251,107 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   void _activate() {
+    handOverNote = null;
     files.store.allowWrites();
     flow.active = true;
+    files.instance.serveHandOver(_prepareHandOver, _resumeHandOver);
+    files.instance.onLost(_leave);
     _screen(Screen.welcome);
     renderWelcome(focusNew: true);
+    files.access.listenIncoming(incoming, onError: toast); // 잠금을 얻은 뒤에만 받는다(두 번째 창은 첫 창이 닫힐 때까지 기다렸다 연다)
+  }
+
+  // ---------- 다른 탭에서 넘겨받기·넘기기 ----------
+  /// 기다리는 화면의 상태 문구(넘겨받는 중·거절 이유·답 없음)
+  String? handOverNote;
+  bool _asking = false;
+  bool _leaving = false;
+
+  /// 「이 탭에서 쓰기」: 넘겨받으면 waitApp이 끝나 첫 화면으로 이어진다
+  Future<void> takeOver() async {
+    if (_asking || screen != Screen.busy) return;
+    _asking = true;
+    handOverNote = handOverAsking;
+    _notify();
+    final r = await files.instance.askHandOver();
+    _asking = false;
+    if (_disposed || screen != Screen.busy) return;
+    handOverNote = switch (r.answer) {
+      HandOver.ok => null,
+      HandOver.no => handOverRefused(r.why),
+      HandOver.timeout => handOverNoAnswer,
+    };
+    _notify();
+  }
+
+  bool get askingHandOver => _asking;
+
+  /// 넘길 수 없으면 이유(백업에 안 들어가거나 끝나지 않은 작업)
+  String? _handOverBlock() {
+    if (modalOpen()) return '그 탭에 열린 창(대화상자·메뉴)이 있습니다.';
+    if (flow.working || flow.saving) return '그 탭에서 파일 작업 중입니다.';
+    if (busy() || edit.composing) return '그 탭에서 글자를 입력하는 중입니다.';
+    if (_decoDirty) return '그 탭에 적용하지 않은 꾸밈 입력이 있습니다.';
+    final td = outlineTree.draft;
+    if ((edit.editing && _blankDraft.hasMatch(edit.draft)) || (td != null && _blankDraft.hasMatch(td.text))) return '그 탭에 비어 있는 제목 입력이 있습니다.'; // 비운 입력은 백업에 안 들어간다
+    if (backupState == BackupState.failed) return '그 탭의 백업이 실패한 상태입니다.';
+    return null;
+  }
+
+  Future<String?> _prepareHandOver() async {
+    final why = _handOverBlock();
+    if (why != null) return why;
+    lock(true);
+    try {
+      if (await flow.quiesce()) return null; // 잠금을 잃으면 _leave, 아니면 _resumeHandOver
+    } catch (_) {
+      flow.resume();
+    }
+    lock(false);
+    return '그 탭의 저장·백업이 끝나지 않았습니다.';
+  }
+
+  void _resumeHandOver() {
+    flow.resume();
+    lock(false);
+  }
+
+  /// 다른 탭이 잠금을 가져감: 경고 없이 새로 고침(새로 고친 탭은 기다리는 화면)
+  void _leave() {
+    _leaving = true;
+    platform.reload();
+  }
+
+  // ---------- OS에서 연 파일 ----------
+  final _inbox = <FileHandle>[]; // OS 열기 요청 차례(이벤트마다 첫 파일 하나)
+  Timer? _inboxTimer;
+  bool _inboxOpening = false;
+
+  /// 한 이벤트에 여러 개면 첫 파일만(안내). 이벤트는 차례대로 하나씩 연다
+  void incoming(List<FileHandle> fs) {
+    if (fs.isEmpty || _disposed) return;
+    if (fs.length > 1) toast('파일 ${fs.length}개 중 첫 파일 「${fs.first.name}」만 엽니다. 나머지는 하나씩 여세요.');
+    _inbox.add(fs.first);
+    _drainInbox();
+  }
+
+  /// 대화상자·한글 조합·파일 작업(피커·다른 이름 저장 포함) 중이면 기다렸다가(짧은 간격으로 다시 확인) 연다. 하나가 끝나야 다음.
+  /// shortcut: 상태 변화 대신 300ms 간격 확인, 대기가 체감되면 모달 닫힘·조합 끝 알림에 걸어 바로 연다
+  void _drainInbox() {
+    if (_inbox.isEmpty || _disposed || _inboxOpening) return;
+    if (!flow.active || flow.working || busy() || modalOpen() || edit.composing || _helpOpen) {
+      _inboxTimer ??= Timer(const Duration(milliseconds: 300), () {
+        _inboxTimer = null;
+        _drainInbox();
+      });
+      return;
+    }
+    final fh = _inbox.removeAt(0);
+    _inboxOpening = true;
+    flow.openFromOS(fh).whenComplete(() {
+      _inboxOpening = false;
+      _drainInbox();
+    });
   }
 
   void _screen(Screen x) {
@@ -190,7 +368,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   /// 미저장·열린 입력이 있으면 탭 닫기·창 닫기 경고
   bool get unsaved {
     final s = this.s;
-    return s != null && (s.dirty || (s.untitled && s.text.isNotEmpty) || edit.editing || note.open || orphans.isNotEmpty);
+    return s != null && (s.dirty || (s.untitled && s.text.isNotEmpty) || edit.editing || outlineTree.editing != null || note.open || orphans.isNotEmpty || _decoDirty);
   }
 
   // 데스크톱 창 닫기·앱 종료: 미저장이면 「저장하지 않은 변경이 있습니다」(열기·새 맵과 같은 확인)
@@ -203,13 +381,20 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   @override
   void dispose() {
     _disposed = true;
+    view.images?.dispose();
     _exit?.dispose();
     _toastTimer?.cancel();
+    _inboxTimer?.cancel();
+    _autoTimer?.cancel();
+    decoFocus.dispose();
+    HardwareKeyboard.instance.removeHandler(_onHwKey);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
     _debounce?.cancel();
     _unsub?.call();
     FocusManager.instance.removeListener(_focusChanged);
     router.dispose();
-    outline.dispose();
+    outlineText.dispose();
+    outlineTree.dispose();
     note.dispose();
     edit.dispose();
     topFocus.dispose();
@@ -238,7 +423,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   // ---------- 세션 ----------
   /// 세션을 편집 화면에 올린다(파일 열기·새 맵·복구). 이전 세션의 입력란·드로어는 닫는다(떠나기 확인은 flow가 먼저)
   @override
-  Future<void> load(Session next) async {
+  Future<void> load(DocSession next) async {
     _unsub?.call();
     if (edit.editing) edit.cancel(false);
     if (note.open) note.discard();
@@ -247,6 +432,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     touchMenuOpen = false;
     touchLinks = null;
     s = next;
+    _rel = null; // 관계선 잇기는 그 문서에서만
     screen = Screen.editor;
     outline.attach(next);
     _unsub = next.subscribe((c) {
@@ -260,6 +446,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       flow.backup(); // 트랜잭션마다 즉시 백업 큐
       flow.refresh();
     });
+    _multi = {}; // 상자 선택은 그 문서에서만
+    _mapSel = false; // 맵 선택도
+    _mapSelFrom = null;
+    view.hideSelection(false);
+    _multiBase = null;
+    view.setMulti(const {});
     if (_viewReady) {
       view.reset(next);
     } else {
@@ -272,18 +464,18 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   @override
-  Session? session() => s;
+  DocSession? session() => s;
 
   // ---------- 아웃라인·메모 ----------
   /// 맵 명령을 받지 않는 때: 아웃라인·메모 한글 조합 중, 파일 전환 중(입력 잠금)
   @override
-  bool busy() => locked || outline.composing || note.composing;
+  bool busy() => locked || outline.composing || note.composing || _decoComposing;
 
   /// ⌘/·「?」: 편집 중이면 초안·캐럿을 그대로 둔 채 일시 정지하고 도움말, 닫으면 편집으로. 한글 조합 중에는 열지 않는다
   @override
   /// returnTo: 닫으면 돌아갈 포커스(⋯ 메뉴에서 열 때 — 그 메뉴를 열기 전 포커스)
   void help({FocusNode? returnTo}) {
-    if (edit.composing || outline.composing || note.composing || _helpOpen) return;
+    if (edit.composing || outline.composing || note.composing || _decoComposing || _helpOpen) return;
     edit.pause();
     _helpOpen = true;
     _modal<void>(
@@ -326,6 +518,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void toggleOutline() {
     final s = this.s;
     if (s == null) return;
+    if (!outlineOpen && !decoRelease()) return; // 휴대폰은 아웃라인이 꾸밈 시트를 걷는다 — 쓰던 글자를 먼저
     final open = !outlineOpen;
     flushOutline();
     if (!open && outline.hasFocus) {
@@ -342,9 +535,14 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     }
   }
 
+  /// 옆 패널(아웃라인·메모·꾸밈)이 열리고 닫히면 맵 폭이 바뀐다 — 다시 그린 뒤 선택 노드가 가려졌으면 보이게
   void _layoutSide() {
     _notify();
     chrome();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final s = this.s;
+      if (s != null && !_disposed) view.scrollIntoView(s.selection);
+    });
   }
 
   /// F6: 아웃라인으로. 커서가 맵 선택 노드 밖이면 그 노드 제목 줄 끝으로 옮긴다
@@ -363,7 +561,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   /// ⌥Enter: 선택 노드 메모. 연 곳(맵·아웃라인)으로 돌아간다
   void openNoteFrom(NoteFrom from) {
     final s = this.s;
-    if (s == null || edit.editing || busy()) return;
+    if (s == null || edit.editing || busy() || !decoRelease()) return;
     // 적용하지 않은 메모가 열려 있으면 덮어쓰지 않고 그 드로어로(초안 보존)
     if (note.open) {
       note.focus();
@@ -402,9 +600,14 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
 
   /// 아웃라인 커서 줄의 노드를 맵에서 선택(숨은 노드면 조상만 펼침). 포커스는 아웃라인에 남는다
   void _cursorToMap([bool reproject = false]) {
+    if (!decoRelease()) return; // 아웃라인에서 다른 노드로: 꾸밈 패널 초안은 지금 대상에 먼저(반영할 수 없으면 선택을 바꾸지 않는다)
     final s = this.s;
     if (s == null) return;
     final id = s.idOf(nodeAtPos(s.tree, outline.head))!;
+    if (_mapSel && outline.hasFocus) {
+      _leaveMapSel(); // 아웃라인에서 같은 줄을 눌러도 맵 선택 끝
+      reproject = true;
+    }
     if (!reproject && id == s.selection && s.range == null) return; // 같은 노드 안 이동: 강조·맵 갱신 생략
     final folded = s.folded.length;
     if (id != s.selection || s.range != null) s.select(id);
@@ -438,6 +641,18 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       final n = s.nodeOf(note.targetId);
       out.add(n != null ? {'kind': 'note', 'pos': n.start, 'check': n.title, 'text': note.draft} : {'kind': 'orphan', 'text': note.draft});
     }
+    // 트리 아웃라인의 미확정 제목(.whmind)도 같은 꼴로(복구하면 맵 입력란으로 열린다)
+    final td = outlineTree.draft;
+    if (td != null && !_blankDraft.hasMatch(td.text)) {
+      final n = s.nodeOf(td.id);
+      if (n == null) {
+        out.add({'kind': 'orphan', 'text': td.text});
+      } else if (td.fresh) {
+        out.add({'kind': 'pending', 'pos': n.start, 'check': n.title, 'text': td.text, 'how': n.parent == null ? 'child' : 'after'});
+      } else if (td.text != splitDeco(n).visible) {
+        out.add({'kind': 'title', 'pos': n.start, 'check': n.title, 'text': td.text});
+      }
+    }
     final ed = edit;
     if (!ed.editing || _blankDraft.hasMatch(ed.draft)) return out;
     final p = ed.pending;
@@ -460,7 +675,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     final n = s.nodeOf(ed.target);
     if (n == null) {
       out.add({'kind': 'orphan', 'text': ed.draft});
-    } else if (ed.draft != n.title) {
+    } else if (ed.draft != splitDeco(n).visible) {
       out.add({'kind': 'title', 'pos': n.start, 'check': n.title, 'text': ed.draft});
     }
     return out;
@@ -517,7 +732,9 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
           orphans.add(text);
           continue;
         }
-        edit.setDraft(text);
+        // 예전 백업 초안은 꾸밈 주석까지 입력란 글이었다 → 떼어 낸다(확정 때 다시 붙는다)
+        final target = s.nodeOf(hit);
+        edit.setDraft(target == null || how != null ? text : stripDecoSuffix(text, splitDeco(target).raw));
         titleDone = true;
       }
     }
@@ -548,11 +765,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   @override
-  bool commitTitle() => !edit.editing || edit.finish(FinishHow.enter);
+  // 꾸밈 초안을 먼저(제목·아웃라인 확정이 선택을 바꾸면 초안의 대상이 사라진다)
+  bool commitTitle() => decoRelease() && (!edit.editing || edit.finish(FinishHow.enter)) && outlineTree.commitPending();
   @override
   bool applyNote() => !note.open || note.apply(false);
   @override
-  bool hasDraft() => edit.editing || note.open || orphans.isNotEmpty;
+  bool hasDraft() => edit.editing || outlineTree.editing != null || note.open || orphans.isNotEmpty || _decoDirty;
   @override
   void announce(String msg) {
     liveAssert = msg;
@@ -569,7 +787,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   // ---------- 대화상자 ----------
   /// 모달을 열고, 닫으면 열기 직전 포커스로(그 요소가 사라졌거나 포커스를 받을 수 없으면 fallback).
   /// handoff(결과)가 참이면 포커스를 되돌리지 않는다 — 이 모달 위에 다음 모달이 이미 열렸다
-  Future<T?> _modal<T>(Widget dialog, {VoidCallback? fallback, FocusNode? returnTo, bool Function(T? result)? handoff}) async {
+  Future<T?> _modal<T>(Widget dialog, {VoidCallback? fallback, FocusNode? returnTo, bool Function(T? result)? handoff, bool dim = true}) async {
     final ctx = navigatorKey.currentContext;
     if (ctx == null) return null;
     final before = returnTo ?? FocusManager.instance.primaryFocus;
@@ -580,7 +798,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       return result = await showDialog<T>(
         context: ctx,
         barrierDismissible: false,
-        barrierColor: const Color(0x610f1114),
+        barrierColor: dim ? const Color(0x610f1114) : const Color(0x00000000),
         builder: (_) => dialog,
       );
     } finally {
@@ -698,6 +916,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void focusMap() {
     if (s == null) return;
     if (edit.editing) return edit.focus();
+    if (mapSelected) return router.mapFocus.requestFocus(); // 맵 선택: 토픽 입력란을 걸지 않는다(글자가 토픽에 들어가지 않게)
     if (canArm()) {
       edit.arm(true);
     } else {
@@ -705,11 +924,973 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     }
   }
 
+  bool get _decoBlocked => locked || edit.editing || edit.composing || outline.composing || note.composing || modalOpen();
+
+  // ---------- 꾸밈 패널(오른쪽, XMind식 상시 패널) ----------
+  // 열려 있으면 선택을 따라 내용이 바뀌고, 누르면 바로 반영(누를 때마다 실행 취소 한 단계). 마우스로 눌러도 맵이 키 입력을 지킨다.
+  // 휴대폰은 같은 패널을 맵 아래쪽 시트로.
+  bool decoOpen = false;
+  final decoFocus = FocusNode(debugLabel: 'deco-panel', skipTraversal: true);
+
+  /// 패널 글자 칸(경계 제목·요약) 초안 — 패널이 단다. commit = 지금 대상에 반영(검증 실패·조합 중이면 false),
+  /// dirty = 반영하지 않은 글자가 있다. 저장·전환·종료 확인·선택 바꾸기 전에 먼저 반영한다
+  ({bool Function() commit, bool Function() dirty, bool Function() composing})? decoDraft;
+  bool get _decoDirty => decoDraft?.dirty() ?? false;
+  bool get _decoComposing => decoDraft?.composing() ?? false;
+
+  /// 패널 초안을 지금 대상에 반영. 반영할 수 없으면(검증 실패·조합 중) false — 선택을 바꾸지 않는다
+  @override
+  bool decoRelease() => decoDraft?.commit() ?? true;
+
+  /// ⇧⌘K: 닫혀 있으면 열고 패널로 포커스, 패널 안이면 닫고 맵으로, 열려 있는데 포커스가 밖이면 패널로
+  @override
+  Future<void> decorate() async {
+    if (s == null) return;
+    if (touch) return toggleDeco(); // 터치 도구줄 「꾸밈」
+    if (decoOpen && decoFocus.hasFocus) return closeDeco();
+    if (!decoOpen && locked) return;
+    decoOpen = true;
+    _layoutSide();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (decoOpen && decoFocus.context != null) decoFocus.requestFocus();
+    });
+  }
+
+  /// 상단 「꾸밈」 버튼·터치 도구줄: 열기·닫기만(포커스는 그대로 — 맵이 키를 지킨다)
+  void toggleDeco() {
+    if (s == null) return;
+    if (decoOpen) return closeDeco();
+    if (locked) return;
+    decoOpen = true;
+    _layoutSide();
+  }
+
+  void closeDeco() {
+    if (!decoRelease()) return; // 쓰다 만 글자(검증 실패·조합 중)를 버리지 않는다
+    final back = decoFocus.hasFocus;
+    decoOpen = false;
+    _layoutSide();
+    if (back) focusMap();
+  }
+
+  /// 패널 대상(선택이 바뀔 때마다 다시 계산). 꾸밀 수 없으면 why. 맵 선택이면 맵 설정
+  DecoTarget decoTarget() {
+    final s = this.s!;
+    final wh = s is WhSession;
+    if (_mapSel) return DecoTarget(key: '${s.docId}:map', name: '맵', visible: '', deco: Deco.none, map: true, tree: wh);
+    const floats = <(String, String)>[];
+    // 파일 전환 잠금은 패널 전체가 입력을 막는다(app.dart IgnorePointer) — 저장 전 초안 반영은 잠금 중에도 해야 해서 why에 넣지 않는다
+    final busyWhy = edit.editing || edit.composing ? '제목 편집 중입니다 — 확정(Enter)하면 꾸밀 수 있습니다' : null;
+    final rn = s.rangeNodes();
+    if (rn != null && rn.length > 1) {
+      if (s is! WhSession) return DecoTarget.blocked('여러 형제를 묶는 범위·요약은 .whmind 문서에서 쓸 수 있습니다 — 노드 하나를 고르세요', floats);
+      if (rn.any((n) => s.floatOf(s.idOf(n)!) != null)) return DecoTarget.blocked('떠 있는 토픽이 섞인 범위는 묶을 수 없습니다 — 떠 있는 토픽을 빼고 고르세요', floats);
+      final parent = s.idOf(rn.first.parent!)!, from = s.idOf(rn.first)!, to = s.idOf(rn.last)!;
+      final now = s.rangeDecoOf(parent, from, to);
+      return DecoTarget(
+          key: '${s.docId}:r:$parent:$from:$to',
+          name: '형제 ${rn.length}개',
+          visible: ' ',
+          deco: Deco(boundary: now.boundary, summary: now.summary),
+          range: true,
+          tree: true,
+          why: busyWhy,
+          floats: floats);
+    }
+    if (router.rangeMode) return DecoTarget.blocked('범위 선택 중에는 꾸밀 수 없습니다 — 노드 하나를 고르세요', floats);
+    final n = s.selectedNode;
+    if (n.virtual) return DecoTarget.blocked('파일 이름 루트는 꾸밀 수 없습니다 — 맨 위에 # 제목을 두면 꾸밀 수 있습니다', floats);
+    final sp = splitDeco(n);
+    final d = parseDeco(sp.raw);
+    final name = plainTitle(n).replaceAll('\n', ' ');
+    // 깨진 꾸밈 주석이어도 그림은 넣을 수 있게(C16)
+    if (d.broken) return DecoTarget.blocked('이 노드의 꾸밈 주석(<!-- mm: … -->)을 해석할 수 없습니다 — 아웃라인에서 직접 고쳐 주세요', floats, name: name, images: files.access.imagesSupported);
+    final id = s.selection;
+    return DecoTarget(
+      key: '${s.docId}:n:$id',
+      nodeId: id,
+      checked: n.checked,
+      name: name,
+      visible: sp.visible,
+      deco: d,
+      root: n.parent == null,
+      images: files.access.imagesSupported,
+      tree: wh,
+      why: busyWhy,
+      relations: wh
+          ? [
+              for (final x in s.relations())
+                if (x.from == id || x.to == id)
+                  (x.id, '${x.from == id ? '→' : '←'} ${_titleOf(s, x.from == id ? x.to : x.from)}${x.label == null ? '' : ' (${x.label})'}'),
+            ]
+          : const [],
+      floats: floats,
+    );
+  }
+
+  /// 패널에서 바꾼 꾸밈을 바로 반영(제목 바꾸기·범위 꾸밈 한 번 = 실행 취소 한 단계). 거부 사유를 돌려준다(null = 반영·바뀐 것 없음)
+  String? decoApply(DecoTarget t, Deco next, String visible) {
+    final s = this.s;
+    if (s == null || t.why != null) return null;
+    if (decoTarget().key != t.key) return null; // 그 사이 대상이 바뀜
+    // 이번에 쓸 값만 검사(꺼진 경계·루트 요약은 쓰지 않으므로 거부하지 않는다)
+    if ((next.boundary != null && next.boundary != t.deco.boundary && !decoTextOk(next.boundary!)) ||
+        (next.summary != null && next.summary != t.deco.summary && !decoTextOk(next.summary!))) {
+      return '경계 제목·요약에는 --, >, 줄바꿈을 쓸 수 없습니다(파일 주석이 깨집니다).';
+    }
+    if (t.range) {
+      if (s is! WhSession) return null;
+      final rn = s.rangeNodes()!;
+      _cmdResult(s.t.setRangeDeco(s.idOf(rn.first.parent!)!, s.idOf(rn.first)!, s.idOf(rn.last)!, boundary: () => next.boundary, summary: () => next.summary));
+      return null;
+    }
+    if (visible.trim().isEmpty) return '마커만 남은 제목은 만들 수 없습니다.';
+    final n = s.selectedNode;
+    if (next == t.deco && visible == t.visible) return null; // 바꾼 것 없음 — 원문 공백도 그대로
+    final title = joinTitle(visible, writeDeco(splitDeco(n).raw, next));
+    if (title == n.title) return null;
+    _cmdResult(cmd.rename(s, s.selection, title));
+    return null;
+  }
+
+  /// 패널 「그림 넣기…」: 누른 시점의 대상으로
+  Future<void> decoImage() async {
+    if (s == null || _decoBlocked) return;
+    await pickImageFile(at: _imageTarget());
+  }
+
+  void decoAddFloat() {
+    final s = this.s;
+    if (s is WhSession && !_decoBlocked) _addFloat(s);
+  }
+
+
+  void decoUnrel(String id) {
+    final s = this.s;
+    if (s is WhSession && !_decoBlocked) _cmdResult(s.t.removeRelationship(id));
+  }
+
+  /// ⇧⌘B 경계 켜기·끄기: 노드 하나면 그 노드(하위 포함) 경계, 형제 범위면(.whmind) 범위 경계. 끄면 경계 제목도 지운다. 한 번 = 실행 취소 한 단계
+  @override
+  void toggleBoundary() {
+    final s = this.s;
+    if (s == null || _decoBlocked) return;
+    final rn = s.rangeNodes();
+    if (rn != null && rn.length > 1) {
+      if (s is! WhSession) return toast('여러 형제를 묶는 경계는 .whmind 문서에서 쓸 수 있습니다 — 노드 하나를 고르세요');
+      if (rn.any((n) => s.floatOf(s.idOf(n)!) != null)) return toast('떠 있는 토픽이 섞인 범위는 묶을 수 없습니다.');
+      final parent = s.idOf(rn.first.parent!)!, from = s.idOf(rn.first)!, to = s.idOf(rn.last)!;
+      final on = s.rangeDecoOf(parent, from, to).boundary != null;
+      return _cmdResult(s.t.setRangeDeco(parent, from, to, boundary: () => on ? null : ''));
+    }
+    if (router.rangeMode) return toast('범위 선택 중에는 꾸밀 수 없습니다 — 노드 하나를 고르세요');
+    final n = s.selectedNode;
+    if (n.virtual) return toast('파일 이름 루트는 꾸밀 수 없습니다 — 맨 위에 # 제목을 두면 꾸밀 수 있습니다');
+    final sp = splitDeco(n);
+    final d = parseDeco(sp.raw);
+    if (d.broken) return toast('이 노드의 꾸밈 주석(<!-- mm: … -->)을 해석할 수 없습니다 — 아웃라인에서 직접 고쳐 주세요');
+    final next = d.copyWith(boundary: () => d.boundary == null ? '' : null);
+    _cmdResult(cmd.rename(s, s.selection, joinTitle(sp.visible, writeDeco(sp.raw, next))));
+  }
+
+  // ---------- 우클릭 메뉴 ----------
+  /// 노드면 그 노드를 고른 뒤 노드 메뉴, 빈 곳이면 맵 메뉴. 고른 동작은 키·터치 도구줄과 같은 경로
+  @override
+  Future<void> contextMenu(MapPointer p, Offset global) async {
+    final s = this.s;
+    if (s == null || locked || edit.composing || busy() || modalOpen() || relFrom != null) return;
+    if (edit.editing && !edit.finish(FinishHow.blur)) return;
+    if (!decoRelease()) return;
+    flushOutline(); // 아웃라인 타이핑 직후: 미뤄 둔 커서→선택 동기를 지금(메뉴가 포커스를 가져갈 때 뒤늦게 선택을 바꾸지 않게)
+    final id = p.nodeId;
+    // 상자 선택 안의 노드: 선택한 노드 모두에 대한 메뉴
+    if (id != null && multiCount > 1 && inMulti(id)) {
+      final n = multiCount;
+      final targets = {...multiIds}; // 메뉴를 연 때의 대상(닫은 뒤 다시 확인)
+      final pick = await _modal<String>(
+          ContextMenu(at: global, items: [
+            ('delete-multi', '선택한 노드 $n개 삭제', '⌫'),
+            if (view.freeActive) ('tidy-multi', '선택한 가지 정렬', keyLabel('⌥⌘0')),
+            ('clear-multi', '선택 해제', 'Esc'),
+          ]),
+          dim: false,
+          fallback: focusMap);
+      if (s != this.s) return;
+      focusMap();
+      if (pick == 'delete-multi') deleteMulti();
+      if (pick == 'clear-multi') clearMulti();
+      if (pick == 'tidy-multi') tidyIds({for (final x in targets) if (s.nodeOf(x) != null) x});
+      return;
+    }
+    clearMulti();
+    if (id != null) _leaveMapSel(); // 토픽 메뉴 = 그 토픽 고르기(같은 토픽이어도)
+    if (id != null && s.selection != id) {
+      s.select(id);
+      sync(false);
+    }
+    final sel = s.selection, range = s.range; // 메뉴 대상(닫은 뒤 그대로일 때만 실행)
+    final wh = s is WhSession;
+    final n = s.selectedNode;
+    String k(String x) => keyLabel(x);
+    final items = <MenuEntry>[
+      if (id != null) ...[
+        ('child', '자식 추가', 'Tab'),
+        if (n.parent != null && !view.isFloatRoot(id)) ('sibling', '형제 추가', 'Enter'), // 떠 있는 토픽은 루트처럼(형제·부모 없음)
+        if (n.parent != null && !view.isFloatRoot(id)) ('parent', '부모 삽입', k('⌘Enter')),
+        null,
+        if (canArm()) ('edit', '제목 편집', 'F2'),
+        ('note', '메모', k('⌥Enter')),
+        if (wh && !n.virtual) ('check', switch (n.checked) { null => '할 일로 만들기', false => '완료로 표시', true => '할 일 표시 지우기' }, k('⇧⌘X')),
+        if (!n.virtual) ('boundary', '경계 켜기·끄기', k('⇧⌘B')),
+        if (wh && !n.virtual) ('relation', '관계선 잇기…', k('⌘L')),
+        ('deco', '꾸밈 패널', k('⇧⌘K')),
+        if (wh && n.parent != null && !view.isFloatRoot(id)) ('detach', '떼어서 띄우기', view.freeActive ? k('⌥ + 빈 곳에 끌기') : '빈 곳에 끌기'),
+        if (wh && view.freeActive) ('tidy', '이 가지 정렬', k('⌥⌘0')), // 이 토픽과 하위의 옮긴 자리를 자동 자리로
+        if (wh && view.freeActive && view.offsetOf(id) != null) ('reset-offset', '자리 되돌리기', '이 토픽만'), // 자기 오프셋만(조상이 옮긴 만큼은 남는다)
+        if (wh && view.isFloatRoot(id)) ('attach', '맵에 붙이기', '토픽에 끌기'),
+        if (n.children.isNotEmpty && n.parent != null) ('fold', s.folded.contains(s.selection) ? '펼치기' : '접기', k('⌥.')),
+        null,
+        ('copy', '복사', k('⌘C')),
+        if (n.parent != null) ('cut', '잘라내기', k('⌘X')),
+        if (!router.browserPaste) ('paste', '붙여넣기', k('⌘V')), // 웹은 브라우저 붙여넣기 동작 안에서만 클립보드를 준다 — ⌘V로
+        if (n.parent != null) ...[null, ('delete', '삭제', '⌫')],
+      ] else ...[
+        if (wh) ('float', '여기에 떠 있는 토픽…', '더블클릭'),
+        ('fit', '전체 맞춤', k('⌘0')),
+        if (wh && view.freeActive) ('tidy-all', '전체 정렬', k('⌥⌘0')),
+        ('layout', '레이아웃 전환', k('⇧⌘L')),
+        ('outline', outlineOpen ? '아웃라인 닫기' : '아웃라인 열기', k('⌘\\')),
+      ],
+    ];
+    final pick = await _modal<String>(ContextMenu(at: global, items: items), dim: false, fallback: focusMap);
+    if (pick == null || s != this.s) return;
+    // 메뉴 동작은 맵 선택 상태 경로(클립보드 등은 맵 포커스를 본다). 포커스는 마이크로태스크에서 적용되므로 기다렸다가 다시 확인
+    focusMap();
+    await Future<void>.delayed(Duration.zero);
+    if (s != this.s || modalOpen() || locked || (id != null && s.nodeOf(id) == null)) return;
+    if (s.selection != sel || s.range != range) return toast('메뉴를 연 뒤 선택이 바뀌어 실행하지 않았습니다.');
+    switch (pick) {
+      case 'child':
+        router.touch(TouchAct.child);
+      case 'sibling':
+        router.touch(TouchAct.sibling);
+      case 'parent':
+        router.touch(TouchAct.parent);
+      case 'edit':
+        router.touch(TouchAct.edit);
+      case 'note':
+        router.touch(TouchAct.note);
+      case 'check':
+        toggleCheck();
+      case 'boundary':
+        toggleBoundary();
+      case 'relation':
+        relationKey();
+      case 'deco':
+        if (!decoOpen) toggleDeco();
+      case 'reset-offset':
+        resetOffset(id!);
+      case 'tidy':
+        tidyIds({id!});
+      case 'tidy-all':
+        tidyAll();
+      case 'detach':
+        final r = view.rectOf(id!);
+        if (r != null) detachNode(id, r.topLeft + const Offset(40, 40)); // 조금 옆으로 떼어 보이게
+      case 'attach':
+        if (s is WhSession && dragAllowed(id!)) _cmdResult(s.t.attach(id));
+      case 'fold':
+        router.touch(TouchAct.fold);
+      case 'copy':
+        router.touch(TouchAct.copy);
+      case 'cut':
+        router.touch(TouchAct.cut);
+      case 'paste':
+        router.touch(TouchAct.paste);
+      case 'delete':
+        router.touch(TouchAct.delete);
+      case 'float':
+        floatAt(p.position);
+      case 'fit':
+        view.fit();
+      case 'layout':
+        toggleLayout();
+      case 'outline':
+        toggleOutline();
+    }
+  }
+
+  /// 노드 끌어 옮기기(.whmind): 루트·편집·조합·대화상자·잇기·터치 범위 모드 중에는 시작하지 않는다
+  @override
+  bool dragAllowed(String id) {
+    final s = this.s;
+    return s is WhSession && !_decoBlocked && !busy() && !_decoDirty && relFrom == null && !router.rangeMode && s.nodeOf(id)?.parent != null;
+  }
+
+  /// 놓기: 하나면 parent의 index번째로, 상자 선택 안의 노드면 선택한 노드 모두를 가리킨 자리로(하위 포함). 한 번 = 실행 취소 한 단계
+  @override
+  void dropNode(String id, DropAt at) {
+    final s = this.s;
+    if (s is! WhSession || !dragAllowed(id)) return;
+    if (multiCount > 1 && inMulti(id)) {
+      final ids = multiIds;
+      final r = at.child
+          ? s.t.moveMany(ids, at.parent)
+          : at.before
+              ? s.t.moveMany(ids, at.parent, beforeId: at.near)
+              : s.t.moveMany(ids, at.parent, afterId: at.near);
+      _cmdResult(r);
+      _setMulti({for (final i in ids) if (s.nodeOf(i) != null) i}); // 옮긴 뒤에도 같은 노드들을 선택한 채
+      return;
+    }
+    // 화면 형제 번호는 떠 있는 토픽을 뺀 것이라 core 번호와 다르다 — 가리킨 노드 앞뒤로
+    _cmdResult(at.child
+        ? s.t.moveTo(id, at.parent, 1 << 30)
+        : at.before
+            ? s.t.moveMany([id], at.parent, beforeId: at.near)
+            : s.t.moveMany([id], at.parent, afterId: at.near));
+  }
+
+  /// 떼어서 띄우기(빈 곳에 놓기·우클릭): 하위째 루트의 자식으로 옮기고 그 자리에. 한 번 = 실행 취소 한 단계
+  @override
+  void detachNode(String id, Offset at) {
+    final s = this.s;
+    if (s is! WhSession || !dragAllowed(id)) return;
+    clearMulti();
+    _cmdResult(s.t.detach(id, at.dx, at.dy));
+  }
+
+  // ---------- 맵 선택(배경을 누르면 토픽 선택 해제, 그때 꾸밈 패널은 맵 설정) ----------
+  bool _mapSel = false;
+  String? _mapSelFrom; // 맵 선택에 들어갈 때의 토픽(다시 고를 대상)
+  @override
+  bool get mapSelected => _mapSel;
+
+  @override
+  void selectMap() {
+    final s = this.s;
+    if (s == null || _mapSel || locked || edit.editing || edit.composing || relFrom != null) return;
+    if (!decoRelease()) return;
+    clearMulti();
+    s.setRange(null);
+    _mapSel = true;
+    _mapSelFrom = s.selection;
+    view.hideSelection(true);
+    router.mapFocus.requestFocus();
+    chrome();
+  }
+
+  /// 맵 선택을 풀고 직전 토픽을 다시 고른다(키 동작은 하지 않는다)
+  @override
+  void reselect() {
+    final s = this.s;
+    _leaveMapSel();
+    if (s == null) return;
+    final back = _mapSelFrom;
+    if (back != null && s.nodeOf(back) != null && s.selection != back) s.select(back);
+    sync(true);
+    focusMap();
+  }
+
+  void _leaveMapSel() {
+    if (!_mapSel) return;
+    _mapSel = false;
+    view.hideSelection(false);
+    _layoutSide(); // 꾸밈 패널이 토픽 꾸밈으로
+  }
+
+  // ---------- 상자 선택(바탕화면처럼 빈 곳을 끌어 여러 노드를 골라 지우거나 옮기기) ----------
+  Set<String> _multi = {};
+  Set<String>? _multiBase; // 상자를 그리기 시작할 때의 선택(⇧로 더하기·취소의 기준) — null = 그리는 중이 아님
+
+  @override
+  Set<String> get multiIds => {for (final i in _multi) if (s?.nodeOf(i) != null && view.has(i)) i}; // 접혀 숨은 노드는 빼고
+  @override
+  int get multiCount => multiIds.length;
+  @override
+  bool inMulti(String id) => _multi.contains(id);
+  // 상자로 둘 이상 골랐던 선택이 남아 있다 — 접어서 보이는 것이 줄어도 ⌫는 그 선택(보이는 것)만 지운다
+  @override
+  bool get multiActive => _multi.length > 1;
+
+  void _setMulti(Set<String> ids) {
+    _multi = ids;
+    view.setMulti(ids.length > 1 ? ids : const {});
+    if (ids.length > 1) announce('노드 ${ids.length}개 선택. 지우기는 ⌫, 해제는 Esc'); // 화면 읽기
+    chrome();
+  }
+
+  @override
+  void clearMulti() {
+    if (_multi.isEmpty) return;
+    _setMulti({});
+  }
+
+  @override
+  bool marqueeAllowed() {
+    final s = this.s;
+    return s is WhSession && !_decoBlocked && !busy() && relFrom == null && !router.rangeMode;
+  }
+
+  @override
+  void marquee(Set<String> ids, {required bool add, required bool done}) {
+    final s = this.s;
+    if (s == null) return;
+    if (ids.isNotEmpty) _leaveMapSel(); // 상자로 고른 것은 보이게
+    final base = _multiBase ??= add ? {...multiIds} : <String>{}; // 처음 한 번만
+    final all = {...base, ...ids};
+    if (!done) {
+      _multi = all;
+      view.setMulti(all.length > 1 ? all : const {});
+      return;
+    }
+    _multiBase = null;
+    if (!decoRelease()) return _setMulti({});
+    if (all.isEmpty) return _setMulti({});
+    // 키보드 대상은 문서 순서로 첫 노드(하나면 그 노드만 고른 것과 같다)
+    String? first;
+    void walk(MNode n) {
+      if (first != null) return;
+      final id = s.idOf(n);
+      if (id != null && all.contains(id)) {
+        first = id;
+        return;
+      }
+      for (final c in n.children) {
+        walk(c);
+      }
+    }
+
+    walk(s.tree);
+    s.setRange(null); // 키보드 형제 범위가 남아 상자 밖 노드까지 지우지 않게
+    if (first != null) s.select(first!);
+    _setMulti(all.length > 1 ? all : {});
+    sync(false);
+    focusMap();
+  }
+
+  @override
+  void toggleMulti(String id) {
+    final s = this.s;
+    if (s == null || s.nodeOf(id)?.parent == null) return; // 루트는 여러 노드 선택에 넣지 않는다
+    if (_mapSel) {
+      _leaveMapSel(); // 맵 선택에서 ⌘클릭 = 그 토픽부터(숨어 있던 직전 토픽은 넣지 않음)
+      clearMulti();
+      s.select(id);
+      sync(false);
+      return focusMap(); // 꾸밈 패널에서 ⌘클릭해도 키는 맵으로
+    }
+    final set = multiActive ? {...multiIds} : {if (s.nodeOf(s.selection)?.parent != null && view.has(s.selection)) s.selection};
+    final adding = !set.remove(id);
+    if (adding) set.add(id);
+    s.setRange(null);
+    // 키보드 대상: 넣었으면 그 노드, 뺐으면 남은 것 중 하나
+    final focus = adding ? id : (set.isEmpty ? s.selection : (set.contains(s.selection) ? s.selection : set.first));
+    if (s.nodeOf(focus) != null) s.select(focus);
+    _setMulti(set.length > 1 ? set : {});
+    sync(false);
+    focusMap();
+  }
+
+  /// 상자 선택한 노드를 모두 지운다(하위 포함, 루트는 빼고). 한 번 = 실행 취소 한 단계
+  @override
+  void deleteMulti() {
+    final s = this.s;
+    if (s is! WhSession || _decoBlocked || busy()) return;
+    final ids = multiIds;
+    _setMulti({});
+    if (ids.isEmpty) return sync(false); // 남은(보이는) 선택이 없으면 아무것도 지우지 않는다
+    _cmdResult(s.t.removeMany(ids));
+  }
+
+  /// 관계선 잇기 중 노드 누르기(마우스·터치) = 그 노드로 잇기
+  @override
+  bool relationPick(String id) {
+    final from = relFrom;
+    final s = this.s;
+    if (from == null || s == null) return false;
+    s.select(id);
+    sync(false);
+    _finishRelation(from);
+    return true;
+  }
+
+  /// 할 일(.whmind): id면 그 노드 완료↔미완료(맵 체크 상자), 없으면 선택 노드 없음→할 일→완료→없음(⇧⌘X)
+  @override
+  void toggleCheck([String? id]) {
+    final s = this.s;
+    if (s == null || _decoBlocked) return;
+    final n = s.nodeOf(id ?? s.selection);
+    if (n == null || n.virtual) return;
+    setCheck(id ?? s.selection, id != null ? !(n.checked ?? false) : switch (n.checked) { null => false, false => true, true => null });
+  }
+
+  /// 할 일 상태 바꾸기(null = 체크 상자 없음). 한 번 = 실행 취소 한 단계
+  void setCheck(String id, bool? v) {
+    final s = this.s;
+    if (s == null || _decoBlocked) return;
+    if (s is! WhSession) return toast('할 일 체크는 .whmind 문서에서 쓸 수 있습니다');
+    _cmdResult(s.t.setChecked(id, v));
+  }
+
+  /// ⌘L 관계선 잇기 시작(선택 노드에서) — 꾸밈 패널 「관계선」과 같다
+  @override
+  void relationKey() {
+    final s = this.s;
+    if (s == null || _decoBlocked || relFrom != null) return;
+    if (s is! WhSession) return toast('관계선은 .whmind 문서에서 쓸 수 있습니다');
+    if (s.selectedNode.virtual) return toast('파일 이름 루트에서는 관계선을 이을 수 없습니다');
+    _startRelation(s.selection);
+  }
+
+  /// 빈 곳 더블클릭: 그 자리에 떠 있는 토픽(.whmind만, 맵 노드와 같은 입력 조건)
+  @override
+  void floatAt(Offset local) {
+    final s = this.s;
+    if (s is! WhSession || !_floatInputOk) return;
+    _addFloat(s, view.toMap(local));
+  }
+
+  String _titleOf(DocSession s, String id) {
+    final n = s.nodeOf(id);
+    return n == null ? '?' : plainTitle(n).replaceAll('\n', ' ');
+  }
+
+  void _cmdResult(cmd.CmdResult r) {
+    if (r is cmd.CmdFail) toast(r.userMessage);
+    sync(true, true);
+  }
+
+  // ---------- 관계선 잇기: 시작 노드 → 방향키로 고른 노드에서 Enter ----------
+  /// 관계선 잇기 중인 시작 노드(그 문서에서만 — 문서가 바뀌거나 시작 노드가 사라지면 그만)
+  ({DocSession s, String id})? _rel;
+  String? get relFrom {
+    final r = _rel;
+    if (r == null) return null;
+    if (!identical(r.s, s) || r.s.nodeOf(r.id) == null) {
+      _rel = null;
+      return null;
+    }
+    return r.id;
+  }
+
+  void _startRelation(String from) {
+    _rel = (s: s!, id: from);
+    toast(touch ? '이을 노드를 누르세요 — 처음 노드를 다시 누르면 그만둡니다' : '이을 노드를 누르거나 방향키로 고르고 Enter — Esc는 그만두기');
+    focusMap();
+    chrome();
+  }
+
+  @override
+  bool pickKey(KeyEvent e) {
+    final from = relFrom;
+    if (from == null) return false;
+    final k = e.logicalKey;
+    final kb = HardwareKeyboard.instance;
+    final mods = kb.isAltPressed || kb.isShiftPressed || kb.isMetaPressed || kb.isControlPressed;
+    // 수정 키 없는 방향키만 평소대로(노드 고르기). ⌥방향키(옮기기)·⇧방향키(범위) 등은 막는다
+    if (!mods && {LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight}.contains(k)) return false;
+    if (k == LogicalKeyboardKey.escape) {
+      _rel = null;
+      toast('관계선 잇기를 그만뒀습니다');
+      chrome();
+      return true;
+    }
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      _finishRelation(from);
+      return true;
+    }
+    return true; // 고르는 동안 다른 편집 키는 받지 않는다
+  }
+
+  Future<void> _finishRelation(String from) async {
+    final s = this.s;
+    _rel = null;
+    chrome();
+    if (s is! WhSession || s.nodeOf(from) == null) return;
+    final to = s.selection;
+    if (to == from) return toast('같은 노드끼리는 이을 수 없습니다 — 다른 노드를 고르세요');
+    final label = await askText('관계선 이름', '「${_titleOf(s, from)}」 → 「${_titleOf(s, to)}」. 비워 두면 이름 없이 잇습니다.', '', '잇기');
+    if (label == null || s != this.s) return;
+    _cmdResult(s.t.addRelationship(from, to, label));
+  }
+
+  // ---------- 떠 있는 토픽 ----------
+  // 떠 있는 토픽도 다른 토픽처럼(누르면 고르기, Tab·Enter로 토픽 추가 등) — 루트의 자식 + 자기 자리(core floatPos)
+  /// at = 놓을 맵 좌표(왼쪽 위). 없으면 맵 오른쪽 위. 만들고 고른 뒤 바로 제목 쓰기(글자를 치면 「떠 있는 토픽」을 바꾼다)
+  void _addFloat(WhSession s, [Offset? at]) {
+    if (!_floatInputOk) return;
+    final b = view.layout?.bounds ?? Rect.zero;
+    final p = at ?? Offset(b.right + 40, b.top);
+    final r = s.t.addFloatingTopic('떠 있는 토픽', p.dx, p.dy);
+    _cmdResult(r);
+    if (r is cmd.CmdOk && identical(s, this.s)) edit.beginReplace();
+  }
+
+  /// 떠 있는 토픽 누르기·끌기도 맵 노드와 같은 입력 조건(조합·편집·대화상자·파일 작업 중이면 받지 않음)
+  bool get _floatInputOk => !locked && !modalOpen() && !busy() && !edit.editing && !edit.composing && relFrom == null;
+
+  @override
+  bool floatAllowed() => s is WhSession && _floatInputOk;
+
+  @override
+  void floatMoved(String id, Offset at) {
+    final s = this.s;
+    if (s is! WhSession) return;
+    if (!_floatInputOk) return view.render(edit.pending); // 받지 않으면 화면 위치도 파일 위치로 되돌린다
+    _cmdResult(s.t.setFloatPos(id, at.dx, at.dy));
+  }
+
+  // ---------- 그림 ----------
+  late final _assets = Assets(files.access);
+  bool _imaging = false; // 한 번에 하나(C6)
+
+  static const _imageTypes = fs.XTypeGroup(
+    label: '그림',
+    extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'],
+    mimeTypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+    uniformTypeIdentifiers: ['public.png', 'public.jpeg', 'com.compuserve.gif', 'org.webmproject.webp'],
+  );
+
+  /// 그림 대상: 시작 시점의 문서·노드·파일 연결(필수 4 — 끝날 때 바뀌었으면 넣지 않는다)
+  ({DocSession s, String id, FileHandle? fh})? _imageTarget() {
+    final s0 = s;
+    return s0 == null ? null : (s: s0, id: s0.selection, fh: flow.handle);
+  }
+
+  /// 꾸밈 패널 「그림 넣기…」: 누른 시점의 대상으로 그림 파일 고르기 → [insertImage]
+  Future<void> pickImageFile({({DocSession s, String id, FileHandle? fh})? at}) async {
+    final t = at ?? _imageTarget();
+    if (t == null || s != t.s || !identical(flow.handle, t.fh)) return; // 시트가 열린 사이 문서·연결이 바뀌었으면 그만
+    final fs.XFile? x;
+    try {
+      x = await fs.openFile(acceptedTypeGroups: const [_imageTypes]);
+    } catch (e) {
+      return toast('그림 파일을 열지 못했습니다(${errName(e)})');
+    }
+    if (x == null) return;
+    final size = await x.length();
+    await insertImage(ImageInput(size, x.readAsBytes), at: t);
+  }
+
+  // 파일 연결 번호: 핸들 객체마다 늘어나는 번호(identityHashCode는 겹칠 수 있다 — 권장 6)
+  final _linkIds = Expando<int>();
+  int _nextLink = 0;
+
+  /// 썸네일·폴더 기억의 범위(문서 + 파일 연결). 그림 미지원 플랫폼·파일 없는 문서는 null(권장 10)
+  String? _imageScope() {
+    final s0 = s, fh = flow.handle;
+    if (s0 is WhSession) return 'wh|${s0.docId}'; // 그림이 파일 안 — 폴더·권한 없음
+    if (s0 == null || fh == null || !files.access.imagesSupported) return null;
+    return '${s0.docId}|${_linkIds[fh] ??= ++_nextLink}';
+  }
+
+  final _dirs = <String, DirHandle>{}; // 범위별 폴더 후보(기록·부모) — 상단 버튼이 I/O 없이 바로 권한 요청(권장 7)
+  final _verified = <String, DirHandle>{}; // 범위별 「이 문서가 들어 있음」을 확인한 폴더(필수 3)
+
+  /// 이 문서의 그림 폴더 후보: 저장된 기록 → 경로로 아는 부모(Windows·Linux). 이 문서 폴더인지는 [_verify]
+  Future<DirHandle?> _docDir(DocSession s0, FileHandle fh) async {
+    final fa = files.access;
+    final sc0 = _imageScope();
+    final mem = sc0 == null ? null : _dirs[sc0];
+    if (mem != null) return mem; // 이번 실행에서 이 연결로 고른·확인한 폴더(기록 실패해도 유지 — 권장 2). 쓰기 전 _verify는 그대로
+    DirHandle? d;
+    try {
+      d = fa.dirFromRecord(await files.store.docDir(s0.docId));
+    } catch (_) {}
+    d ??= fa.knownParent(fh);
+    final sc = _imageScope();
+    if (d != null && sc != null && _sameDoc(s0, fh)) _dirs[sc] = d;
+    return d;
+  }
+
+  /// 그 폴더에 이 문서가 정말 있는가 — 다른 이름 저장 뒤 남은 옛 기록·다른 문서의 기록을 쓰지 않게(필수 3). 읽기 권한이 있어야 한다
+  Future<bool> _verify(DirHandle d, FileHandle fh) async {
+    final sc = _imageScope();
+    if (sc != null && identical(_verified[sc], d)) return true;
+    try {
+      final fa = files.access;
+      final ex = await fa.existing(d, fh.name);
+      if (ex == null || await fa.sameEntry(ex, fh) != true) return false;
+    } catch (_) {
+      return false;
+    }
+    if (sc != null && sc == _imageScope()) _verified[sc] = d;
+    return true;
+  }
+
+  bool _sameDoc(DocSession s0, FileHandle fh) => s == s0 && identical(flow.handle, fh);
+
+  /// 문서 폴더 고르기: 안내 대화상자의 버튼 클릭 뒤 곧바로 피커(C7 — 다른 I/O보다 먼저), 그 폴더에 이 문서가 있는지 확인, 기록
+  Future<DirHandle?> _chooseDocDir(DocSession s0, FileHandle fh) async {
+    final a = await ask('그림 폴더 연결', '그림은 이 문서가 있는 폴더의 assets 폴더에 저장하고 거기서 읽습니다. 「${fh.name}」이 들어 있는 폴더를 골라 주세요.',
+        const [Btn('취소', 'cancel'), Btn('폴더 고르기', 'pick', kind: BtnKind.primary, start: true)]);
+    if (a != 'pick') return null;
+    final fa = files.access;
+    final DirHandle? d;
+    try {
+      d = await fa.pickDir();
+    } catch (e) {
+      toast('폴더를 고르지 못했습니다(${errName(e)})');
+      return null;
+    }
+    if (d == null || !_sameDoc(s0, fh)) return null;
+    if (!await _verify(d, fh)) {
+      toast('「${d.name}」 폴더에는 이 문서(${fh.name})가 없습니다 — 문서가 있는 폴더를 골라 주세요');
+      return null;
+    }
+    if (!_sameDoc(s0, fh)) return null; // 늦은 요청이 바뀐 문서에 옛 폴더를 기록하지 않게(C4)
+    final sc = _imageScope();
+    if (sc != null) _dirs[sc] = d;
+    final rec = fa.dirToRecord(d);
+    if (rec != null) {
+      try {
+        await files.store.putDocDir(s0.docId, rec);
+      } catch (_) {} // 기록 실패: 이번 실행에서는 쓸 수 있다(다음 실행에 다시 묻는다)
+    }
+    view.images?.reset();
+    return d;
+  }
+
+  /// 그림 넣기(붙여넣기·그림 넣기…): 저장 확인 → 폴더 확보 → assets/에 쓰기 → 노드 메모에 단락(실행 취소 1단계).
+  /// 대상(문서·노드·파일 연결)은 시작 시점 것 — await마다 그대로인지 확인한다(C6·필수 4). 그림 쓰기가 실패하면 메모를 바꾸지 않는다
+  @override
+  Future<void> insertImage(ImageInput img, {({DocSession s, String id, FileHandle? fh})? at}) async {
+    final t = at ?? _imageTarget();
+    if (t == null || _imaging || modalOpen() || edit.editing || edit.composing) return;
+    final s0 = t.s, id = t.id;
+    if (!files.access.imagesSupported) return toast('이 기기에서는 아직 그림을 넣을 수 없습니다');
+    if (note.open) return toast('열린 메모를 먼저 적용하세요 — 그림은 메모에 들어갑니다');
+    if (router.rangeMode || (s0.rangeNodes()?.length ?? 0) > 1) return toast('범위 선택 중에는 그림을 넣을 수 없습니다 — 노드 하나를 고르세요');
+    if (s0.nodeOf(id)?.virtual ?? true) return toast('파일 이름 루트에는 그림을 넣을 수 없습니다 — 맨 위에 # 제목을 두면 넣을 수 있습니다');
+    if (img.size > maxImageBytes) return toast('그림이 너무 큽니다 — 20MB까지 넣을 수 있습니다');
+    var fh = t.fh;
+    bool alive() => s == s0 && s0.nodeOf(id) != null && !locked && identical(flow.handle, fh);
+    if (!alive()) return;
+    _imaging = true;
+    try {
+      final bytes = await img.read();
+      if (bytes.length > maxImageBytes) return toast('그림이 너무 큽니다 — 20MB까지 넣을 수 있습니다');
+      final ext = sniffImage(bytes);
+      if (ext == null || await imageSize(bytes) == null) return toast('PNG·JPEG·GIF·WebP 그림만 넣을 수 있습니다(4천만 화소까지)');
+      if (!alive()) return;
+      // .whmind: 그림은 파일 안 resources/ — 폴더·저장 선행 없음
+      if (s0 is WhSession) {
+        final name = resourceName(bytes, ext);
+        s0.resources[name] = bytes;
+        final n = s0.t.nodeOf(id);
+        if (n == null) return;
+        final r = cmd.setNote(s0, id, joinNote(n.note, imageMarkdown(name)));
+        if (r is cmd.CmdFail) toast(r.userMessage);
+        sync(true, true);
+        return;
+      }
+      if (fh == null) {
+        final a = await ask('먼저 저장하세요', '그림은 이 맵 파일 옆 assets 폴더에 저장합니다. 맵을 먼저 파일로 저장할까요?',
+            const [Btn('취소', 'cancel'), Btn('저장…', 'save', kind: BtnKind.primary, start: true)]);
+        if (a != 'save' || !alive()) return;
+        if (!await flow.saveAs() || s != s0 || s0.nodeOf(id) == null || locked) return;
+        fh = flow.handle; // 새 맵 저장으로 생긴 연결만 승계
+        if (fh == null) return;
+      }
+      final doc = fh;
+      if (!flow.active) return toast('다른 탭이 이 앱을 쓰는 중이라 그림을 저장하지 않습니다');
+      var dir = await _docDir(s0, doc);
+      if (!alive()) return;
+      if (dir != null && await files.access.dirPermission(dir, write: true, request: false) != Perm.granted) {
+        final a = await ask('폴더 쓰기 허용', '그림을 저장하려면 「${dir.name}」 폴더에 쓸 권한이 필요합니다.',
+            const [Btn('취소', 'cancel'), Btn('허용…', 'allow', kind: BtnKind.primary, start: true)]);
+        if (a != 'allow' || !alive()) return;
+        if (await files.access.dirPermission(dir, write: true, request: true) != Perm.granted) dir = null; // 다시 고르게
+        view.images?.reset();
+      }
+      if (dir != null && !await _verify(dir, doc)) dir = null; // 옛 기록(다른 이름 저장 뒤 등) — 다시 고르게
+      if (!alive()) return;
+      dir ??= await _chooseDocDir(s0, doc);
+      if (dir == null || !alive()) return;
+      final String rel;
+      try {
+        rel = await _assets.save(dir, bytes, ext);
+      } catch (e) {
+        return toast('그림을 저장하지 못했습니다(${errName(e)}) — 맵은 바뀌지 않았습니다');
+      }
+      final n = s0.nodeOf(id);
+      if (!alive() || n == null || edit.editing || note.open) {
+        return toast('그림 파일은 저장했지만 그 사이 대상이 바뀌어 메모에 넣지 않았습니다($rel)');
+      }
+      final r = cmd.setNote(s0, id, joinNote(noteText(s0.text, n), imageMarkdown(rel)));
+      if (r is cmd.CmdFail) toast(r.userMessage);
+      sync(true, true);
+    } catch (e) {
+      toast('그림을 넣지 못했습니다(${errName(e)})');
+    } finally {
+      _imaging = false;
+    }
+  }
+
+  /// 맵 썸네일 로더: 문서 폴더 → 읽기 권한(확인만, 요청하지 않음) → 이 문서 폴더인지 확인 → 읽기
+  Future<ImageLoad> _loadImage(List<String> segs) async {
+    final s0 = s, fh = flow.handle;
+    if (s0 is WhSession) {
+      final b = s0.resources[segs.join('/')];
+      return b == null ? const ImageMissing() : ImageBytes(b);
+    }
+    if (s0 == null || fh == null) return const ImageNeedsPermission();
+    final dir = await _docDir(s0, fh);
+    if (dir == null) return const ImageNeedsPermission();
+    if (await files.access.dirPermission(dir, write: false, request: false) != Perm.granted) return const ImageNeedsPermission();
+    if (!await _verify(dir, fh)) return const ImageNeedsPermission(); // 옛 기록 — 다시 연결
+    final b = await _assets.read(dir, segs);
+    return b == null ? const ImageMissing() : ImageBytes(b);
+  }
+
+  /// 상단 바 「그림 폴더 연결」(사용자 동작 안): 알고 있는 폴더면 다른 I/O 없이 곧바로 읽기 권한 요청(권장 7), 아니면 폴더 고르기
+  Future<void> allowImages() async {
+    final s0 = s, fh = flow.handle, sc = _imageScope();
+    if (s0 == null || fh == null || sc == null) return;
+    final known = _dirs[sc];
+    if (known != null && await files.access.dirPermission(known, write: false, request: true) == Perm.granted && await _verify(known, fh)) {
+      view.images?.reset();
+      return;
+    }
+    if (_sameDoc(s0, fh)) await _chooseDocDir(s0, fh);
+  }
+
+  bool get imagesNeedPermission => view.images?.needsPermission ?? false;
+
+  /// 맵 패널의 레이아웃 고르기(⇧⌘L 순환과 같은 저장 경로)
+  void setLayout(MapStructure st) {
+    final s = this.s;
+    if (s == null || st == view.structure || locked) return;
+    if (s is WhSession) {
+      final r = s.setStructure(st);
+      if (r is cmd.CmdFail) return toast(r.userMessage);
+      view.relayoutCentered(edit.pending);
+    } else {
+      view.setStructure(st, edit.pending);
+    }
+    sync(true);
+    _notify();
+  }
+
+  /// 맵 패널의 선 모양 고르기(.whmind = 파일에 저장, 실행 취소 한 단계 · .md = 화면만)
+  void setConnector(Connector k) {
+    final s = this.s;
+    if (s == null || locked) return;
+    if (s is WhSession) {
+      if (s.connector == k) return;
+      final r = s.setConnector(k);
+      if (r is cmd.CmdFail) return toast(r.userMessage);
+    } else {
+      view.setConnector(k, edit.pending);
+    }
+    sync(true);
+    _notify();
+  }
+
+  /// 맵 패널의 토픽 모양 고르기(노드 꾸밈 모양이 기본인 주가지·하위가 따름)
+  void setTopicShape(DecoShape sh) {
+    final s = this.s;
+    if (s == null || sh == view.topicShape || locked) return;
+    if (s is WhSession) {
+      final r = s.setTopicShape(sh);
+      if (r is cmd.CmdFail) return toast(r.userMessage);
+    } else {
+      view.setTopicShape(sh, edit.pending);
+    }
+    sync(true);
+    _notify();
+  }
+
+  // ---------- 자유 배치 ----------
+  /// 자유 끌기를 놓음: 겹쳐 놓기 허용이 꺼져 있으면 빈 자리로 밀고, 못 찾으면 옮기지 않는다
+  @override
+  void freeMove(String id, Offset off) {
+    final s = this.s;
+    if (s is! WhSession || !view.freeActive || !_floatInputOk) return view.render(edit.pending);
+    final to = view.style.overlap ? off : view.resolveOverlap(id, off);
+    if (to == null) {
+      toast('빈 자리를 찾지 못해 옮기지 않았습니다. 「겹쳐 놓기 허용」을 켜면 그 자리에 둡니다.');
+      return view.render(edit.pending);
+    }
+    _cmdResult(s.t.setOffset(id, to.dx, to.dy));
+  }
+
+  /// ⌥⇧+방향키: 자유 배치로 20px 옮기기(키보드 경로). 자유 배치가 아니면 false(지금 키 동작)
+  @override
+  bool freeNudge(NavKey k) {
+    final s = this.s;
+    if (s is! WhSession || !view.freeActive || s.selectedNode.parent == null || view.isFloatRoot(s.selection)) return false;
+    final d = switch (k) { NavKey.up => const Offset(0, -20), NavKey.down => const Offset(0, 20), NavKey.left => const Offset(-20, 0), NavKey.right => const Offset(20, 0) };
+    freeMove(s.selection, (view.offsetOf(s.selection) ?? Offset.zero) + d);
+    return true;
+  }
+
+  /// ⌥⌘0 정렬: 대상 = 맵 선택이면 전체, 여러 노드 선택이면 그것들, 형제 범위면 그 형제들, 아니면 지금 선택(각각 하위까지).
+  /// 메뉴·패널은 tidyIds·tidyAll로 대상을 직접 넘긴다
+  @override
+  void tidy() {
+    final s = this.s;
+    if (s is! WhSession) return;
+    if (mapSelected) return tidyAll();
+    if (multiActive) return tidyIds(multiIds);
+    final range = s.rangeNodes();
+    if (range != null && range.length > 1) return tidyIds({for (final n in range) s.idOf(n)!});
+    tidyIds({s.selection});
+  }
+
+  void tidyIds(Set<String> ids) => _tidy(ids);
+  void tidyAll() => _tidy(null);
+
+  void _tidy(Set<String>? ids) {
+    final s = this.s;
+    if (s is! WhSession || !_floatInputOk) return; // 잠금·대화상자·편집·조합·관계선 잇기 중에는 하지 않는다
+    if (!view.freeActive) return toast('지금 배치에서는 정렬할 것이 없습니다(자유 배치가 꺼져 있거나 이 구조·문서에서는 쓰지 않음).');
+    final r = ids == null ? s.t.clearOffsets() : s.t.clearOffsetsUnder(ids);
+    if (r is cmd.CmdOk && !r.changed) return toast('이미 정렬되어 있습니다.');
+    _cmdResult(r);
+  }
+
+  void resetOffset(String id) {
+    final s = this.s;
+    if (s is! WhSession || !view.freeActive) return;
+    _cmdResult(s.t.setOffset(id, 0, 0));
+  }
+
+  void resetAllOffsets() {
+    final s = this.s;
+    if (s is! WhSession || !view.freeActive) return;
+    _cmdResult(s.t.clearOffsets());
+  }
+
+  /// 맵 패널의 맵 설정(테마·바탕·글꼴·선 굵기·켜고 끄기). value = 이름(enum) 또는 불리언
+  void setMapOption(String key, Object value) {
+    final s = this.s;
+    if (s == null || locked || view.style.valueOf(key) == value) return; // 이미 그 값(기본값 포함)이면 실행 취소 단계를 만들지 않는다
+    if (s is! WhSession && (key == 'freeLayout' || key == 'overlap')) return; // .md에는 노드 자리를 저장할 곳이 없다
+    if (s is WhSession) {
+      final r = s.setLayoutValue(key, value);
+      if (r is cmd.CmdFail) return toast(r.userMessage);
+    } else {
+      view.setMdOption(key, value, edit.pending);
+    }
+    sync(true);
+    _notify();
+  }
+
   @override
   void toggleLayout() {
+    final s = this.s;
     if (s == null) return;
-    view.toggleLayout(edit.pending);
-    layoutName = view.side ? '양쪽 방사형' : '오른쪽 트리';
+    final next = view.structure.next;
+    if (s is WhSession) {
+      // .whmind: 파일에 저장(실행 취소 대상) — 바뀌면 구독이 다시 그린다
+      final r = s.setStructure(next);
+      if (r is cmd.CmdFail) return toast(r.userMessage);
+      view.relayoutCentered(edit.pending);
+    } else {
+      view.setStructure(next, edit.pending);
+    }
     sync(true);
     _notify();
   }
@@ -733,7 +1914,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void mark(String label) {} // 성능 기록은 하지 않는다(개발 측정용 훅)
 
   @override
-  bool inPanel() => outline.hasFocus || note.hasFocus;
+  bool inPanel() => outline.hasFocus || note.hasFocus || decoFocus.hasFocus; // 꾸밈 패널 글자 칸의 ⌘Z는 그 칸 몫
   @override
   void flush() => flushOutline();
   @override
@@ -754,7 +1935,9 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   /// 표시 갱신: (reproject면 투영) → 선택 표시 → 아웃라인 강조 → 입력 대상 → 힌트·읽기 문구
   @override
   void sync(bool scroll, [bool reproject = false]) {
+    _poke();
     final s = this.s;
+    if (_mapSel && s != null && (s.selection != _mapSelFrom || edit.editing)) _leaveMapSel(); // 다른 경로로 토픽을 고르면 맵 선택 끝
     if (s == null || !_viewReady) return;
     if (reproject) view.render(edit.pending);
     _showSelection(scroll);
@@ -763,7 +1946,9 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (edit.mode == EditMode.pending && scroll) view.scrollIntoView(pendingId);
     // 포커스가 맵 안에 있으면 선택 노드에 맞춰 입력 대상을 고른다(다른 곳에 있으면 건드리지 않음)
     final a = FocusManager.instance.primaryFocus;
-    if (!edit.editing && (a == edit.focusNode || a == router.mapFocus)) {
+    if (_mapSel) {
+      if (a == edit.focusNode) router.mapFocus.requestFocus(); // 맵 선택: 글자가 숨은 토픽에 들어가지 않게
+    } else if (!edit.editing && (a == edit.focusNode || a == router.mapFocus)) {
       if (canArm() && a != edit.focusNode) {
         edit.arm(true);
       } else if (!canArm() && a == edit.focusNode) {
@@ -780,12 +1965,20 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     final ed = edit;
     // 이름·위치는 실제 입력 대상(편집 중이면 편집 노드)에서 구한다
     final n = s.nodeOf(ed.mode == EditMode.pending ? s.selection : ed.target) ?? s.selectedNode;
-    final HintKey? panel = note.hasFocus
+    final HintKey? panel = relFrom != null
+        ? HintKey.relation
+        : multiCount > 1
+        ? HintKey.multi
+        : decoFocus.hasFocus
+        ? HintKey.deco
+        : note.hasFocus
         ? ((note.from == NoteFrom.outline || phone) && outlineOpen ? HintKey.memo2 : HintKey.memo) // 휴대폰: 닫으면 드러난 아웃라인으로
         : outline.hasFocus
-            ? (phone ? HintKey.outlinePhone : HintKey.outline2)
+            ? (s is WhSession ? HintKey.outlineTree : (phone ? HintKey.outlinePhone : HintKey.outline2))
             : menuFocus.hasFocus
                 ? HintKey.menu
+                : _mapSel
+                ? HintKey.map
                 : null;
     final range = (s.rangeNodes()?.length ?? 0) > 1;
     final HintKey key = panel ??
@@ -809,7 +2002,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       key,
       parentTitle: ed.mode == EditMode.pending ? plainTitle(n) : (noteNode != null ? plainTitle(noteNode).replaceAll('\n', ' ') : null),
       extra: extra,
-      noHelp: outline.composing || note.composing,
+      noHelp: outline.composing || note.composing || _decoComposing,
     );
     final level = _depth(n) + 1;
     final title = plainTitle(n).replaceAll('\n', ' ');
@@ -820,6 +2013,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
             : '새 ${how == PendingHow.child ? '자식' : '형제'} 제목 입력, ${how == PendingHow.child ? '부모' : '기준'} $title'
         : ed.editing
             ? '$title, 제목 편집 중'
+            : _mapSel
+            ? '맵 선택됨, 아무 키나 누르면 $title${ro(title)} 돌아감'
             : '$title, $level단계, 선택됨${n.notes.isNotEmpty ? ', 메모 있음' : ''}${s.folded.contains(s.selection) ? ', 접힘' : ''}';
     inputLabel = what;
     if (!ed.editing && what != _announced) live = _announced = what;
@@ -832,7 +2027,12 @@ class _EditHost implements EditHost {
   final AppController a;
   _EditHost(this.a);
   @override
-  Session session() => a.s!;
+  bool isFloatRoot(String id) {
+    final s = a.s;
+    return s is WhSession && s.floatOf(id) != null;
+  }
+  @override
+  DocSession session() => a.s!;
   @override
   void render(bool scroll, [bool reproject = true]) => a.sync(scroll, reproject);
   @override
@@ -853,7 +2053,7 @@ class _OutlineHost implements OutlineHost {
   final AppController a;
   _OutlineHost(this.a);
   @override
-  Session session() => a.s!;
+  DocSession session() => a.s!;
   @override
   void cursor(bool docChanged) => docChanged ? a._debounced() : a._cursorToMap();
   // 맵으로 넘기기 직전에 최신 원문·커서로 선택을 맞춘다(150ms 지연 반영 전이어도).
@@ -883,7 +2083,7 @@ class _NoteHost implements NoteHost {
   final AppController a;
   _NoteHost(this.a);
   @override
-  Session session() => a.s!;
+  DocSession session() => a.s!;
   @override
   void toast(String msg) => a.toast(msg);
   @override

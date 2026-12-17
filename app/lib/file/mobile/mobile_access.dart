@@ -66,6 +66,29 @@ class MobileAccess extends FileAccess {
   @override
   Future<FileHandle?> pickOpen() async => _file(await _call<Map>('pickOpen'));
 
+  /// iOS 파일 앱·공유(SceneDelegate openURLContexts), Android VIEW 인텐트(MainActivity). 띄운 파일은 takeIncoming으로
+  @override
+  void listenIncoming(void Function(List<FileHandle> files) onFiles, {void Function(String message)? onError}) {
+    // 네이티브가 열지 못한 파일은 {error, name}으로 온다 — 조용히 버리지 않고 알린다
+    void take(Object? l) {
+      final out = <FileHandle>[];
+      for (final r in (l is List ? l : const [])) {
+        if (r is! Map) continue;
+        if (r['error'] != null) {
+          onError?.call('「${r['name'] ?? '파일'}」을(를) 열지 못했습니다(${r['error']}). 파일 열기로 다시 고르세요.');
+        } else {
+          out.add(_file(r)!);
+        }
+      }
+      if (out.isNotEmpty) onFiles(out);
+    }
+
+    ch.setMethodCallHandler((c) async {
+      if (c.method == 'incoming') take(c.arguments);
+    });
+    _call<List<Object?>>('takeIncoming').then(take, onError: (Object _) => onError?.call('다른 앱에서 연 파일을 받지 못했습니다. 파일 열기로 다시 고르세요.'));
+  }
+
   @override
   Future<DirHandle?> pickDir() async {
     final r = await _call<Map>('pickDir');

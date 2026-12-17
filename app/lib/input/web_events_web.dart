@@ -5,6 +5,8 @@ import 'dart:js_interop';
 import 'package:flutter/services.dart';
 import 'package:web/web.dart' as web;
 
+import '../file/assets.dart' show ImageInput;
+
 const _codes = {'Enter': PhysicalKeyboardKey.enter, 'NumpadEnter': PhysicalKeyboardKey.numpadEnter, 'Tab': PhysicalKeyboardKey.tab, 'Escape': PhysicalKeyboardKey.escape};
 
 @JS('__wmImeHeld')
@@ -17,12 +19,22 @@ PhysicalKeyboardKey? domHeld() => _codes[_held?.toDart];
 void setDomHeld(PhysicalKeyboardKey? key) =>
     _held = key == null ? null : _codes.entries.where((c) => c.value == key).firstOrNull?.key.toJS;
 
-/// f가 true면(트리에 붙였으면) 브라우저 기본 붙여넣기(포커스된 입력란에 글자)를 막는다
-void onPaste(bool Function(String text) f) {
+/// f가 true면(트리에 붙였으면) 브라우저 기본 붙여넣기(포커스된 입력란에 글자)를 막는다.
+/// 그림 파일이 있으면 image로(바이트는 크기 확인 뒤에 읽는다 — 이벤트 안에서는 File만 잡는다)
+void onPaste(bool Function(String text, ImageInput? image) f) {
   web.window.addEventListener(
     'paste',
     ((web.ClipboardEvent e) {
-      if (f(e.clipboardData?.getData('text/plain') ?? '')) e.preventDefault();
+      final d = e.clipboardData;
+      ImageInput? image;
+      final files = d?.files;
+      for (var i = 0; files != null && i < files.length; i++) {
+        final file = files.item(i);
+        if (file == null || !file.type.startsWith('image/')) continue;
+        image = ImageInput(file.size, () async => (await file.arrayBuffer().toDart).toDart.asUint8List());
+        break;
+      }
+      if (f(d?.getData('text/plain') ?? '', image)) e.preventDefault();
     }).toJS,
     true.toJS,
   );

@@ -10,6 +10,7 @@ import 'package:woohey_mindmap/app/host_platform.dart';
 import 'package:woohey_mindmap/file/fake.dart';
 import 'package:woohey_mindmap/file/platform.dart';
 import 'package:woohey_mindmap/map/edit_session.dart';
+import 'package:woohey_mindmap/map/layout.dart' show MapStructure;
 
 import 'app_harness.dart';
 import 'touch_harness.dart';
@@ -50,12 +51,12 @@ void main() {
       expect(a, b, reason: btn);
     }
     // 양쪽 방사형 왼쪽 가지: 화면 방향 기준(⌥←가 들여쓰기) — 키와 같다
-    e.c.toggleLayout();
+    e.c.setLayout(MapStructure.radial);
     await t.pumpAndSettle();
     final left = ['둘', '넷'].firstWhere((n) => e.c.view.isLeft(idOf(e, n)));
     final (a0, b0) = await both(t, e, left, () => tapKey(t, 'touch-left'), () => press(t, LogicalKeyboardKey.arrowLeft, alt: true));
     expect(a0, b0);
-    e.c.toggleLayout();
+    e.c.setLayout(MapStructure.down);
     await t.pumpAndSettle();
     final (a, b) = await both(t, e, '둘', () => tapKey(t, 'touch-delete'), () => press(t, LogicalKeyboardKey.delete));
     expect(a, b);

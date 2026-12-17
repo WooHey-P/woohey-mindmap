@@ -31,5 +31,25 @@
             "type": "image/png",
             "purpose": "maskable"
         }
-    ]
+    ],
+    "file_handlers": [
+        {
+            "action": "./",
+            "accept": {
+                "application/vnd.woohey.whmind+zip": [
+                    ".whmind"
+                ],
+                "text/markdown": [
+                    ".md",
+                    ".markdown"
+                ]
+            }
+        }
+    ],
+    "launch_handler": {
+        "client_mode": [
+            "focus-existing",
+            "auto"
+        ]
+    }
 }

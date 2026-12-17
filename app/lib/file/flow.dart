@@ -9,13 +9,20 @@
 // - 문서 전환은 한 번에 하나(소유권 토큰). 전환하는 동안 편집 입력을 잠근다
 // 대화상자(ask·askText)는 FlowHost가 그린다. confirmDanger는 ask로 여기서 만든다.
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:mindmap_core/mindmap_core.dart';
 
+import 'package:mindmap_core/model.dart' as m show encodeContent, whmindExt, looksLikeWhmind, referencedResources;
+import 'package:mindmap_core/model.dart' show MdImport, looksLikeZip, PackageError, importMarkdown, TreeSession;
+
+import '../doc/wh_session.dart';
+import 'assets.dart' show Assets;
 import 'access.dart';
 import 'store.dart';
+import '../ui/help_table.dart' show keyLabel;
 
 enum SaveStatus { saved, dirty, saving, failed }
 
@@ -38,10 +45,10 @@ class Btn {
 enum RecentOpen { opened, notOpened, missing }
 
 abstract class FlowHost {
-  Session? session();
+  DocSession? session();
 
   /// 세션을 화면에 올린다(첫 화면을 닫는다). 이전 세션의 입력란·드로어는 닫는다
-  Future<void> load(Session s);
+  Future<void> load(DocSession s);
 
   /// 지금 화면 세션의 미확정 입력(제목 입력란·메모 드로어·붙일 곳 잃은 초안)
   List<Editing> drafts();
@@ -80,7 +87,7 @@ abstract class FlowHost {
 
 /// 저장 요청: 요청 시점의 세션·파일·revision·바이트(h는 일반 저장 대상. 다른 이름 저장은 목적지 _Dest를 따로 쥔다)
 class _Req {
-  final Session s;
+  final DocSession s;
   final FileHandle? h;
   final int rev;
   final Uint8List bytes;
@@ -136,7 +143,15 @@ Decoded _metaFrom(Map m) {
 
 List<Editing>? _editing(Backup b) => (b['editing'] as List?)?.map((e) => Map<String, Object?>.from(e as Map)).toList();
 
+/// .whmind가 기본 형식인가(새 맵 = .whmind, .md 열기 = 가져오기). 기본 켜짐 — `--dart-define=WHMIND=false`로 옛 md 원본 모드.
+/// 테스트는 [FileFlow.whmindDefault]로 바꾼다(옛 md 흐름 테스트는 꺼서 돌린다)
+const _whmindEnv = bool.fromEnvironment('WHMIND', defaultValue: true);
+
 class FileFlow {
+  /// 새 흐름이 만들어질 때의 형식 모드(테스트가 바꾼다)
+  static bool whmindDefault = _whmindEnv;
+  final bool whmindMode = whmindDefault;
+
   final FlowHost h;
   final FileAccess fa;
   final Store store;
@@ -149,6 +164,7 @@ class FileFlow {
   bool _backupFailed = false;
   bool _linkFailed = false; // 파일 ↔ 문서 id 연결(docs)을 기록하지 못함 → 백업을 다시 찾지 못할 수 있다
   final _frozen = Expando<bool>(); // 떠난 문서: 더 이상 화면 상태로 백업하지 않는다
+  final _guarded = Expando<bool>(); // 되살리지 못한 백업을 옮기지 못한 문서: 그 백업 레코드를 어떤 경로로도 지우지 않는다
   final _latest = <String, _Op>{}; // 삽입 순서 유지(LinkedHashMap)
   Future<void>? _working;
   String? _inflight; // 지금 저장소에 쓰는 중인 백업 연산의 문서
@@ -168,7 +184,7 @@ class FileFlow {
 
   FileFlow(this.h, this.fa, this.store, {int Function()? now}) : now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
 
-  Session get _s => h.session()!;
+  DocSession get _s => h.session()!;
 
   /// 지금 화면 문서의 파일(없으면 새 맵·개발용 문서)
   FileHandle? get handle {
@@ -177,13 +193,13 @@ class FileFlow {
   }
 
   /// 개발 훅(메모리 문서): 파일 연결 없음
-  void detach(Session s) => _handles[s] = null;
+  void detach(DocSession s) => _handles[s] = null;
 
   String get fileName {
     final s = h.session();
     if (s == null) return '';
     final fh = _handles[s];
-    return fh != null ? fh.name : (s.untitled ? s.name : '${s.name}.md');
+    return fh != null ? fh.name : (s.untitled ? s.name : '${s.name}.${_extOf(s)}');
   }
 
   /// 상단 바 상태: 새 맵(파일 없음)·열린 미확정 입력도 「저장 안 됨」
@@ -214,7 +230,8 @@ class FileFlow {
 
   // ---------- 백업 큐(문서별 최신 스냅샷, 호출 시점 캡처) ----------
   /// 트랜잭션·미확정 입력·입력 적용/취소마다. s 기본값 = 화면 문서
-  void backup([Session? s]) {
+  void backup([DocSession? s]) {
+    if (_handingOver) return; // 다른 탭에 넘기려고 멈춘 동안(마지막 스냅샷은 이미 넣음)
     s ??= h.session();
     if (s == null || _frozen[s] == true) return;
     if (_handles[s] == null && !s.untitled) return; // 개발용 메모리 문서(다시 찾을 길이 없는 백업을 만들지 않는다)
@@ -236,6 +253,7 @@ class FileFlow {
       'meta': _metaJson(s.meta),
       'savedAt': now(),
       if (drafts.isNotEmpty) 'editing': [...drafts],
+      if (s is WhSession) ...s.backupExtra(), // v2: 트리 JSON + 저장 안 된 그림
     };
     _enqueue(s.docId, _Op.put(put, s.baseline.bytes));
   }
@@ -275,6 +293,37 @@ class FileFlow {
       _working = null;
       refresh();
     });
+  }
+
+  // ---------- 다른 탭에 넘기기 ----------
+  bool _handingOver = false;
+
+  /// 저장·자동 저장·문서 전환을 막고(active), 진행 중 저장을 기다린 뒤(3초까지) 마지막 백업을 넣고 백업도 막는다.
+  /// 그 백업이 저장소에 들어갔으면 true. 못 했으면 되돌리고 false
+  Future<bool> quiesce() async {
+    active = false;
+    try {
+      await _saving.timeout(const Duration(seconds: 3)); // 저장 중 대화상자(충돌 등)가 뜨면 끝나지 않는다
+    } on TimeoutException {
+      active = true;
+      return false;
+    }
+    backup();
+    _handingOver = true;
+    try {
+      await backupIdle().timeout(const Duration(seconds: 3)); // 저장소가 멈추면 넘기지 않고 편집으로 돌아간다
+    } on TimeoutException {
+      resume();
+      return false;
+    }
+    if (!_backupFailed) return true;
+    resume();
+    return false;
+  }
+
+  void resume() {
+    _handingOver = false;
+    active = true;
   }
 
   /// 백업 큐가 빌 때까지
@@ -322,7 +371,7 @@ class FileFlow {
   }
 
   // ---------- 저장 ----------
-  _Req _capture(Session s, FileHandle? fh) {
+  _Req _capture(DocSession s, FileHandle? fh) {
     final snap = s.snapshotForSave();
     return _Req(s, fh, snap.rev, snap.bytes);
   }
@@ -335,6 +384,34 @@ class FileFlow {
     if (fh == null) return saveAs();
     final req = _capture(s, fh);
     return _serial(() => _saveTo(req));
+  }
+
+  /// 자동 저장을 멈춘 문서(권한·외부 변경·패키지 아님·쓰기 실패) — 사용자가 직접 저장에 성공하면 다시 켠다
+  final _autoHold = Expando<bool>();
+
+  /// 자동 저장(컨트롤러가 잠잠할 때 부른다): 파일이 있는 지금 문서만, ⌘S와 같은 _saveTo를 자동 모드로.
+  /// 대화상자가 필요한 경우(권한·못 읽음·외부 변경·패키지 아님)는 쓰지 않고 한 번 알린 뒤 그 문서 자동 저장을 멈춘다.
+  /// 검사(비동기) 뒤 쓰기 직전에 다시 본다 — 그 사이 다른 이름 저장·문서 전환이 시작됐으면 쓰지 않는다
+  Future<bool> autoSave() async {
+    final s = h.session();
+    if (s == null) return false;
+    final fh = _handles[s];
+    if (fh == null || !_autoOk(s, fh) || _busySaving > 0) return false; // 새 맵·가져온 .md: 저장 위치를 묻는 건 사용자가
+    return _serial(() async {
+      if (!_autoOk(s, fh)) return false;
+      return _saveTo(_capture(s, fh), null, true); // 안전 취소(다른 이름 저장·전환 시작)는 멈추지 않는다 — 멈춤은 실패 경로만
+    });
+  }
+
+  /// 저장 중인가(직접·자동) — 컨트롤러는 끝난 뒤 자동 저장을 다시 예약한다
+  bool get saving => _busySaving > 0;
+
+  bool _autoOk(DocSession s, FileHandle fh) => active && _isCurrent(s) && identical(_handles[s], fh) && s.dirty && !working && _autoHold[s] != true;
+
+  bool _autoStop(DocSession s, String why) {
+    _autoHold[s] = true;
+    h.toast('$why 자동 저장을 멈췄습니다. 직접 저장(${keyLabel('⌘S')})하면 다시 자동 저장합니다.');
+    return false;
   }
 
   Future<bool> _serial(Future<bool> Function() f) {
@@ -354,26 +431,26 @@ class FileFlow {
     return ok;
   }
 
-  bool _isCurrent(Session s) => identical(s, h.session());
+  bool _isCurrent(DocSession s) => identical(s, h.session());
 
   /// 확인 한 번 더(「…」 버튼): 취소(시작 포커스) · 위험 행동
   Future<bool> _confirmDanger(String title, String body, String action) async =>
       await h.ask(title, body, [Btn('취소', 'cancel', start: true), Btn(action, 'ok', kind: BtnKind.danger)]) == 'ok';
 
-  /// 저장 실패 대화상자(취소 · 다른 이름으로 저장 · 다시 시도)
-  Future<String?> _failDialog([String body = '편집 내용은 그대로 있습니다. 다시 시도하거나 다른 위치에 저장하세요.']) {
+  /// 저장 실패 대화상자(계획 표: 취소 · 다른 이름으로 저장 · 다시 시도)
+  Future<String?> _failDialog([String body = '편집 내용은 그대로 있습니다. 다시 시도하거나 다른 위치에 저장하세요.', bool retry = true]) {
     _failed = true;
     h.announce('저장 실패. 편집 내용이 남아 있습니다.');
-    return h.ask('파일에 저장하지 못했습니다', body, const [
-      Btn('취소', 'cancel'),
-      Btn('다른 이름으로 저장', 'saveas'),
-      Btn('다시 시도', 'retry', kind: BtnKind.primary, start: true),
+    return h.ask('파일에 저장하지 못했습니다', body, [
+      const Btn('취소', 'cancel'),
+      Btn('다른 이름으로 저장', 'saveas', kind: retry ? null : BtnKind.primary, start: !retry),
+      if (retry) const Btn('다시 시도', 'retry', kind: BtnKind.primary, start: true),
     ]);
   }
 
   /// req.h에 req.bytes를 쓴다. overwrite = 사용자가 덮어쓰기를 확인한 그 외부 버전(디스크가 그대로일 때만 유효).
   /// 디스크가 기준선과 다르면(외부 변경) 충돌 대화상자로
-  Future<bool> _saveTo(_Req req, [Uint8List? overwrite]) async {
+  Future<bool> _saveTo(_Req req, [Uint8List? overwrite, bool auto = false]) async {
     final s = req.s;
     final fh = req.h!;
     if (!identical(_handles[s], fh)) return false; // 그 사이 다른 이름으로 저장되어 대상이 바뀜 → 밀린 요청 취소
@@ -381,6 +458,7 @@ class FileFlow {
     var ok = false;
     try {
       if (await fa.permission(fh, write: true, request: false) != Perm.granted) {
+        if (auto) return _autoStop(s, '파일 쓰기 권한이 없어');
         final c = await h.ask('파일 저장 권한이 필요합니다', fa.permissionBody, const [
           Btn('취소', 'cancel'),
           Btn('다른 이름으로 저장', 'saveas'),
@@ -404,6 +482,7 @@ class FileFlow {
       try {
         disk = await fa.readBytes(fh);
       } catch (_) {
+        if (auto) return _autoStop(s, '파일을 읽지 못해');
         _failed = true;
         final c = await h.ask('파일을 찾을 수 없습니다', '「${fh.name}」을(를) 읽지 못했습니다. 다른 앱이 지우거나 옮겼을 수 있습니다. 편집 내용은 그대로 있습니다.', const [
           Btn('취소', 'cancel'),
@@ -411,20 +490,41 @@ class FileFlow {
         ]);
         return c == 'saveas' && _isCurrent(s) ? ok = await _saveAsNow(s, true) : false;
       }
-      if (!equalBytes(disk, s.baseline.bytes) && !(overwrite != null && equalBytes(disk, overwrite))) return ok = await _conflict(req, disk);
+      if (!equalBytes(disk, s.baseline.bytes) && !(overwrite != null && equalBytes(disk, overwrite))) {
+        if (auto) return _autoStop(s, '다른 앱에서 파일이 바뀌어');
+        return ok = await _conflict(req, disk);
+      }
+      // .whmind는 패키지가 아닌 파일(다른 앱이 md 등으로 바꾼 지금 파일 포함, 빈 파일도)을 덮지 않는다
+      if (s is WhSession && !m.looksLikeWhmind(disk)) {
+        if (auto) return _autoStop(s, '파일이 .whmind가 아니어서');
+        final c = await h.ask('이 파일에는 쓸 수 없습니다', '「${fh.name}」이(가) 지금 .whmind 파일이 아닙니다(다른 앱이 바꿨을 수 있음). 덮어쓰지 않았습니다. 편집 내용은 그대로 있습니다.', const [
+          Btn('취소', 'cancel'),
+          Btn('다른 이름으로 저장', 'saveas', kind: BtnKind.primary, start: true),
+        ]);
+        return c == 'saveas' && _isCurrent(s) ? ok = await _saveAsNow(s, true) : false;
+      }
       final bytes = req.bytes;
+      if (auto && !_autoOk(s, fh)) return false; // 검사하는 동안 다른 이름 저장·문서 전환이 시작됨
       try {
         await fa.writeBytes(fh, bytes);
       } catch (e) {
+        if (auto) _autoHold[s] = true; // 쓰기 실패 안내를 본 뒤에는 자동 저장으로 조르지 않는다
         // 손상: 디스크는 이 앱이 쓰다 만 내용 — 다시 시도는 지금 바이트를 덮어써도 되는 버전으로(그 사이 또 바뀌면 충돌로 묻는다)
         final now = isDamaged(e) ? await _readOrNull(fh) : null;
-        final c = isDamaged(e) ? await _failDialog(_damaged(fh.name)) : await _failDialog();
+        // .whmind가 쓰다 만 파일이 패키지 꼴이 아니면 _saveTo가 다시 쓰기를 거부하므로 「다시 시도」를 내밀지 않는다
+        final stuck = s is WhSession && now != null && !m.looksLikeWhmind(now);
+        final c = stuck
+            ? await _failDialog('「${fh.name}」은(는) 쓰다 만 상태라 같은 자리에 다시 쓸 수 없습니다. 편집 내용은 그대로 있습니다. 다른 이름으로 저장하세요.', false)
+            : isDamaged(e)
+            ? await _failDialog(_damaged(fh.name))
+            : await _failDialog();
         if (c == 'retry') return ok = await _saveTo(_capture(s, fh), now ?? overwrite);
         if (c == 'saveas' && _isCurrent(s)) return ok = await _saveAsNow(s, true);
         return false;
       }
       s.markSaved(bytes, req.rev);
       _failed = false;
+      _autoHold[s] = null;
       _afterSave(s, req.rev);
       return ok = true;
     } finally {
@@ -433,7 +533,8 @@ class FileFlow {
   }
 
   // 저장 성공 뒤: 그 사이 편집·열린 입력이 없으면 백업 정리, 있으면 새 스냅샷(같은 큐라 정리가 새 값을 앞지르지 않는다)
-  void _afterSave(Session s, int rev) {
+  void _afterSave(DocSession s, int rev) {
+    if (_guarded[s] == true) return; // 되살리지 못한 백업을 지키는 중: 저장해도 그 레코드를 지우지 않는다
     if (s.rev == rev && !(_isCurrent(s) && h.drafts().isNotEmpty)) {
       _enqueue(s.docId, const _Op.del());
     } else {
@@ -478,19 +579,27 @@ class FileFlow {
 
   /// 피커 호출(사용자 동작 안에서 바로 — 밀린 저장을 기다리지 않는다). 취소면 null, 그 밖 오류는 안내
   Future<T?> _pick<T>(Future<T?> Function() f) async {
+    _ops++;
     try {
       return await f();
     } catch (e) {
       await _info('파일 창을 열지 못했습니다', fa.wording.pickerError(e));
       return null;
+    } finally {
+      _ops--;
     }
   }
+
+  int _ops = 0; // 피커·다른 이름 저장(목적지 고르기~쓰기)이 진행 중
+
+  /// 파일 작업 중(문서 전환·피커·다른 이름 저장) — OS에서 연 파일은 끝날 때까지 기다린다
+  bool get working => _transition != null || _ops > 0;
 
   /// 저장 목적지 고르기(다른 이름 저장·첫 저장·백업 사본 공통): 폴더를 고르고 이름을 입력받는다. 이 단계에서는 파일을 만들지도
   /// 바꾸지도 않는다(새 이름은 쓰기 구간에서 만든다). 같은 이름이 있으면 — 지금 파일이어도 — 먼저 묻고 기본은 다른 이름.
   /// 기존 파일 덮어쓰기: 명시 선택 → 기존 바이트 읽기 → 재확인(쓰기 직전 다시 비교). 지금 파일 덮어쓰기 = 일반 저장(충돌 검사).
   /// preset: 폴더를 다시 고르지 않고 이 폴더·이름으로(쓰기 직전에 같은 이름이 생긴 경우). forbid: 목적지로 쓸 수 없는 파일
-  Future<_Dest?> _chooseDest(String defaultName, {FileHandle? current, FileHandle? forbid, DirHandle? preset}) async {
+  Future<_Dest?> _chooseDest(String defaultName, {FileHandle? current, FileHandle? forbid, DirHandle? preset, String ext = 'md'}) async {
     final dir = preset ?? await _pick(fa.pickDir);
     if (dir == null) return null;
     var name = defaultName;
@@ -499,7 +608,7 @@ class FileFlow {
       if (ask1) {
         final input = await h.askText('저장할 파일 이름', '「${dir.name}」 폴더에 저장합니다. 같은 이름의 파일이 있으면 덮어쓰지 않고 먼저 묻습니다.', name, '저장');
         if (input == null) return null;
-        final n = fileNameFrom(input);
+        final n = fileNameFrom(input, ext: ext);
         if (n == null) {
           h.toast('파일 이름을 입력하세요.');
           continue;
@@ -536,12 +645,18 @@ class FileFlow {
       );
       if (c == 'rename') continue;
       if (c != 'overwrite') return null;
-      if (isCur) return _Dest(h: current, current: true);
+      if (isCur) return _Dest(h: current, current: true); // 비패키지 검사는 _saveTo가 쓰기 직전에
       Uint8List before;
       try {
         before = await fa.readBytes(ex);
       } catch (_) {
         await _info('기존 파일을 읽지 못했습니다', '「$name」을(를) 읽지 못해 덮어쓰지 않았습니다. 다른 이름을 고르세요.');
+        continue;
+      }
+      // .whmind는 패키지가 아닌 기존 파일(가져온 .md 원본 등, 빈 파일 포함)을 덮지 않는다 — 가져오기 원본 보호가 백업 복구 뒤에도 유지.
+      // 지금 파일 덮어쓰기는 _saveTo가 같은 검사를 한다
+      if (ext == m.whmindExt && !m.looksLikeWhmind(before)) {
+        await _info('이 파일에는 쓸 수 없습니다', '「$name」은(는) .whmind 파일이 아닙니다(마크다운 원본 등). 덮어쓰지 않았습니다. 다른 이름을 고르세요.');
         continue;
       }
       if (!await _confirmDanger('「$name」을(를) 덮어쓸까요?', '그 파일의 지금 내용은 사라지고 되돌릴 수 없습니다. 쓰기 직전에 내용이 그대로인지 한 번 더 확인합니다.', '덮어쓰기')) return null;
@@ -613,12 +728,22 @@ class FileFlow {
 
   static const _failFresh = '편집 내용은 그대로 있습니다. 덮어쓰려던 기존 파일은 바뀌지 않았습니다. 새 이름으로 고른 경우 그 이름으로 빈 파일이 남아 있을 수 있습니다(앱이 지우지 않습니다). 다시 시도하거나 다른 위치에 저장하세요.';
 
-  Future<bool> _saveAsNow(Session s, [bool inChain = false]) async {
+  Future<bool> _saveAsNow(DocSession s, [bool inChain = false]) async {
+    _ops++;
+    try {
+      return await _saveAsBody(s, inChain);
+    } finally {
+      _ops--;
+    }
+  }
+
+  Future<bool> _saveAsBody(DocSession s, bool inChain) async {
     Future<bool> run(Future<bool> Function() f) => inChain ? f() : _serial(f);
     final cur = _handles[s];
     final root = s.tree;
-    final name = cur != null ? cur.name : suggestedName(root.virtual ? (s.untitled ? '' : s.name) : root.title);
-    final d = await _chooseDest(name, current: cur);
+    final ext = _extOf(s);
+    final name = cur != null ? cur.name : suggestedName(root.virtual ? (s.untitled ? '' : s.name) : root.title, ext: ext);
+    final d = await _chooseDest(name, current: cur, forbid: _importedFrom[s], ext: ext);
     if (d == null) return false; // 취소: 내용·선택·「저장 안 됨」 그대로
     if (d.current) return run(() => _saveTo(_capture(s, cur)));
     return run(() => _saveAsTo(_capture(s, cur), d));
@@ -636,8 +761,10 @@ class FileFlow {
         bytes,
         then: (fh) async {
           s.markSaved(bytes, req.rev);
+          _autoHold[s] = null; // 새 파일로 저장했으면 자동 저장 다시
           s.rename(baseName(fh.name));
           _handles[s] = fh;
+          if (!d.current) await _relinkDir(s, d);
           _detached[s] = null;
           _linking[s] = true;
           if (await _remember(s, fh)) {
@@ -649,7 +776,7 @@ class FileFlow {
       switch (w.r) {
         case _Write.exists:
           // 새 이름을 정한 뒤 그 이름에 파일이 생김 → 덮어쓰지 않고 「같은 이름」 확인부터 다시
-          final d2 = await _chooseDest(d.fresh!.name, current: _handles[s], preset: d.fresh!.dir);
+          final d2 = await _chooseDest(d.fresh!.name, current: _handles[s], preset: d.fresh!.dir, forbid: _importedFrom[s], ext: _extOf(s));
           if (d2 == null) return false;
           if (d2.current) return ok = await _saveTo(_capture(s, _handles[s]!));
           return ok = await _saveAsTo(_capture(s, req.h), d2);
@@ -685,7 +812,25 @@ class FileFlow {
 
   /// 파일 ↔ 문서 id를 하나로: 같은 파일을 가리키던 다른 문서 기록은 지우고, 그 문서의 백업은
   /// 「복구할 수 있는 새 맵」으로 옮겨 보존한다. 그 백업을 읽지 못하면 기록을 지우지 않는다. 실패하면 상단 바 경고
-  Future<bool> _remember(Session s, FileHandle fh) async {
+  /// 다른 이름 저장 뒤 그림 폴더 기록(C5): 새로 만든 파일이면 고른 저장 위치 폴더가 곧 문서 폴더, 기존 파일 덮어쓰기면 폴더를 모르니 비운다.
+  /// 그림 참조가 있는데 폴더가 바뀌었을 수 있으면 안내(그림은 옮기지 않는다)
+  /// 다른 이름 저장 대상 확장자(세션 형식에 따라)
+  static String _extOf(DocSession s) => s is WhSession ? 'whmind' : 'md';
+
+  Future<void> _relinkDir(DocSession s, _Dest d) async {
+    final dir = d.fresh?.dir;
+    try {
+      await store.putDocDir(s.docId, dir == null ? null : fa.dirToRecord(dir));
+    } catch (_) {} // 기록 실패: 다음 그림 때 다시 묻는다
+    // .whmind는 그림이 파일 안(resources/)에 함께 간다
+    if (s is! WhSession && fa.imagesSupported && _hasLocalImage.hasMatch(s.text)) {
+      h.toast('그림(assets/ 등)은 옮기지 않았습니다 — 원래 폴더와 다른 곳에 저장했다면 그림이 보이지 않습니다');
+    }
+  }
+
+  static final _hasLocalImage = RegExp(r'!\[[^\]]*\]\((?!<?[a-zA-Z][a-zA-Z0-9+.-]*:)');
+
+  Future<bool> _remember(DocSession s, FileHandle fh) async {
     try {
       await store.putDoc(DocRec(docId: s.docId, handle: fh, lastOpenedAt: now()));
       for (final other in await docIdsFor(store, fa, fh)) {
@@ -746,6 +891,15 @@ class FileFlow {
       if (!await confirmLeave()) return false;
       final fh = await _pick(fa.pickOpen);
       if (fh == null) return false; // 피커 취소: 현재 문서 그대로(백업도 그대로)
+      return _openHandle(fh);
+    });
+  }
+
+  /// OS에서 연 파일: ⌘O와 같은 확인·백업·가져오기 경로, 피커만 없이. 권한은 OS가 열 때 준 것
+  Future<bool> openFromOS(FileHandle fh) {
+    if (!fa.supported() || !active) return Future.value(false);
+    return _exclusive(() async {
+      if (!await confirmLeave()) return false;
       return _openHandle(fh);
     });
   }
@@ -836,17 +990,20 @@ class FileFlow {
     return (docId: docId, storeOk: true);
   }
 
-  Future<bool> _openHandle(FileHandle fh, {Session? reopen, List<Editing>? drafts, bool inChain = false}) async =>
+  Future<bool> _openHandle(FileHandle fh, {DocSession? reopen, List<Editing>? drafts, bool inChain = false}) async =>
       await _openInto(fh, reopen: reopen, drafts: drafts, inChain: inChain) != null;
 
   /// 파일을 연다. 성공하면 연 세션. skipBackup: 백업을 찾지 않는다(백업 사본 — 목적지의 기존 백업은 미리 보존했다).
   /// 백업을 읽지 못해 「그래도 열기」면 백업을 새 키로 쓴다(읽지 못한 기존 백업은 건드리지 않고, 새 키는 첫 화면 복구 목록에)
-  Future<Session?> _openInto(FileHandle fh, {Session? reopen, List<Editing>? drafts, bool inChain = false, bool skipBackup = false}) async {
+  Future<DocSession?> _openInto(FileHandle fh, {DocSession? reopen, List<Editing>? drafts, bool inChain = false, bool skipBackup = false}) async {
     Uint8List bytes;
     Decoded d;
+    var whmind = false;
     try {
       bytes = await fa.readBytes(fh);
-      d = decode(bytes);
+      // .whmind(zip) — md로 해석하지 않는다
+      whmind = looksLikeZip(bytes);
+      d = whmind ? const Decoded(text: '', eol: '\n', bom: false) : decode(bytes);
     } catch (e) {
       final msg = e is DecodeError ? e.message : '파일을 읽지 못했습니다';
       await _info('이 파일을 열 수 없습니다', '「${fh.name}」: $msg. 파일은 바뀌지 않았습니다.');
@@ -884,8 +1041,19 @@ class FileFlow {
         linked = false;
       }
     }
+    // .whmind: 비교 기준은 파일 트리를 내보낸 글(백업 'text'와 같은 방식)
+    WhSession? wh;
+    if (whmind) {
+      try {
+        wh = WhSession.open(bytes, name: baseName(fh.name), docId: docId);
+      } on PackageError catch (e) {
+        await _info('이 파일을 열 수 없습니다', '「${fh.name}」: ${e.message}. 파일은 바뀌지 않았습니다.');
+        return null;
+      }
+    }
+    final curText = wh != null ? wh.text : d.text;
     Backup? restore;
-    if (b != null && (b['text'] != d.text || (_editing(b)?.isNotEmpty ?? false))) {
+    if (b != null && ((wh != null ? b['content'] != m.encodeContent(wh.t.doc) : b['text'] != curText) || (_editing(b)?.isNotEmpty ?? false))) {
       final when = koWhen((b['savedAt'] as num).toInt());
       if (await hashBytes(bytes) == b['baseHash']) {
         final c = await h.ask('저장하지 않은 편집이 있습니다', '$when${fa.wording.restoreAfterWhen}', const [
@@ -927,14 +1095,19 @@ class FileFlow {
         }
       }
     }
+    // .whmind 모드에서 .md는 가져오기: 새(저장 안 한) .whmind 문서로 열고 원본 .md는 건드리지 않는다.
+    // 백업 복구를 골랐으면 백업 글을 가져온다. 가져오기 준비가 끝난 뒤에 지금 문서를 떠난다
+    if (wh == null && whmindMode) {
+      return _importInto(fh, restore != null ? '${restore['text'] ?? ''}' : d.text, inChain: inChain, drafts: restore == null ? null : _editing(restore));
+    }
     await _leaveCurrent(inChain);
-    final s = openSession(bytes, name: baseName(fh.name), docId: docId);
+    final DocSession s = wh ?? openSession(bytes, name: baseName(fh.name), docId: docId);
     _handles[s] = fh;
     if (!linked && reopen == null) _detached[s] = true;
     _failed = false;
     await h.load(s);
     // 복구는 입력을 받기 전에(같은 작업 안에서) 끝낸다 → 그 뒤 기록(docs·최근)을 기다린다
-    if (restore != null) _apply(s, restore);
+    if (restore != null) await _apply(s, restore);
     if (drafts != null && drafts.isNotEmpty) h.restoreDrafts(drafts);
     backup(s);
     if (linked) {
@@ -946,6 +1119,41 @@ class FileFlow {
     refresh();
     return s;
   }
+
+  /// .md 가져오기: 트리로 옮긴 새 문서(파일 연결 없음, 저장하면 .whmind 다른 이름 저장). 원본은 다른 이름 저장의 목적지로 고를 수 없다.
+  /// 그림: 경로로 읽을 수 있는 플랫폼(Windows·Linux)만 지금 옮기고, 못 옮긴 그림은 원래 링크로 남기고 알린다
+  Future<DocSession?> _importInto(FileHandle fh, String text, {bool inChain = false, List<Editing>? drafts}) async {
+    final dir = fa.knownParent(fh);
+    final MdImport r;
+    try {
+      r = await importMarkdown(text, baseName(fh.name), split: (t) {
+        // 앱 꾸밈 꼴이 아닌 주석(모르는 키·잘못된 값·손상)은 필드로 옮기면 잃으니 제목 글자로 둔다
+        final x = decoOf(t);
+        if (x == null) return (title: t, style: null, boundary: null, summary: null);
+        return (title: x.title, style: styleOf(x.deco, null), boundary: x.deco.boundary, summary: x.deco.summary);
+      }, readImage: dir == null ? null : (segs) => Assets(fa).read(dir, segs).catchError((Object _) => null));
+    } catch (e) {
+      await _info('이 파일을 가져올 수 없습니다', '「${fh.name}」: ${errName(e)}. 파일은 바뀌지 않았습니다.');
+      return null;
+    }
+    await _leaveCurrent(inChain);
+    final s = WhSession(TreeSession(r.doc, name: baseName(fh.name), untitled: true, savedNow: false), resources: {...r.resources});
+    _importedFrom[s] = fh;
+    _failed = false;
+    await h.load(s);
+    // 옛 md 백업을 복구해 가져오면 미확정 입력(초안)도 트리 위치로 옮겨 되살린다
+    if (drafts != null && drafts.isNotEmpty) h.restoreDrafts(draftsToTree(text, baseName(fh.name), s, drafts));
+    backup(s);
+    h.welcomeChanged();
+    refresh();
+    h.toast(r.missingImages.isEmpty
+        ? '「${fh.name}」을(를) 새 형식으로 가져왔습니다. 저장하면 .whmind 파일로 저장합니다(원본 .md는 그대로).'
+        : '「${fh.name}」을(를) 가져왔습니다. 그림 ${r.missingImages.length}개는 옮기지 못해 원래 링크로 남았습니다.');
+    return s;
+  }
+
+  /// 가져온 문서의 원본(.md) — 다른 이름 저장 목적지로 고를 수 없다
+  final _importedFrom = Expando<FileHandle>();
 
   /// 목적지 파일에 연결된 다른 문서의 백업을 「복구할 수 있는 새 맵」으로 옮긴다. 읽지 못하면 false
   Future<bool> _preserveBackupsOf(FileHandle fh) async {
@@ -966,10 +1174,23 @@ class FileFlow {
   /// 목적지 파일의 기존 백업을 새 맵 복구로 보존하고(사본을 열 때 다른 백업 창이 이어지지 않게), 사본을 연 뒤 원래 초안이
   /// 정확히 그 사본 문서의 백업에 들어간 것을 확인한 다음에만 원래 백업을 지운다
   Future<bool> _backupCopy(FileHandle orig, Decoded d, Backup b) async {
-    final dest = await _chooseDest(suggestedName('${baseName(orig.name)} (백업)'), forbid: orig);
+    final v2 = b['v'] == 2;
+    final ext = v2 ? 'whmind' : 'md';
+    final dest = await _chooseDest(suggestedName('${baseName(orig.name)} (백업)', ext: ext), forbid: orig, ext: ext);
     if (dest == null) return false;
     final meta = b['meta'] as Map?;
-    final w = await _writeDest(dest, encode(meta != null ? _metaFrom(meta) : d, b['text'] as String), before: _preserveBackupsOf);
+    final Uint8List bytes;
+    if (v2) {
+      final tmp = WhSession.blank();
+      if (!tmp.restore(b)) {
+        await _info('백업을 읽지 못했습니다', '원본과 백업은 그대로입니다.');
+        return false;
+      }
+      bytes = tmp.snapshotForSave().bytes;
+    } else {
+      bytes = encode(meta != null ? _metaFrom(meta) : d, b['text'] as String);
+    }
+    final w = await _writeDest(dest, bytes, before: _preserveBackupsOf);
     switch (w.r) {
       case _Write.skipped:
         await _info('목적지 파일의 백업을 확인하지 못했습니다', '「${dest.name}」에 연결된 백업을 읽지 못해 쓰지 않았습니다. 원본과 백업은 그대로입니다.');
@@ -1018,7 +1239,7 @@ class FileFlow {
     if (!await confirmLeave()) return false;
     await _leaveCurrent();
     _failed = false;
-    await h.load(newSession());
+    await h.load(whmindMode ? WhSession.blank() : newSession());
     h.beginRootTitle();
     refresh();
     return true;
@@ -1028,23 +1249,40 @@ class FileFlow {
   Future<bool> restoreUntitled(Backup b) => _exclusive(() async {
     if (!await confirmLeave()) return false;
     await _leaveCurrent();
-    final s = newSession(null, b['docId'] as String);
+    final DocSession s = b['v'] == 2 || whmindMode ? WhSession.blank(docId: b['docId'] as String) : newSession(null, b['docId'] as String);
     await h.load(s);
-    _apply(s, b);
+    await _apply(s, b);
     refresh();
     return true;
   });
 
   Future<void> discardUntitled(Backup b) async {
+    if (!active) return; // 잠금이 없거나 다른 탭에 넘기는 중 — 저장소를 건드리지 않는다
     if (!await _confirmDanger('백업한 편집을 버릴까요?', '버리면 되돌릴 수 없습니다.', '백업 버리기')) return;
-    _enqueue(b['docId'] as String, const _Op.del());
-    await backupIdle();
+    if (!active) return; // 확인하는 사이 넘김이 시작됨
+    _ops++; // 넘김 준비가 「파일 작업 중」으로 거절하게
+    try {
+      _enqueue(b['docId'] as String, const _Op.del());
+      await backupIdle();
+    } finally {
+      _ops--;
+    }
     h.welcomeChanged();
   }
 
   /// 첫 화면 「손상됐을 수 있는 파일의 원본 사본」 [원본 사본 다른 이름으로 저장]: 보관한 원래 바이트를 그대로(디코드·인코드 없이)
   /// 저장 목적지(폴더 + 이름 + 같은 이름 확인)에 쓴다. 사본은 지우지 않는다(버리기는 사용자가 따로)
   Future<bool> saveGuardCopy(WriteGuard g) async {
+    if (!active) return false;
+    _ops++;
+    try {
+      return await _saveGuardCopy(g);
+    } finally {
+      _ops--;
+    }
+  }
+
+  Future<bool> _saveGuardCopy(WriteGuard g) async {
     Uint8List bytes;
     try {
       bytes = await store.guardBytes(g);
@@ -1075,20 +1313,111 @@ class FileFlow {
     }
   }
 
+  /// 파일 메뉴 「.md로 내보내기…」: 지금 문서를 마크다운 파일 + 그 폴더의 assets/(그림)로. 지금 파일·저장 상태는 그대로.
+  /// 관계선·떠 있는 토픽은 마크다운에 담기지 않는다(안내)
+  Future<bool> exportMarkdown() async {
+    final s = h.session();
+    if (!active || s is! WhSession || !h.commitTitle()) return false;
+    _ops++; // 내보내는 동안 파일 작업 중(OS 열기 등은 기다린다)
+    try {
+      return await _export(s);
+    } finally {
+      _ops--;
+    }
+  }
+
+  Future<bool> _export(WhSession s) async {
+    final dir = await _pick(fa.pickDir);
+    if (dir == null) return false;
+    final input = await h.askText('내보낼 마크다운 파일 이름', '「${dir.name}」 폴더에 .md 파일로 내보냅니다. 그림은 같은 폴더의 assets/에 함께 씁니다. 관계선은 마크다운에 담기지 않고, 떠 있는 토픽은 루트의 가지로 들어갑니다.',
+        suggestedName(baseName(fileName.isEmpty ? s.name : fileName)), '내보내기');
+    if (input == null) return false;
+    final name = fileNameFrom(input, ext: 'md');
+    if (name == null) {
+      h.toast('파일 이름을 입력하세요.');
+      return false;
+    }
+    final dest = await _chooseDest(name, preset: dir, ext: 'md');
+    if (dest == null || !_isCurrent(s)) return false;
+    // 마크다운과 그림을 한 시점에 함께 담는다(쓰는 동안 편집해도 둘이 어긋나지 않게)
+    final md = Uint8List.fromList(utf8.encode(s.exportMd()));
+    final pics = {for (final r in m.referencedResources(s.t.doc)) if (s.resources[r] != null) r.split('/').last: s.resources[r]!};
+    final w = await _writeDest(dest, md);
+    if (w.r != _Write.ok) {
+      await _info('내보내지 못했습니다', '「${dest.name}」에 쓰지 못했습니다. 지금 문서는 그대로입니다. 다시 시도하거나 다른 위치를 고르세요.');
+      return false;
+    }
+    // 그림: assets/<내용 해시 이름>. 같은 이름이 있어도 바이트가 같을 때만 건너뛴다(쓰다 만 파일은 다시 쓴다)
+    // 같은 이름의 다른 내용(사용자가 고친 파일 등)은 덮지 않고 그대로 둔다. 빈 파일(쓰다 만 잔재)만 다시 쓴다
+    var lost = false;
+    var kept = 0;
+    if (pics.isNotEmpty) {
+      try {
+        final sub = await fa.subdir(fa.imageRoot(dir), 'assets', create: true);
+        for (final MapEntry(key: file, value: bytes) in pics.entries) {
+          final ex = await fa.existing(sub!, file);
+          if (ex != null) {
+            final now = await fa.readBytes(ex);
+            if (equalBytes(now, bytes)) continue;
+            if (now.isNotEmpty) {
+              kept++;
+              continue;
+            }
+          }
+          await fa.writeBytes(ex ?? await fa.create(sub, file), bytes);
+        }
+      } catch (_) {
+        lost = true;
+      }
+    }
+    final rich = s.relations().isNotEmpty;
+    h.toast(lost
+        ? '「${dest.name}」을(를) 내보냈지만 그림을 assets/에 모두 쓰지 못했습니다. 다시 내보내면 빠진 그림을 씁니다.'
+        : kept > 0
+            ? '「${dest.name}」(으)로 내보냈습니다. assets/에 같은 이름의 다른 그림 $kept개가 있어 덮어쓰지 않았습니다 — 그 그림은 맵과 다를 수 있습니다.'
+            : '「${dest.name}」(으)로 내보냈습니다${pics.isEmpty ? '' : ' — 그림 ${pics.length}개는 assets/에'}.${rich ? ' 관계선은 빠졌습니다(떠 있는 토픽은 루트의 가지로).' : ''}');
+    return true;
+  }
+
   /// [버리기…]: 확인(취소가 시작 포커스) 뒤 사본과 기록을 지운다. 지웠으면 true
   Future<bool> discardGuard(WriteGuard g) async {
+    if (!active) return false;
     if (!await _confirmDanger('원본 사본을 버릴까요?', '「${g.name}」의 저장 전 내용 사본입니다. 버리면 되돌릴 수 없습니다. 파일은 바뀌지 않습니다.', '원본 사본 버리기')) return false;
+    if (!active) return false;
+    _ops++;
     try {
       await store.deleteGuard(g);
       return true;
     } catch (e) {
       await _info('원본 사본을 버리지 못했습니다', '사본은 그대로 두었습니다(${errName(e)}).');
       return false;
+    } finally {
+      _ops--;
     }
   }
 
   // 백업 원문을 세션에 적용(바뀐 구간만 — 실행 취소 한 번이면 디스크 내용으로) + 미확정 입력 다시 열기
-  void _apply(Session s, Backup b) {
+  Future<void> _apply(DocSession s, Backup b) async {
+    if (s is WhSession) {
+      // .whmind: 트리 통째 교체(실행 취소 한 단계). v1 백업(md 글)은 트리로 옮겨 되살린다
+      if (!s.restore(b)) {
+        // 되살리지 못한 백업은 지우지 않는다: 「복구할 수 있는 새 맵」으로 옮겨 둔 뒤에만 이 문서의 백업 자리를 쓴다
+        try {
+          await store.putBackup({...b, 'docId': randomUuid(), 'untitled': true, 'name': '${b['name'] ?? s.name} (되살리지 못한 백업)'});
+          h.welcomeChanged();
+          h.toast('백업을 되살리지 못했습니다. 지금 문서는 그대로이고, 백업은 첫 화면 「복구할 수 있는 새 맵」에 남겨 두었습니다.');
+        } catch (_) {
+          _frozen[s] = _guarded[s] = true; // 옮기지 못했으면 이 세션이 원래 백업을 덮거나 지우지 않게(백업·저장 정리 모두)
+          h.toast('백업을 되살리지 못했고 따로 옮기지도 못했습니다. 백업을 지키려고 이 문서는 자동 백업을 멈춥니다. 편집했다면 직접 저장하세요.');
+        }
+        return;
+      }
+      // v1(md 글) 백업의 초안은 옛 글 위치 기준이라 트리 위치로 옮긴다(v2 백업의 초안은 이미 투영 위치)
+      final e = _editing(b);
+      if (e != null && e.isNotEmpty) h.restoreDrafts(b['v'] == 2 ? e : draftsToTree('${b['text'] ?? ''}', s.name, s, e));
+      backup(s);
+      return;
+    }
     final a = s.text;
     final t = b['text'] as String;
     if (a != t) {

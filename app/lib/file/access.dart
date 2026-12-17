@@ -23,7 +23,6 @@ class AccessError implements Exception {
   String toString() => 'AccessError($name${message == null ? '' : ': $message'})';
 }
 
-/// 오류 이름(AccessError면 그 name, 아니면 '오류')
 String errName(Object e) => e is AccessError ? e.name : '오류';
 bool isNotFound(Object e) => e is AccessError && e.name == 'NotFoundError';
 
@@ -66,6 +65,10 @@ abstract class FileAccess {
   /// 열기 피커. 취소면 null, 그 밖 실패는 예외([pickerError]로 안내)
   Future<FileHandle?> pickOpen();
 
+  /// OS가 이 앱으로 연 파일(Finder·파일 앱·Android 인텐트·설치한 PWA file_handlers)을 받는다. 앱이 쓸 준비가 된 뒤 한 번 부른다 —
+  /// 그 전에 온 파일(앱을 띄운 파일)도 이때 넘긴다. 기본은 받지 않음(Windows·Linux·테스트)
+  void listenIncoming(void Function(List<FileHandle> files) onFiles, {void Function(String message)? onError}) {}
+
   /// 저장 위치 폴더 피커(파일을 바꾸지 않는 선택). 취소면 null
   Future<DirHandle?> pickDir();
 
@@ -83,17 +86,40 @@ abstract class FileAccess {
   /// 권한 확인. request면 요청(웹: 사용자 동작 안에서만 — 버튼·행 클릭)
   Future<Perm> permission(FileHandle h, {required bool write, required bool request});
 
-  /// 같은 파일인가. 비교 자체가 실패하면 null(호출부는 쓰기를 멈춘다)
+  /// 같은 파일인가. 비교 자체가 실패하면 null(= 알 수 없음 — 호출부는 쓰기를 멈춘다)
   Future<bool?> sameEntry(FileHandle? a, FileHandle? b);
 
-  /// 사용자 문구(웹은 [webWording], 앱 플랫폼은 [appWording])
+  // ---------- 그림 폴더 — 기본은 미지원, 구현한 플랫폼만 덮어쓴다 ----------
+  /// 그림 넣기·표시를 지원하는가(아니면 「그림 넣기…」를 숨긴다)
+  bool get imagesSupported => false;
+
+  /// 이 문서의 폴더를 묻지 않고 알 수 있으면(Windows·Linux: 경로의 부모). 그 밖 null
+  DirHandle? knownParent(FileHandle doc) => null;
+
+  /// 폴더 권한. request는 사용자 동작 안에서만(웹)
+  Future<Perm> dirPermission(DirHandle d, {required bool write, required bool request}) async => Perm.denied;
+
+  /// 바로 아래 폴더 name(한 단계, 검증은 호출자). 없으면 create일 때 만들고 아니면 null. 링크·파일이면 TypeMismatchError
+  Future<DirHandle?> subdir(DirHandle d, String name, {bool create = false}) => throw const AccessError('NotSupportedError');
+
+  /// 파일 크기(읽기 전 상한 확인 — 필수 5). 모르면 null
+  Future<int?> fileSize(FileHandle h) async => null;
+
+  /// 그림 경계 폴더: 이 폴더 바로 아래 그림 파일도 링크를 거부하게(필수 1). 기본은 그대로
+  DirHandle imageRoot(DirHandle d) => d;
+
+  /// 저장소 기록 ↔ 폴더(웹: JS 핸들, io: {path, bookmark}). 모르는 기록은 null
+  Object? dirToRecord(DirHandle d) => null;
+  DirHandle? dirFromRecord(Object? r) => null;
+
+  /// 사용자 문구(웹은 웹 문구, 앱 플랫폼은 [appWording])
   Wording get wording => webWording;
 
   /// 권한 대화상자 본문
   String get permissionBody => wording.permissionBody;
 }
 
-/// 플랫폼에 따라 달라지는 흐름 문구. 웹 = 「브라우저」, 앱 = 「브라우저」 대신 「앱 저장소」
+/// 플랫폼에 따라 달라지는 흐름 문구. 웹 = 「브라우저」 문구, 앱 = 「브라우저」 대신 「앱 저장소」
 class Wording {
   final bool web;
   final String backupFailed; // 상단 바 경고
@@ -154,9 +180,9 @@ bool equalBytes(Uint8List a, Uint8List b) {
   return true;
 }
 
-/// 피커가 AbortError(사용자 취소)가 아닌 이유로 실패했을 때 보여 줄 문구(흐름은 [FileAccess.wording]을 쓴다)
+/// 피커가 AbortError(사용자 취소)가 아닌 이유로 실패했을 때 보여 줄 문구(웹 문구. 흐름은 [FileAccess.wording]을 쓴다)
 String pickerError(Object e) => webWording.pickerError(e);
 
 /// 미지원 브라우저 안내(index.html `#unsupported`)
 const unsupportedTitle = '데스크톱 Chrome 또는 Edge에서 열어 주세요';
-const unsupportedBody = '이 앱은 내 컴퓨터의 .md 파일에 바로 저장하는데, 이 브라우저는 그 기능을 지원하지 않습니다.';
+const unsupportedBody = '이 앱은 내 컴퓨터의 파일(.whmind·.md)에 바로 저장하는데, 이 브라우저는 그 기능을 지원하지 않습니다.';

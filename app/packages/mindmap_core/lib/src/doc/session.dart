@@ -1,11 +1,12 @@
 // 문서 세션: md 텍스트(DocState, LF)가 유일한 원본. 트리는 revision에 묶어 필요할 때 다시 파싱하고,
-// 노드 id는 트랜잭션의 위치 매핑으로 이어 준다. 파일 API·백업 큐는 앱 쪽 몫(여기는 순수 부분만).
+// 노드 id는 트랜잭션의 위치 매핑으로 이어 준다. 파일 API·백업 큐는 여기 없다(순수 부분만).
 //
 // 구현 메모
 //   - Dart DocState(cm/history.dart)에는 changeFilter·transactionFilter·transactionExtender가 없다.
 //     prepare()의 "kept" 검사(확장이 맵 명령 트랜잭션을 바꿨는가)는 구조만 남겼고 늘 통과한다.
-//   - 노드 id는 Random.secure로 만든 UUID v4 모양 문자열(불투명 값).
-// ignore_for_file: constant_identifier_names
+//   - 노드 id는 crypto.randomUUID 대신 Random.secure로 만든 UUID v4 모양 문자열(불투명 값).
+//   - Exec·Change는 판별 유니온 대신 sealed 클래스·클래스.
+// ignore_for_file: constant_identifier_names (원래 이름 그대로)
 library;
 
 import 'dart:convert';
@@ -21,8 +22,11 @@ import '../core/parse.dart';
 import '../core/text.dart';
 import '../core/tree.dart';
 import '../core/verify.dart';
+import '../note/note_text.dart';
 import 'cm/change_set.dart';
 import 'cm/history.dart';
+import 'cm/history.dart' as cmh show undo, redo;
+import 'doc_session.dart';
 
 enum Reason { cmd, outline, undo, redo }
 
@@ -115,7 +119,7 @@ List<StateEffect<Object?>> _anchorHistory(Transaction tr) {
 
 const CMD_EVENT = 'map.cmd';
 
-// ---------- 접기 보조: 방향키·투영이 쓰는 보이는 노드 ----------
+// ---------- 접기(G2) 보조: 방향키·투영이 쓰는 보이는 노드 ----------
 List<MNode> visibleChildren(MNode n, bool Function(MNode n) folded) => folded(n) ? const [] : n.children;
 
 /// 보이는 노드를 문서(전위) 순서로. 접힌 노드 자신은 보이고 하위는 숨는다
@@ -220,7 +224,7 @@ MNode? _tryAt(MNode t, Path p) {
   }
 }
 
-/// 연산 결과 경로(연산 전 루트 모양 기준)를 새 트리 루트 모양으로: 루트 승격이면 앞의 0을 떼고, 강등이면 붙인다
+/// 연산 결과 경로(연산 전 루트 모양 기준)를 새 트리 루트 모양으로: D8 승격이면 앞의 0을 떼고, 강등이면 붙인다
 Path _adjust(Path p, bool oldVirtual, bool newVirtual) =>
     oldVirtual == newVirtual ? p : (oldVirtual ? p.skip(1).toList() : [0, ...p]);
 
@@ -253,31 +257,40 @@ ChangeSet _changeSet(List<TextEdit> edits, int length) {
 
 typedef _Prepared = ({Transaction tr, MNode tree, _Ids ids, String focusId, RangeSel? range});
 
-class Session {
+class Session implements DocSession {
   /// 백업 수명의 단위(파일·새 맵마다). 다시 열 때 같은 문서면 저장소에서 찾아 넘긴다
+  @override
   final String docId;
 
   /// 파일 이름(확장자 뺌). 가상 루트 제목. 다른 이름으로 저장하면 rename으로 바꾼다
+  @override
   String get name => _name;
   String _name;
 
-  /// 파일 형식(Decoded에서 text를 뺀 모양: text는 늘 '')
+  /// 파일 형식(text는 늘 '')
+  @override
   final Decoded meta;
+  @override
   int get rev => _rev;
   int _rev = 0;
   int get treeRev => _treeRev;
   int _treeRev = 0;
+  @override
   ({Uint8List bytes, int rev}) get baseline => _baseline;
   ({Uint8List bytes, int rev}) _baseline;
 
   /// 아직 파일이 없는 새 맵(가상 루트 입력 = H1 만들기)
+  @override
   bool get untitled => _untitled;
   bool _untitled;
+  @override
   final Set<String> folded = <String>{};
+  @override
   String get selection => _selection;
   late String _selection;
 
   /// 형제 범위 선택(없으면 단일 선택). 바꿀 때는 setRange·select로
+  @override
   RangeSel? get range => _range;
   RangeSel? _range;
 
@@ -308,22 +321,27 @@ class Session {
   }
 
   /// 읽기 전용: 바꾸려면 dispatch(rev·트리·캐시를 함께 갱신)
+  @override
   DocState get state => _state;
 
+  @override
   String get text {
     if (_textCache.rev != _rev) _textCache = (rev: _rev, text: _state.doc);
     return _textCache.text;
   }
 
   /// 현재 rev의 트리(오래됐으면 여기서 동기 재파싱)
+  @override
   MNode get tree {
     _sync();
     return _tree;
   }
 
+  @override
   bool get dirty => text != _baseText;
 
   /// 구독 해제 함수를 돌려준다
+  @override
   void Function() subscribe(void Function(Change c) f) {
     if (!_listeners.contains(f)) _listeners.add(f);
     return () {
@@ -335,32 +353,39 @@ class Session {
 
   // ---------- id ----------
   /// 현재 트리의 노드만(이전 rev 트리의 노드면 null)
+  @override
   String? idOf(MNode n) {
     _sync();
     return _ids.idOf[n];
   }
 
+  @override
   MNode? nodeOf(String id) {
     _sync();
     return _ids.nodeOf[id];
   }
 
+  @override
   Path? pathOf(String id) {
     final n = nodeOf(id);
     return n == null ? null : _pathOfNode(n);
   }
 
+  @override
   String? idAt(Path path) {
     final n = _tryAt(tree, path);
     return n == null ? null : _ids.idOf[n];
   }
 
+  @override
   MNode get selectedNode => nodeOf(_selection) ?? tree;
 
   // ---------- 선택·접기(이력·텍스트·백업 밖) ----------
+  @override
   bool isFolded(MNode n) => folded.contains(_ids.idOf[n]);
 
   /// 선택. 숨은 노드면(아웃라인에서 고른 경우) 조상만 펼친다
+  @override
   bool select(String id) {
     if (nodeOf(id) == null) return false;
     _selection = id;
@@ -370,7 +395,8 @@ class Session {
   }
 
   /// 범위의 노드(같은 부모, 문서 순서). 같은 부모가 아니거나 없는 노드·루트면 null. r을 주지 않으면 현재 범위
-  /// r을 주지 않으면 현재 범위. null을 주면 범위 없음
+  /// r을 주지 않으면 현재 범위. null을 주면 범위 없음(기본값은 인자를 주지 않을 때만)
+  @override
   List<MNode>? rangeNodes([Object? r = currentRange]) => _rangeNodes(identical(r, currentRange) ? _range : r as RangeSel?);
 
   List<MNode>? _rangeNodes(RangeSel? r) {
@@ -384,6 +410,7 @@ class Session {
 
   /// 범위 선택(선택 = focus). null이면 범위 해제(선택은 그대로). 같은 부모가 아니면 false(상태 불변).
   /// 한 노드 범위(anchor = focus)는 범위가 아니라 그 노드의 단일 선택이다
+  @override
   bool setRange(RangeSel? r) {
     if (r == null) {
       _range = null;
@@ -397,6 +424,7 @@ class Session {
   }
 
   /// 자식이 있는 노드만. 선택 노드의 조상을 접으면 선택을 접힌 노드로
+  @override
   bool toggleFold(String id) {
     final n = nodeOf(id);
     if (n == null || n.children.isEmpty) return false;
@@ -411,6 +439,7 @@ class Session {
   }
 
   /// id를 숨기는 조상만 펼친다. 펼친 것이 있으면 true
+  @override
   bool revealPath(String id) {
     final n = nodeOf(id);
     var changed = false;
@@ -420,9 +449,22 @@ class Session {
     return changed;
   }
 
+  // 옛 세션의 접기는 화면 상태뿐이라 peek = 펼치기
+  @override
+  bool peek(String id) => folded.contains(id) && toggleFold(id);
+
+  @override
+  void unpeek(String id) {
+    if (!folded.contains(id)) toggleFold(id);
+  }
+
+  @override
+  String noteOf(MNode n) => noteText(text, n);
+
   // ---------- 트랜잭션 ----------
   /// 세션 state에서 만든 트랜잭션만. 맵 명령·실행 취소·아웃라인 편집이 모두 여기로 온다(이력 하나).
   /// 고립 surrogate·CR을 만드는 텍스트 변경은 받지 않는다(false, 상태 불변): 세션 텍스트는 늘 저장 가능하다
+  @override
   bool dispatch(Transaction tr) {
     if (!identical(tr.startState, _state)) throw StateError('transaction from a stale state');
     if (tr.docChanged && tr.annotation(Transaction.addToHistory) == false) {
@@ -468,6 +510,7 @@ class Session {
 
   /// 아웃라인 타이핑 등 원문 편집: 안전망 없이 그대로, 이력에 쌓인다. 받지 않으면 false.
   /// changes: ChangeSet | ChangeSpec | List&lt;ChangeSpec&gt;(DocState.update와 같다)
+  @override
   bool applyTextChange(Object changes, [String userEvent = 'input.type']) =>
       dispatch(_state.update(changes: changes, userEvent: userEvent));
 
@@ -475,13 +518,14 @@ class Session {
   /// 거부·예외면 텍스트·이력 불변.
   /// range: 명령 뒤에 고를 범위(범위 이동이면 같은 범위). 명령 뒤 선택·범위는 준비 단계에서 정해 구독 이벤트·반환값·다시 실행이 같다.
   /// 주지 않으면 명령 뒤 범위는 없다(텍스트가 그대로인 명령은 선택·범위도 그대로 두고 range만 다시 건다)
+  @override
   Exec execute(Op o, {RangeSel? range}) {
     Exec r;
     _prepared = null;
     try {
       r = _prepare(o, range);
     } catch (e) {
-      // 거부 사유: CoreError면 그 message, 그 밖(Dart 런타임 오류)은 toString
+      // Error의 message. CoreError가 JS `new Error`이고, 그 밖(Dart 런타임 오류)은 JS 오류 문구와 같을 수 없어 toString
       return ExecFail('${o.name}: ${e is CoreError ? e.message : '$e'}');
     }
     // 적용은 예외 처리 밖에서(구독자 예외를 "거부"로 잘못 보고하지 않게)
@@ -533,7 +577,7 @@ class Session {
     );
     // 맵 명령은 필터·확장을 우회하지 않는다: 변경이나 이력 정보(이력 경계·이벤트·선택/id 효과·이력 포함)가
     // 바뀌거나 빠지면 검증한 후보와 달라지므로 거부.
-    // Dart DocState에는 필터·확장이 없어 늘 통과한다(검사 구조만 남겨 둔다)
+    // Dart DocState에는 필터·확장이 없어 늘 통과한다(같은 모양으로 남겨 둔다)
     final kept = tr.docChanged &&
         tr.newDoc == after &&
         jsonEncode(tr.changes.toJSON()) == jsonEncode(changes.toJSON()) &&
@@ -624,7 +668,7 @@ class Session {
     }
 
     // 형제 범위 이동이면 from·to부터 count개 연속 형제를 차례로 짝짓는다
-    // 빈 경로(루트)에는 형제가 없다 → null
+    // 빈 경로면 p[-1] + k = NaN 경로라 nodeAt이 실패한다 → null
     MNode? nth(MNode t, Path p, int k) => p.isEmpty ? null : _tryAt(t, [...p.sublist(0, p.length - 1), p.last + k]);
     for (var k = 0; moved != null && k < (moved.count ?? 1); k++) {
       final mf = nth(old, moved.from, k);
@@ -655,16 +699,24 @@ class Session {
     return ids;
   }
 
+  @override
+  bool undo() => cmh.undo(_state, dispatch);
+  @override
+  bool redo() => cmh.redo(_state, dispatch);
+
   // ---------- 저장(순수 부분) ----------
+  @override
   ({int rev, Uint8List bytes}) snapshotForSave() => (rev: _rev, bytes: encode(meta, text));
 
   /// 다른 이름으로 저장: 세션이 새 파일 이름을 쓴다. 가상 루트 제목만 바뀌고 원문·이력·id는 그대로
+  @override
   void rename(String name) {
     _name = name;
     if (_tree.virtual) _tree.title = name;
   }
 
   /// 쓰기가 성공한 바이트와 그때의 rev. 이후 dirty는 이 바이트와 비교
+  @override
   void markSaved(Uint8List bytes, int rev) {
     _baseline = (bytes: bytes, rev: rev);
     _baseText = decode(bytes).text;

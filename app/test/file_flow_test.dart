@@ -30,7 +30,7 @@ class Dlg {
 }
 
 class FakeHost implements FlowHost {
-  Session? s;
+  DocSession? s;
   List<Editing> draftList = [];
   final restored = <List<Editing>>[];
   final toasts = <String>[];
@@ -43,9 +43,9 @@ class FakeHost implements FlowHost {
   int rootTitles = 0;
 
   @override
-  Session? session() => s;
+  DocSession? session() => s;
   @override
-  Future<void> load(Session x) async {
+  Future<void> load(DocSession x) async {
     s = x;
     draftList = []; // 이전 세션의 입력란·드로어는 닫는다
   }
@@ -111,7 +111,7 @@ class Env {
     return Env(fa, st);
   }
 
-  Session get s => host.s!;
+  DocSession get s => host.s!;
   String? get text => host.s?.text;
   SaveStatus? get status => host.last?.st;
   BackupState? get bstate => host.last?.bs;

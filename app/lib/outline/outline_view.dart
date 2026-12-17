@@ -1,6 +1,6 @@
 // 아웃라인 = md 원문 편집기. 세션의 원문·이력을 그대로 쓴다.
 //
-// TextField(컨트롤러 값)를 세션 EditorState(CodeMirror 상태 포팅)와 맞춘다:
+// Flutter는 TextField(컨트롤러 값)를 세션과 맞춘다:
 //   - 사용자 입력: 이전 값과 새 값의 최소 차이(CM findDiff와 같은 규칙, 기준 = 이전 선택 시작)를 변경 하나로 만들어
 //     session.dispatch 1회. userEvent는 CM과 같게: 조합 시작 'input.type.compose.start', 조합 중·조합 확정 변경
 //     'input.type.compose', 그 밖 'input.type'. 선택도 함께 넘긴다(세션 state.selection = CM 뷰 선택 — 실행 취소가 커서를 되돌린다).
@@ -29,7 +29,7 @@ import 'md_commands.dart';
 
 /// 앱 조정자가 넘기는 아웃라인 호스트
 abstract interface class OutlineHost {
-  Session session();
+  DocSession session();
 
   /// 아웃라인 커서가 움직였다(docChanged면 원문도 바뀜) — 포커스가 아웃라인에 있을 때만
   void cursor(bool docChanged);
@@ -48,6 +48,21 @@ abstract interface class OutlineHost {
 
   /// 지금 맵 선택 노드(조합이 끝난 뒤 미뤄 둔 강조를 다시 계산할 때)
   MNode current();
+}
+
+/// 컨트롤러가 쓰는 아웃라인 패널 약속 — 원문 편집기([OutlineView], .md)와 트리 목록([OutlineTree], .whmind)이 함께 구현한다.
+/// head = 커서 위치(투영 원문 좌표), focus(head) = 그 노드로 커서·포커스, mark = 맵 선택 노드 표시, sync = 세션 변경 반영
+abstract interface class OutlineSurface implements Listenable {
+  FocusNode get focusNode;
+  bool get composing;
+  bool get hasFocus;
+  int get head;
+  void attach(DocSession s);
+  void sync(Transaction tr);
+  void focus([int? head]);
+  void mark(MNode? n, bool scroll);
+  void measure();
+  void dispose();
 }
 
 /// 원문 위치 → 노드: 그 위치를 덮는 메모의 노드, 아니면 위치 앞에서 시작한 마지막 자식으로 내려간다(frontmatter·루트 메모는 루트)
@@ -116,7 +131,7 @@ Transaction inputTransaction(DocState st, TextEditingValue old, TextEditingValue
   );
 }
 
-class OutlineView extends ChangeNotifier {
+class OutlineView extends ChangeNotifier implements OutlineSurface {
   OutlineView(this.host) {
     controller.addListener(_onValue);
     focusNode.addListener(_onFocus);
@@ -124,6 +139,7 @@ class OutlineView extends ChangeNotifier {
 
   final OutlineHost host;
   final controller = MdTextController();
+  @override
   late final focusNode = FocusNode(debugLabel: 'outline', onKeyEvent: _onKey);
   final scroll = ScrollController();
   final _hold = ImeHold();
@@ -150,7 +166,8 @@ class OutlineView extends ChangeNotifier {
   TextEditingValue _synced = TextEditingValue.empty;
 
   /// 세션을 붙인다(세션을 바꾸면 다시 부른다). 이력·원문은 건드리지 않는다
-  void attach(Session s) {
+  @override
+  void attach(DocSession s) {
     _attached = true;
     titleLines = [];
     noteLines = [];
@@ -159,7 +176,7 @@ class OutlineView extends ChangeNotifier {
     repaint.value++;
   }
 
-  TextEditingValue _valueOf(Session s) {
+  TextEditingValue _valueOf(DocSession s) {
     final sel = s.state.selection;
     return TextEditingValue(text: s.text, selection: TextSelection(baseOffset: sel.anchor, extentOffset: sel.head));
   }
@@ -212,7 +229,7 @@ class OutlineView extends ChangeNotifier {
     _after();
   }
 
-  bool _dispatch(Session s, Transaction tr) {
+  bool _dispatch(DocSession s, Transaction tr) {
     _inView = true;
     final bool ok;
     try {
@@ -262,7 +279,7 @@ class OutlineView extends ChangeNotifier {
     if (done && hasFocus) host.cursor(true);
   }
 
-  bool _valueOfDiffers(Session s) => controller.text != s.text;
+  bool _valueOfDiffers(DocSession s) => controller.text != s.text;
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     if (e is KeyUpEvent || !_attached) return KeyEventResult.ignored;
@@ -324,6 +341,7 @@ class OutlineView extends ChangeNotifier {
 
   // ---------- 세션 → 입력란 ----------
   /// 세션 구독: 이 뷰가 아닌 곳(맵 명령·실행 취소)의 트랜잭션을 반영
+  @override
   void sync(Transaction tr) {
     if (!_attached || _inView) return;
     final s = host.session();
@@ -339,11 +357,15 @@ class OutlineView extends ChangeNotifier {
     _after();
   }
 
+  @override
   bool get composing => _composingOf(controller.value);
+  @override
   bool get hasFocus => focusNode.hasFocus || _focusing;
+  @override
   int get head => _attached ? host.session().state.selection.head : 0;
 
   /// 포커스를 받고(head를 주면 그 자리에 커서) 커서 줄을 화면 안으로
+  @override
   void focus([int? head]) {
     if (!_attached) return;
     if (!focusNode.hasFocus) {
@@ -360,6 +382,7 @@ class OutlineView extends ChangeNotifier {
 
   /// 맵 선택 노드의 제목 줄 강조·메모 줄 표시, scroll이면 제목 줄로 스크롤.
   /// 세션 디스패치 도중에 불릴 수 있어 다음 마이크로태스크에 적용하고, 한글 조합 중에는 조합 줄을 건드리지 않게 미룬다
+  @override
   void mark(MNode? n, bool scroll) {
     scheduleMicrotask(() {
       if (!_attached || controller.text != host.session().text) return;
@@ -398,6 +421,7 @@ class OutlineView extends ChangeNotifier {
   }
 
   /// 레이아웃은 Flutter가 맞춘다
+  @override
   void measure() {}
 
   RenderEditable? _editable() {

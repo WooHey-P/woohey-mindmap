@@ -93,6 +93,27 @@ class WebStore extends Store {
     return c.future;
   }
 
+  /// 한 readwrite 트랜잭션 안에서 읽고 고쳐 쓴다(C4 — 읽기와 쓰기 사이에 다른 쓰기가 끼지 않게). f가 null이면 그대로
+  Future<void> _update(String store, String key, JSObject? Function(JSObject? old) f) async {
+    checkWrite();
+    final d = await _open();
+    final c = Completer<void>();
+    final tx = d.transaction(store.toJS, 'readwrite');
+    final os = tx.objectStore(store);
+    final g = os.get(key.toJS);
+    g.onsuccess = ((web.Event _) {
+      final next = f(g.result as JSObject?);
+      if (next != null) os.put(next);
+    }).toJS;
+    tx.oncomplete = ((web.Event _) => c.complete()).toJS;
+    final onErr = ((web.Event _) {
+      if (!c.isCompleted) c.completeError(tx.error ?? g.error ?? StateError('IndexedDB 오류'));
+    }).toJS;
+    tx.onerror = onErr;
+    tx.onabort = onErr;
+    return c.future;
+  }
+
   List<JSObject> _all(JSAny? v) => v == null ? const [] : (v as JSArray<JSObject>).toDart;
 
   // ---------- 백업 ----------
@@ -122,13 +143,34 @@ class WebStore extends Store {
   ];
 
   @override
-  Future<void> putDoc(DocRec d) {
+  Future<void> putDoc(DocRec d) => _update('docs', d.docId, (old) {
     final o = JSObject()
       ..['docId'] = d.docId.toJS
       ..['lastOpenedAt'] = d.lastOpenedAt.toJS;
     if (d.handle != null) o['handle'] = (d.handle! as WebFile).js;
-    return _req('docs', 'readwrite', (s) => s.put(o));
+    final dir = old?['dir'];
+    if (dir != null) o['dir'] = dir; // 그림 폴더 기록은 지우지 않는다
+    return o;
+  });
+
+  @override
+  Future<Object?> docDir(String docId) async {
+    final o = await _req('docs', 'readonly', (s) => s.get(docId.toJS)) as JSObject?;
+    return o?['dir'];
   }
+
+  @override
+  Future<void> putDocDir(String docId, Object? rec) => _update('docs', docId, (old) {
+    final o = old ?? (JSObject()
+      ..['docId'] = docId.toJS
+      ..['lastOpenedAt'] = 0.toJS);
+    if (rec == null) {
+      o.delete('dir'.toJS);
+    } else {
+      o['dir'] = rec as JSAny;
+    }
+    return o;
+  });
 
   @override
   Future<void> deleteDoc(String docId) => _req('docs', 'readwrite', (s) => s.delete(docId.toJS));

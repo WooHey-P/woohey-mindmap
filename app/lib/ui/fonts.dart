@@ -10,6 +10,15 @@ const List<String>? uiFontFallback = kIsWeb ? ['NotoSansSymbols2UI', 'NotoSansSy
 /// 고정폭 글자의 한글·UI 기호 대체(웹은 시스템 고정폭 글꼴에 한글·⌥ 등이 없을 수 있다)
 const List<String> monoKoFallback = [if (kIsWeb) ...['NotoSansKR', 'NotoSansSymbols2UI', 'NotoSansSymbolsUI']];
 
+const codeFamily = 'Menlo'; // 맵 글자 고정폭(앱 UI 고정폭은 app/theme.dart monoFamily)
+const codeFallback = ['SF Mono', 'Consolas', 'Courier New', 'monospace', ...monoKoFallback];
+
+/// 맵 글자(노드 제목·메모·요약·경계 제목·편집 입력란) 고정폭 여부 — 맵 설정 「글꼴」, 앱이 투영 때 넣는다.
+/// shortcut: 전역 상태(layoutSpacing과 같다) — 맵을 여럿 동시에 그리게 되면 NodeView 인자로
+bool mapMono = false;
+String? get mapFontFamily => mapMono ? codeFamily : uiFontFamily;
+List<String>? get mapFontFallback => mapMono ? codeFallback : uiFontFallback;
+
 /// 웹: 동봉 글꼴이 등록될 때까지 첫 화면을 그리지 않는다. 받는 도중 한글을 그리면 엔진이 그 틈에
 /// Google 글꼴 CDN에서 대체 글꼴을 받는다(네트워크 기록으로 확인). 데스크톱·모바일은 아무것도 안 한다
 Future<void> loadBundledFonts() async {

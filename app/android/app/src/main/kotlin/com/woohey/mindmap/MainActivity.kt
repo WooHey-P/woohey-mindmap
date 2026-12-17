@@ -9,7 +9,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        files = FileChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        files = FileChannel(this, flutterEngine.dartExecutor.binaryMessenger).also { it.incoming(intent) }
+    }
+
+    /** 실행 중에 파일 관리자에서 또 연 파일(launchMode singleTop) */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        files?.incoming(intent)
     }
 
     @Deprecated("FlutterActivity는 아직 Activity Result API가 아니라 onActivityResult로 받는다")

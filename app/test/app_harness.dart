@@ -5,10 +5,12 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:woohey_mindmap/file/assets.dart' show ImageInput;
 import 'package:woohey_mindmap/app/app.dart';
 import 'package:woohey_mindmap/app/controller.dart';
 import 'package:woohey_mindmap/app/host_platform.dart';
 import 'package:woohey_mindmap/file/fake.dart';
+import 'package:woohey_mindmap/file/flow.dart';
 import 'package:woohey_mindmap/file/instance.dart';
 import 'package:woohey_mindmap/file/platform.dart';
 import 'package:woohey_mindmap/input/router.dart';
@@ -16,8 +18,11 @@ import 'package:woohey_mindmap/input/router.dart';
 class FakeInstance implements AppInstance {
   bool free;
   final _wait = Completer<void>();
-  FakeInstance({this.free = true});
-  void release() => _wait.complete();
+  FakeInstance({this.free = true, this.canHandOver = true});
+  void release() {
+    if (!_wait.isCompleted) _wait.complete();
+  }
+
   @override
   Future<bool> acquireApp() async => free;
   @override
@@ -26,9 +31,35 @@ class FakeInstance implements AppInstance {
   String get busyTitle => webBusyTitle;
   @override
   String get busyBody => webBusyBody;
+
+  // 넘겨받기: 묻는 쪽은 [answer]로 답을 정하고(ok면 넘겨받음), 쥔 쪽은 [ask]로 요청을 흉내 낸다
+  @override
+  final bool canHandOver;
+  Completer<({HandOver answer, String? why})>? asked;
+  @override
+  Future<({HandOver answer, String? why})> askHandOver() => (asked = Completer()).future;
+  void answer(HandOver a, [String? why]) {
+    if (a == HandOver.ok) release();
+    asked!.complete((answer: a, why: why));
+  }
+
+  Future<String?> Function()? prepare;
+  void Function()? resume;
+  void Function()? lost;
+  @override
+  void serveHandOver(Future<String?> Function() prepare, void Function() resume) {
+    this.prepare = prepare;
+    this.resume = resume;
+  }
+
+  @override
+  void onLost(void Function() f) => lost = f;
 }
 
 class MemClipboard implements MapClipboard {
+  ImageInput? image;
+  @override
+  Future<ImageInput?> readImage() async => image;
   String? text;
   Completer<void>? hold; // 있으면 쓰기 응답을 이 완료까지 미룬다(비동기 클립보드 경계)
   @override
@@ -51,7 +82,8 @@ class AppEnv {
 }
 
 /// macOS 키(⌘)로 앱을 띄운다. touch = 터치 도구줄·메뉴. 테스트 끝에 [close]
-Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInstance? inst, Size size = const Size(1400, 900), bool touch = false, bool? hint}) async {
+Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInstance? inst, Size size = const Size(1400, 900), bool touch = false, bool? hint, bool whmind = false, bool apple = true}) async {
+  FileFlow.whmindDefault = whmind;
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -59,7 +91,7 @@ Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInsta
   final s = st ?? FakeStore();
   final i = inst ?? FakeInstance();
   final p = MemoryHostPlatform(hint: hint);
-  final c = AppController(files: FileServices(access: a, store: s, instance: i), platform: p, apple: true, clipboard: MemClipboard(), browserPaste: false, touch: touch);
+  final c = AppController(files: FileServices(access: a, store: s, instance: i), platform: p, apple: apple, clipboard: MemClipboard(), browserPaste: false, touch: touch);
   await t.pumpWidget(MindmapApp(controller: c));
   await t.pumpAndSettle();
   return AppEnv(c, a, s, i, p);
@@ -103,3 +135,9 @@ bool focusIn(Key k) {
 }
 
 List<int> utf(String s) => utf8.encode(s);
+
+/// 글자 칸에서 Enter(완료) — 꾸밈 패널 경계 제목·요약 반영
+Future<void> submit(WidgetTester t) async {
+  await t.testTextInput.receiveAction(TextInputAction.done);
+  await t.pumpAndSettle();
+}

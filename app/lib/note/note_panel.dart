@@ -10,11 +10,12 @@ import 'package:material_ui/material_ui.dart';
 import '../ui/fonts.dart';
 import 'package:flutter/services.dart';
 import 'package:mindmap_core/commands.dart' as cmd;
-import 'package:mindmap_core/mindmap_core.dart' show ChangeSpec, DocState, Sel, Session, noteText;
+import 'package:mindmap_core/mindmap_core.dart' show ChangeSpec, DocState, Sel, DocSession;
 // 바렐은 이력 명령을 세션용 cmd.undo·redo로만 내보낸다. 드로어 초안은 세션 밖 DocState라 CM undo·redo를 직접 쓴다
 // ignore: implementation_imports
 import 'package:mindmap_core/src/doc/cm/history.dart' as cm show redo, undo;
 
+import '../doc/wh_session.dart';
 import '../input/ime_hold.dart';
 import '../map/title_render.dart';
 import '../outline/md_commands.dart';
@@ -25,7 +26,7 @@ enum NoteFrom { map, outline }
 
 /// 앱 조정자가 넘기는 메모 호스트
 abstract interface class NoteHost {
-  Session session();
+  DocSession session();
   void toast(String msg);
 
   /// 닫힌 뒤 포커스를 연 곳으로(아웃라인이면 열기 직전 커서)
@@ -47,6 +48,9 @@ class NotePanel extends ChangeNotifier {
 
   /// 머리말 「메모 — 제목」, 적용 버튼 문구, 입력란 이름(aria-label)
   String title = '메모';
+
+  /// .whmind 문서의 메모인가(목록·제목도 메모로 남는다 — 새 노드를 만들지 않음)
+  bool tree = false;
   String button = '적용하고 닫기';
   String label = '';
 
@@ -98,7 +102,8 @@ class NotePanel extends ChangeNotifier {
     targetId = id;
     this.from = from;
     _orphan = false;
-    _original = noteText(s.text, n);
+    _original = s.noteOf(n);
+    tree = s is WhSession;
     button = from == NoteFrom.outline ? '적용하고 아웃라인으로' : '적용하고 닫기';
     final name = plainTitle(n).replaceAll('\n', ' ');
     title = '메모 — $name';
@@ -349,7 +354,7 @@ class NotePanelView extends StatelessWidget {
                       TextSpan(text: '- 항목', style: mono),
                       const TextSpan(text: '·'),
                       TextSpan(text: '## 제목', style: mono),
-                      const TextSpan(text: '은 닫을 때 새 노드'),
+                      TextSpan(text: note.tree ? '도 메모로 남음(노드는 맵에서 Tab)' : '은 닫을 때 새 노드'),
                     ]),
                     style: TextStyle(fontSize: 12, color: p.muted),
                   ),

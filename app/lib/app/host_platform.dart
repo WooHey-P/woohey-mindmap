@@ -14,6 +14,9 @@ abstract class HostPlatform {
 
   /// 제목 속 링크(⌘클릭, safeHref 통과한 주소만)
   void openUrl(String url);
+
+  /// 웹: 페이지 새로 고침(다른 탭에 넘긴 뒤). 그 밖 플랫폼은 아무것도 안 함
+  void reload();
 }
 
 HostPlatform createHostPlatform() => impl.createHostPlatform();
@@ -22,13 +25,17 @@ HostPlatform createHostPlatform() => impl.createHostPlatform();
 class MemoryHostPlatform implements HostPlatform {
   bool? hint;
   final opened = <String>[];
+  var reloads = 0;
+  bool Function()? unsaved; // 탭 닫기 경고 판정(테스트에서 부른다)
   MemoryHostPlatform({this.hint});
   @override
   Future<bool?> loadHint() async => hint;
   @override
   Future<void> saveHint(bool on) async => hint = on;
   @override
-  void onBeforeUnload(bool Function() unsaved) {}
+  void onBeforeUnload(bool Function() unsaved) => this.unsaved = unsaved;
   @override
   void openUrl(String url) => opened.add(url);
+  @override
+  void reload() => reloads++;
 }

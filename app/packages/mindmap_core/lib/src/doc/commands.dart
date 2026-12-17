@@ -1,12 +1,12 @@
 // 맵 명령. 각 명령 = core 연산 → 기대 트리 → 안전망 → 트랜잭션 1회(Session.execute). 거부면 텍스트·이력 불변.
 // 이름(remove·indent·setNote…)이 core 연산과 겹쳐 바렐에 넣지 않는다: `import 'package:mindmap_core/commands.dart' as cmd;`
-// ignore_for_file: constant_identifier_names
+// ignore_for_file: constant_identifier_names (원래 이름 그대로)
 library;
 
 import '../core/clip.dart';
 import '../core/js.dart';
 import '../core/tree.dart';
-import 'cm/history.dart' as cm;
+import 'doc_session.dart';
 import 'session.dart';
 
 /// { ok: true; changed; focusId } | { ok: false; reason; userMessage }
@@ -36,7 +36,7 @@ final class CmdFail extends CmdResult {
   Map<String, Object?> toJson() => {'ok': false, 'reason': reason, 'userMessage': userMessage};
 }
 
-/// 사용자 알림 문구
+/// 대화상자 문구의 알림
 abstract final class MSG {
   static const rejected = '이 변경을 적용하지 못했습니다. 입력한 제목은 그대로입니다.';
   static const unchanged = '이 변경을 적용하지 못했습니다. 원문은 그대로입니다.'; // 제목 입력이 없는 명령(삭제·이동)
@@ -66,16 +66,16 @@ CmdResult _of(Exec r, String message) => switch (r) {
       ExecFail(:final reason) => _fail(reason, message),
     };
 
-CmdResult _exec(Session s, Op o, [String message = MSG.rejected, RangeSel? range]) => _of(s.execute(o, range: range), message);
+CmdResult _exec(DocSession s, Op o, [String message = MSG.rejected, RangeSel? range]) => _of(s.execute(o, range: range), message);
 
-CmdResult addChild(Session s, String parentId, String title) {
+CmdResult addChild(DocSession s, String parentId, String title) {
   final path = s.pathOf(parentId);
   if (path == null) return _fail('unknown-node', MSG.unknown);
   return _blank(title) ? _EMPTY : _exec(s, InsertChildOp(path, title));
 }
 
 /// 루트에서는 자식(루트에서 Enter·⇧Enter = 자식)
-CmdResult addSibling(Session s, String id, String title, [bool? after]) {
+CmdResult addSibling(DocSession s, String id, String title, [bool? after]) {
   final path = s.pathOf(id);
   if (path == null) return _fail('unknown-node', MSG.unknown);
   if (_blank(title)) return _EMPTY;
@@ -83,7 +83,7 @@ CmdResult addSibling(Session s, String id, String title, [bool? after]) {
 }
 
 /// 가상 루트 제목은 파일 이름(거부). 단 파일이 없는 빈 새 맵의 루트 입력은 H1을 만든다
-CmdResult rename(Session s, String id, String title) {
+CmdResult rename(DocSession s, String id, String title) {
   final path = s.pathOf(id);
   if (path == null) return _fail('unknown-node', MSG.unknown);
   if (_blank(title)) return _EMPTY;
@@ -94,30 +94,30 @@ CmdResult rename(Session s, String id, String title) {
 }
 
 /// 하위 트리·메모째 삭제. 다음 선택: 다음 형제 → 이전 형제 → 부모
-CmdResult remove(Session s, String id) {
+CmdResult remove(DocSession s, String id) {
   final path = s.pathOf(id);
   if (path == null) return _fail('unknown-node', MSG.unknown);
   if (path.isEmpty) return _fail('root', MSG.rootDelete);
   return _exec(s, RemoveOp(path), MSG.unchanged);
 }
 
-CmdResult _move(Session s, String id, Op Function(Path path) o) {
+CmdResult _move(DocSession s, String id, Op Function(Path path) o) {
   final path = s.pathOf(id);
   if (path == null) return _fail('unknown-node', MSG.unknown);
   if (path.isEmpty) return _fail('root', MSG.rootMove);
   return _exec(s, o(path), MSG.unchanged);
 }
 
-CmdResult moveUp(Session s, String id) => _move(s, id, (path) => MoveSiblingOp(path, -1));
-CmdResult moveDown(Session s, String id) => _move(s, id, (path) => MoveSiblingOp(path, 1));
+CmdResult moveUp(DocSession s, String id) => _move(s, id, (path) => MoveSiblingOp(path, -1));
+CmdResult moveDown(DocSession s, String id) => _move(s, id, (path) => MoveSiblingOp(path, 1));
 
 /// 바로 위 형제의 마지막 자식으로
-CmdResult indent(Session s, String id) => _move(s, id, (path) => IndentOp(path));
+CmdResult indent(DocSession s, String id) => _move(s, id, (path) => IndentOp(path));
 
 /// 부모의 다음 형제로
-CmdResult outdent(Session s, String id) => _move(s, id, (path) => OutdentOp(path));
+CmdResult outdent(DocSession s, String id) => _move(s, id, (path) => OutdentOp(path));
 
-CmdResult setNote(Session s, String id, String md) {
+CmdResult setNote(DocSession s, String id, String md) {
   final path = s.pathOf(id);
   return path != null ? _exec(s, SetNoteOp(path, md), MSG.note) : _fail('unknown-node', MSG.unknown);
 }
@@ -125,36 +125,36 @@ CmdResult setNote(Session s, String id, String md) {
 // ---------- 형제 범위: 범위 하나 = 패치 하나 = 실행 취소 한 번 ----------
 typedef _Group = ({Path path, int count});
 
-_Group? _group(Session s, RangeSel r) {
+_Group? _group(DocSession s, RangeSel r) {
   final nodes = s.rangeNodes(r);
   return nodes != null ? (path: s.pathOf(s.idOf(nodes[0])!)!, count: nodes.length) : null;
 }
 
 /// 범위를 하위 트리·메모째 삭제. 다음 선택: 범위 뒤 형제 → 범위 앞 형제 → 부모(범위 해제)
-CmdResult removeRange(Session s, RangeSel r) {
+CmdResult removeRange(DocSession s, RangeSel r) {
   final g = _group(s, r);
   if (g == null) return _fail('unknown-node', MSG.unknown);
   return _exec(s, RemoveOp(g.path, count: g.count), MSG.unchanged, null);
 }
 
 // 이동 뒤에도 같은 범위(같은 id들)를 고른다. 선택·범위는 세션이 명령 준비 때 정한다(구독 이벤트·반환값·다시 실행이 같다)
-CmdResult _moveRange(Session s, RangeSel r, Op Function(_Group g) o) {
+CmdResult _moveRange(DocSession s, RangeSel r, Op Function(_Group g) o) {
   final g = _group(s, r);
   return g != null ? _exec(s, o(g), MSG.unchanged, r) : _fail('unknown-node', MSG.unknown);
 }
 
-CmdResult moveRangeUp(Session s, RangeSel r) => _moveRange(s, r, (g) => MoveSiblingOp(g.path, -1, count: g.count));
-CmdResult moveRangeDown(Session s, RangeSel r) => _moveRange(s, r, (g) => MoveSiblingOp(g.path, 1, count: g.count));
+CmdResult moveRangeUp(DocSession s, RangeSel r) => _moveRange(s, r, (g) => MoveSiblingOp(g.path, -1, count: g.count));
+CmdResult moveRangeDown(DocSession s, RangeSel r) => _moveRange(s, r, (g) => MoveSiblingOp(g.path, 1, count: g.count));
 
 /// 범위째 바로 위 형제의 마지막 자식들로
-CmdResult indentRange(Session s, RangeSel r) => _moveRange(s, r, (g) => IndentOp(g.path, count: g.count));
+CmdResult indentRange(DocSession s, RangeSel r) => _moveRange(s, r, (g) => IndentOp(g.path, count: g.count));
 
 /// 범위째 부모의 다음 형제들로(순서 유지)
-CmdResult outdentRange(Session s, RangeSel r) => _moveRange(s, r, (g) => OutdentOp(g.path, count: g.count));
+CmdResult outdentRange(DocSession s, RangeSel r) => _moveRange(s, r, (g) => OutdentOp(g.path, count: g.count));
 
 /// 부모 삽입(⌘Enter): 노드 하나(또는 형제 범위) 자리에 새 노드를 넣고 대상들을 그 자식으로. 실행 취소 1회.
 /// 대상 id·접힘은 그대로, 새 부모는 새 id이고 명령 뒤 선택. 루트가 대상에 들어가면 거부
-CmdResult addParent(Session s, String id, String title, [RangeSel? range]) {
+CmdResult addParent(DocSession s, String id, String title, [RangeSel? range]) {
   _Group? single() {
     final path = s.pathOf(id);
     return path != null ? (path: path, count: 1) : null;
@@ -178,7 +178,7 @@ CmdResult addParent(Session s, String id, String title, [RangeSel? range]) {
 }
 
 /// 범위 원문(클립보드 text/plain). 각 하위 트리만(사이에 낀 부모 메모는 넣지 않는다). 계층을 지킬 수 없으면 null
-String? copyRange(Session s, RangeSel r) {
+String? copyRange(DocSession s, RangeSel r) {
   final g = _group(s, r);
   if (g == null) return null;
   try {
@@ -189,13 +189,13 @@ String? copyRange(Session s, RangeSel r) {
 }
 
 /// 노드·하위·메모 원문(클립보드 text/plain)
-String? copy(Session s, String id) {
+String? copy(DocSession s, String id) {
   final path = s.pathOf(id);
   return path != null ? copySubtree(s.text, s.tree, path) : null;
 }
 
 /// 클립보드의 헤딩·리스트는 마지막 자식들로, 한 줄 텍스트는 자식 하나로. 붙여넣기 한 번 = 실행 취소 한 번
-CmdResult paste(Session s, String parentId, String clipboard) {
+CmdResult paste(DocSession s, String parentId, String clipboard) {
   final path = s.pathOf(parentId);
   if (path == null) return _fail('unknown-node', MSG.unknown);
   final r = s.execute(PasteOp(path, clipboard));
@@ -211,5 +211,5 @@ CmdResult paste(Session s, String parentId, String clipboard) {
 }
 
 /// 맵·아웃라인·메모 공통 이력. 되돌린 뒤 선택은 그 명령 전 선택(다시 실행은 명령 뒤 선택)
-bool undo(Session s) => cm.undo(s.state, s.dispatch);
-bool redo(Session s) => cm.redo(s.state, s.dispatch);
+bool undo(DocSession s) => s.undo();
+bool redo(DocSession s) => s.redo();

@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'edit_session.dart';
+import 'layout.dart' show Dir;
 import 'map_view.dart';
 
 class AddHandles extends StatelessWidget {
@@ -14,18 +15,41 @@ class AddHandles extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([view.geometry, view.marks, edit]),
+    listenable: Listenable.merge([view.geometry, view.marks, edit, view.styleRev]),
     builder: (context, _) {
       final s = view.session;
       final range = (s.rangeNodes()?.length ?? 0) > 1;
-      final r = !edit.editing && !edit.composing && !range ? view.screenRectOf(s.selection) : null;
+      final r = !edit.editing && !edit.composing && !range && !view.selectionHidden ? view.screenRectOf(s.selection) : null;
       if (r == null) return const SizedBox.shrink();
-      final c = MapColors.of(context);
+      final c = view.colorsFor(context);
       final left = view.isLeft(s.selection);
-      final root = s.selectedNode.parent == null;
+      final root = s.selectedNode.parent == null || view.isFloatRoot(s.selection); // 떠 있는 토픽도 자식만
+      // 조직도: 자식은 아래(위로 조직도는 위), 형제는 오른쪽
+      final down = view.down;
+      final p = view.layout?.nodes[s.selection];
+      Offset at(Dir f) => switch (f) {
+            Dir.right => Offset(r.right + 16, r.center.dy),
+            Dir.left => Offset(r.left - 16, r.center.dy),
+            Dir.down => Offset(r.center.dx, r.bottom + 16),
+            Dir.up => Offset(r.center.dx, r.top - 16),
+          };
+      String name(Dir f) => switch (f) { Dir.right => '오른쪽에', Dir.left => '왼쪽에', Dir.down => '아래에', Dir.up => '위에' };
+      // 새 배치는 노드의 방향 정보(자식 쪽 flow, 다음 형제 쪽 sibDir)
+      // 세로로 자식이 붙는 새 배치(트리 구조도·타임라인·피시본)는 확장 버튼이 노드 왼쪽 아래·위에 있어 + 버튼을 오른쪽에 둔다
+      final vflow = p?.flow == Dir.down || p?.flow == Dir.up;
+      final child = p?.flow != null
+          ? (vflow ? Offset(r.right + 16, r.center.dy) : at(p!.flow!))
+          : view.up
+          ? Offset(r.center.dx, r.top - 16)
+          : (down ? Offset(r.center.dx, r.bottom + 16) : Offset(left ? r.left - 16 : r.right + 16, r.center.dy));
+      final sib = p?.sibDir ?? (down ? Dir.right : Dir.down);
+      final sibAt = vflow && sib != Dir.left ? Offset(r.right + 40, r.center.dy) : at(sib); // 자식 + 버튼 옆(오른쪽)
+      // 새 배치: 다른 노드·확장 버튼을 덮을 자리면 그 버튼은 보이지 않는다(키보드 Tab·Enter는 그대로) — 축소·촘촘하게에서 이웃 클릭을 가로채지 않게.
+      // shortcut: 옛 배치(오른쪽 트리 등)의 + 형제 버튼이 바로 아래 형제 위쪽을 덮는 것은 지금 동작 그대로 — 바꾸면 기존 배치의 버튼 자리 결정부터
+      bool free(Offset o) => p?.flow == null || !view.coversNode(Rect.fromCenter(center: o, width: 22, height: 22), s.selection);
       return Stack(clipBehavior: Clip.none, children: [
-        _button(c, const ValueKey('addh-child'), '자식 추가', Offset(left ? r.left - 16 : r.right + 16, r.center.dy), PendingHow.child),
-        if (!root) _button(c, const ValueKey('addh-sibling'), '아래에 형제 추가', Offset(r.center.dx, r.bottom + 16), PendingHow.after),
+        if (free(child)) _button(c, const ValueKey('addh-child'), '자식 추가', child, PendingHow.child),
+        if (!root && free(sibAt)) _button(c, const ValueKey('addh-sibling'), '${name(sib)} 형제 추가', sibAt, PendingHow.after),
       ]);
     },
   );

@@ -62,7 +62,8 @@ Future<void> webComposingKey(WidgetTester t, LogicalKeyboardKey key, Future<void
 }
 
 void main() {
-  testWidgets('armed: 선택 상태에서 바로 한글 — 조합 시작 = 새로 쓰기, 조합 확정 Enter는 명령 아님, 다음 Enter 1회', (t) async {
+  // 조합 중 Enter 한 번 = 조합을 끝내고 확정(⇧Enter는 줄바꿈). 전에는 조합만 끝내고 Enter를 한 번 더 쳐야 했다
+  testWidgets('armed: 선택 상태에서 바로 한글 — 조합 시작 = 새로 쓰기, 조합 중 Enter 한 번 = 조합이 끝나면 확정', (t) async {
     final h = await pumpMap(t);
     final n = h.nodeCount;
     await select(t, h, '강릉');
@@ -71,12 +72,10 @@ void main() {
     expect(h.edit.composing, true);
     expect(find.byKey(const ValueKey('addh-child')), findsNothing); // 조합 중 + 버튼 숨김
     await compose(t, '가', 0);
-    await press(t, LogicalKeyboardKey.enter); // 조합 중 Enter: 입력기 몫
+    await press(t, LogicalKeyboardKey.enter); // 조합 중 Enter: 입력기가 조합을 끝낸다
+    expect(h.rev, 0); // 아직 조합 중
     await commit(t, '가');
-    expect(h.edit.mode, EditMode.replace); // 편집 계속
-    expect(h.edit.controller.text, '가');
-    expect(h.rev, 0);
-    await press(t, LogicalKeyboardKey.enter);
+    await t.pump();
     expect(h.edit.mode, EditMode.armed);
     expect(h.selTitle, '가');
     expect(h.nodeCount, n); // 형제 안 생김
@@ -96,8 +95,7 @@ void main() {
     }
     await press(t, LogicalKeyboardKey.enter);
     await commit(t, '한글');
-    expect(h.edit.controller.text, '한글');
-    await press(t, LogicalKeyboardKey.enter);
+    await t.pump();
     expect(h.selTitle, '한글');
   });
 
@@ -135,30 +133,107 @@ void main() {
     expect(h.selTitle, '예산도');
     expect(h.edit.mode, EditMode.pending);
     expect(h.edit.focusNode.hasFocus, true);
-    // pending에서 조합 Enter도 같은 순서면 추가하지 않는다
+    // pending에서 조합 Enter는 같은 순서(늦은 keydown)여도 한 번에 추가·확정
     await compose(t, '가', 0);
     await webComposingKey(t, LogicalKeyboardKey.enter, () => commit(t, '가'));
-    expect(h.edit.mode, EditMode.pending);
-    expect(h.nodeCount, n);
-    await press(t, LogicalKeyboardKey.enter);
     expect(h.nodeCount, n + 1);
     expect(h.selTitle, '가');
+    expect(h.edit.mode, EditMode.armed);
   });
 
-  testWidgets('웹: compositionend 뒤에 isComposing인 Enter·Esc keydown이 와도 확정·취소하지 않음, 다음 새 키만', (t) async {
+  testWidgets('웹: compositionend 뒤에 온 isComposing Esc keydown은 취소하지 않음, Enter keydown은 한 번 확정(반복은 무시)', (t) async {
     final h = await pumpMap(t);
     await select(t, h, '강릉');
     await press(t, LogicalKeyboardKey.space);
-    for (final k in [LogicalKeyboardKey.enter, LogicalKeyboardKey.escape]) {
-      await compose(t, '강릉가', 2);
-      await webComposingKey(t, k, () => commit(t, '강릉가'), late: true, repeats: 2);
-      expect(h.edit.mode, EditMode.append, reason: '$k');
-      expect(h.edit.controller.text, '강릉가');
-      expect(h.rev, 0);
-    }
-    await press(t, LogicalKeyboardKey.enter);
-    expect(h.selTitle, '강릉가');
+    await compose(t, '강릉가', 2);
+    await webComposingKey(t, LogicalKeyboardKey.escape, () => commit(t, '강릉가'), late: true, repeats: 2);
+    expect(h.edit.mode, EditMode.append);
+    expect(h.edit.controller.text, '강릉가');
+    expect(h.rev, 0);
+    final n = h.nodeCount;
+    await compose(t, '강릉가나', 3);
+    await webComposingKey(t, LogicalKeyboardKey.enter, () => commit(t, '강릉가나'), late: true, repeats: 2);
+    expect(h.selTitle, '강릉가나');
     expect(h.rev, 1);
+    expect(h.nodeCount, n); // 반복 keydown이 형제를 만들지 않는다
+    expect(h.edit.mode, EditMode.armed);
+  });
+
+  testWidgets('웹·macOS: 입력기가 조합을 끝내며 줄바꿈까지 넣어도 Enter 한 번 = 확정(줄바꿈은 빠짐), ⇧Enter는 줄바꿈', (t) async {
+    final h = await pumpMap(t);
+    await select(t, h, '강릉');
+    await press(t, LogicalKeyboardKey.space);
+    await compose(t, '강릉가', 2);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.enter); // 조합 중 Enter(누른 채)
+    t.testTextInput.updateEditingValue(const TextEditingValue(text: '강릉가\n', selection: TextSelection.collapsed(offset: 4)));
+    await t.pump();
+    await t.pump();
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    expect(h.selTitle, '강릉가');
+    expect(h.edit.mode, EditMode.armed);
+    expect(h.edit.controller.text, '');
+    await press(t, LogicalKeyboardKey.space);
+    await press(t, LogicalKeyboardKey.enter, shift: true); // ⇧Enter = 입력란 기본 동작(줄바꿈)
+    expect(h.edit.mode, EditMode.append);
+  });
+
+  testWidgets('편집 중 메뉴 붙여넣기·실행 취소로 들어온 줄바꿈은 Enter가 아니다(확정하지 않고 글자 그대로)', (t) async {
+    final h = await pumpMap(t);
+    await select(t, h, '강릉');
+    await press(t, LogicalKeyboardKey.space); // 이어 쓰기
+    t.testTextInput.updateEditingValue(const TextEditingValue(text: '강x\n릉', selection: TextSelection.collapsed(offset: 3)));
+    await t.pump();
+    await t.pump();
+    expect(h.edit.mode, EditMode.append);
+    expect(h.edit.controller.text, '강x\n릉');
+    expect(h.rev, 0);
+  });
+
+  testWidgets('macOS 순서(조합 끝 insertText → 확정 → 늦은 insertNewline 전체 값)에도 다음 입력란이 새로 쓰기를 시작하지 않는다', (t) async {
+    final h = await pumpMap(t);
+    await select(t, h, '강릉');
+    await compose(t, '가', 0);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await commit(t, '가'); // insertText(조합 끝) → 확정 예약
+    await t.pump();
+    expect(h.edit.mode, EditMode.armed);
+    t.testTextInput.updateEditingValue(const TextEditingValue(text: '가\n', selection: TextSelection.collapsed(offset: 2))); // 늦은 insertNewline
+    await t.pump();
+    expect(h.edit.mode, EditMode.armed);
+    expect(h.edit.controller.text, '');
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    expect(h.selTitle, '가');
+    expect(h.rev, 1);
+  });
+
+  testWidgets('확정한 Enter를 아직 떼지 않고 다음 글자를 치면(키 겹침) 새 입력으로 받는다', (t) async {
+    final h = await pumpMap(t);
+    await select(t, h, '강릉');
+    await compose(t, '가', 0);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await commit(t, '가');
+    await t.pump();
+    expect(h.edit.mode, EditMode.armed);
+    await compose(t, 'ㄴ', 0); // Enter를 누른 채 다음 조합 시작
+    expect(h.edit.mode, EditMode.replace);
+    expect(h.edit.controller.text, 'ㄴ');
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await commit(t, '나');
+    expect(h.edit.controller.text, '나');
+  });
+
+  testWidgets('Enter를 누른 채 조합이 아닌 글자(a)가 와도 새 입력으로 받는다', (t) async {
+    final h = await pumpMap(t);
+    await select(t, h, '강릉');
+    await compose(t, '가', 0);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await commit(t, '가');
+    await t.pump();
+    expect(h.edit.mode, EditMode.armed);
+    await commit(t, 'a');
+    expect(h.edit.mode, EditMode.replace);
+    expect(h.edit.controller.text, 'a');
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
   });
 
   test('웹: 조합 키 기록 스크립트가 Flutter 부트스트랩보다 먼저(엔진의 window capture keydown보다 먼저 듣는다)', () {
@@ -187,7 +262,7 @@ void main() {
     expect(h.selTitle, '강릉');
   });
 
-  testWidgets('pending(Tab·⌘Enter)에서 바로 한글: 조합 확정 Enter는 추가 안 함, 다음 Enter에서 1회', (t) async {
+  testWidgets('pending(Tab·⌘Enter)에서 바로 한글: 조합 중 Enter 한 번 = 조합이 끝나면 추가 1회', (t) async {
     final h = await pumpMap(t);
     final n = h.nodeCount;
     await select(t, h, '제주');
@@ -196,39 +271,37 @@ void main() {
     await commit(t, '가');
     await compose(t, '가나', 1);
     await press(t, LogicalKeyboardKey.enter);
+    expect(h.nodeCount, n); // 조합이 끝나기 전에는 아직
     await commit(t, '가나');
-    expect(h.edit.mode, EditMode.pending);
-    expect(h.nodeCount, n);
-    await press(t, LogicalKeyboardKey.enter);
+    await t.pump();
     expect(h.nodeCount, n + 1);
     expect(h.selTitle, '가나');
     // 부모 삽입
     await select(t, h, '강릉');
+    final before = h.text;
     await press(t, LogicalKeyboardKey.enter, meta: true);
     await compose(t, '섬', 0);
     await press(t, LogicalKeyboardKey.enter);
     await commit(t, '섬');
-    expect(h.edit.mode, EditMode.pending);
-    final before = h.text;
-    await press(t, LogicalKeyboardKey.enter);
+    await t.pump();
     expect(h.text, before.replaceFirst('  - 강릉\n', '  - 섬\n    - 강릉\n'));
   });
 
-  testWidgets('조합을 끝낸 Enter를 누르고 있는 동안(반복)은 확정하지 않음, 뗀 뒤 새 Enter만 / 일반 편집 Enter 길게 = 확정 1회', (t) async {
+  testWidgets('조합을 끝낸 Enter = 확정 1회, 누르고 있는 동안(반복)은 형제를 만들지 않음 / 일반 편집 Enter 길게 = 확정 1회', (t) async {
     final h = await pumpMap(t);
     await select(t, h, '강릉');
+    final n0 = h.nodeCount;
     await compose(t, '가', 0);
     await t.sendKeyDownEvent(LogicalKeyboardKey.enter); // 조합을 끝내는 Enter
     await commit(t, '가');
+    await t.pump();
     await t.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
     await t.pump();
-    expect(h.edit.mode, EditMode.replace);
-    expect(h.text, sample);
-    expect(h.rev, 0);
-    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
-    await press(t, LogicalKeyboardKey.enter);
+    expect(h.edit.mode, EditMode.armed);
     expect(h.text, sample.replaceFirst('  - 강릉\n', '  - 가\n'));
     expect(h.rev, 1);
+    expect(h.nodeCount, n0);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
     final n = h.nodeCount;
     await press(t, LogicalKeyboardKey.space);
     await type(t, '가역');
@@ -260,7 +333,7 @@ void main() {
     expect(h.s.selection, gang);
     await press(t, LogicalKeyboardKey.enter);
     await commit(t, '가');
-    await press(t, LogicalKeyboardKey.enter);
+    await t.pump();
     expect(h.text, sample.replaceFirst('  - 강릉\n', '  - 가\n'));
     expect(h.rev, 1);
     expect(h.s.selection, gang);

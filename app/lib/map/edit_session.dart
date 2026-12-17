@@ -2,6 +2,7 @@
 // 종료 결과(명령 1회 / 원복 / 임시 노드 제거)는 여기서 판정하고 데이터 변경은 cmd.*로만 한다.
 // 한글 조합은 TextEditingValue.composing으로 본다. 조합 중 키는 플랫폼(입력기)으로 보내 조합만 끝내게 한다
 // (KeyEventResult.skipRemainingHandlers: 앱 단축키·Tab 포커스 이동은 막고 입력기에는 간다).
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'package:mindmap_core/mindmap_core.dart' hide Clip, Path, Range, titleLin
 import '../input/ime_hold.dart';
 import 'map_view.dart';
 import '../ui/fonts.dart';
+import 'deco.dart';
 import 'title_render.dart';
 
 enum EditMode { armed, replace, append, pending }
@@ -41,7 +43,7 @@ class PendingSpec extends Pending {
 }
 
 abstract interface class EditHost {
-  Session session();
+  DocSession session();
 
   /// (투영)·선택·입력란 위치 갱신. reproject 기본 true
   void render(bool scroll, [bool reproject = true]);
@@ -52,6 +54,9 @@ abstract interface class EditHost {
 
   /// 가상 루트(파일명)는 제목 입력 불가
   bool canArm();
+
+  /// 떠 있는 토픽(루트의 자식이지만 자기 자리): 형제 추가는 자식으로, 부모 삽입은 안 됨
+  bool isFloatRoot(String id) => false;
 }
 
 bool _isEnter(LogicalKeyboardKey k) => k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
@@ -72,6 +77,9 @@ class EditSession extends ChangeNotifier {
   String _target = ''; // replace·append 대상
   String _initial = ''; // 입력란에 처음 넣은 글자(그대로면 확정해도 명령 없음 — NBSP 등 원문 보존)
   bool _setting = false;
+  String _prevText = ''; // 직전 입력란 글자(입력기가 넣은 줄바꿈 판정)
+  bool _enterAfterIme = false; // 조합 중 Enter(⇧ 없이): 조합이 끝나면 확정한다
+  String? _imeFinished; // 입력기 Enter로 확정한 글자 — 그 Enter를 누르고 있는 동안 같은 글자(+줄바꿈)로 늦게 온 갱신은 다음 입력란에 넣지 않는다
   bool _typed = false; // armed 입력란에 글자가 들어와 시작한 편집(하드웨어 키보드로 쓰는 중)
 
   /// 터치 기기에서 화면 키보드를 띄울 편집인가: 도구줄·두 번 탭·Tab·Enter처럼 명시적으로 시작한 편집.
@@ -106,6 +114,33 @@ class EditSession extends ChangeNotifier {
   void _onChange() {
     if (_setting) return;
     final v = controller.value;
+    final prev = _prevText;
+    _prevText = v.text;
+    // 입력기 Enter로 확정한 뒤, 그 Enter를 누르고 있는 동안 늦게 온 입력기 갱신(macOS insertText → insertNewline의 두 번째 값,
+    // 남은 줄바꿈)은 다음 입력란(armed)에 넣지 않는다 — 새로 쓰기를 시작하지 않게
+    final fin = _imeFinished;
+    final late = fin != null && _enterDown() && !v.isComposingRangeValid && (v.text == fin || v.text == '$fin\n');
+    if (mode == EditMode.armed && _plain() && (v.text == '\n' || late)) {
+      _set('');
+      return;
+    }
+    // 다른 글자·새 조합은 새 입력(키 겹침). Enter를 뗐으면 기록도 끝
+    if (v.text.isNotEmpty || !_enterDown()) _imeFinished = null;
+    // 한글 조합 중 Enter: 입력기가 조합을 끝내면서 줄바꿈까지 넣는다(웹·macOS) — 그래서 Enter를 두 번 쳐야 확정됐다.
+    // ⇧ 없이 캐럿 바로 앞에 줄바꿈 하나가 새로 들어오면 그 줄바꿈은 빼고 Enter 확정으로(Enter 한 번 = 확정, ⇧Enter = 줄바꿈)
+    if (_imeEnter(prev, v)) {
+      _enterAfterIme = false;
+      if (composing) {
+        composing = false;
+        host.stateChanged();
+      }
+      final at = v.selection.start - 1;
+      _set(v.text.replaceRange(at, at + 1, ''));
+      controller.selection = TextSelection.collapsed(offset: at);
+      _prevText = controller.text;
+      _finishIme();
+      return;
+    }
     final c = v.isComposingRangeValid;
     if (c && !composing) {
       composing = true;
@@ -114,15 +149,51 @@ class EditSession extends ChangeNotifier {
     } else if (!c && composing) {
       composing = false;
       host.stateChanged();
+      // 조합 중에 누른 Enter: 조합이 끝난 지금 확정(Enter 한 번 = 확정, ⇧Enter = 줄바꿈)
+      if (_enterAfterIme) {
+        _enterAfterIme = false;
+        _finishIme();
+      }
     }
     // 선택 상태에서 글자가 들어오면 기존 제목을 새로 쓰기 시작(입력란은 비어 있으므로 그대로 대체)
     if (mode == EditMode.armed && v.text.isNotEmpty) _armedToReplace();
     notifyListeners();
   }
 
+  void _finishIme() {
+    _imeFinished = controller.text;
+    scheduleMicrotask(() {
+      if (editing && !composing) finish(FinishHow.enter);
+    });
+  }
+
+  bool _enterDown() {
+    final p = HardwareKeyboard.instance.logicalKeysPressed;
+    return p.contains(LogicalKeyboardKey.enter) || p.contains(LogicalKeyboardKey.numpadEnter);
+  }
+
+  bool _plain() {
+    final k = HardwareKeyboard.instance;
+    return !k.isShiftPressed && !k.isMetaPressed && !k.isControlPressed && !k.isAltPressed;
+  }
+
+  /// 입력기가 넣은 Enter 줄바꿈인가: 편집 중, Enter를 누른 상태(또는 조합 중에 누른 Enter 기록), 조합이 끝난 값, ⇧·⌘·Ctrl 없이,
+  /// 줄바꿈이 정확히 하나 늘었고 그것이 캐럿 바로 앞. 메뉴 붙여넣기·실행 취소로 들어온 줄바꿈은 Enter가 눌려 있지 않다
+  bool _imeEnter(String prev, TextEditingValue v) {
+    if (!editing || v.isComposingRangeValid || !v.selection.isValid || !v.selection.isCollapsed) return false;
+    if (!_enterAfterIme && !_enterDown()) return false;
+    final k = HardwareKeyboard.instance;
+    if (k.isShiftPressed || k.isMetaPressed || k.isControlPressed || k.isAltPressed) return false;
+    final at = v.selection.start - 1;
+    if (at < 0 || at >= v.text.length || v.text[at] != '\n') return false;
+    return '\n'.allMatches(v.text).length == '\n'.allMatches(prev).length + 1;
+  }
+
   void _set(String text) {
     _setting = true;
     controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    _prevText = text;
+    _enterAfterIme = false;
     _setting = false;
     // 새 값에는 조합 구간이 없다(취소·확정이 조합 중에 값을 바꿔도 composing이 남지 않게 — 남으면 맵 탭·도구줄·⌘O가 막힌다)
     if (composing) {
@@ -138,6 +209,7 @@ class EditSession extends ChangeNotifier {
     if (e is KeyUpEvent) return null;
     if (composing || controller.value.isComposingRangeValid) {
       if (imeKeys.contains(e.logicalKey)) _hold.hold(e.physicalKey);
+      if (e is KeyDownEvent && _isEnter(e.logicalKey) && _plain()) _enterAfterIme = true;
       return KeyEventResult.skipRemainingHandlers;
     }
     if (_hold.held(e)) return KeyEventResult.handled;
@@ -218,7 +290,7 @@ class EditSession extends ChangeNotifier {
     if (!host.canArm()) return;
     _typed = false;
     _target = s.selection;
-    _set(s.selectedNode.title);
+    _set(splitDeco(s.selectedNode).visible); // 꾸밈 주석은 입력란에 넣지 않고 확정 때 다시 붙인다
     _initial = _raw();
     _setMode(EditMode.append);
     host.render(false, false);
@@ -234,6 +306,7 @@ class EditSession extends ChangeNotifier {
       // 대상: 범위(같은 부모의 연속 형제) 또는 선택 노드. 루트가 들어가면 동작하지 않는다
       final nodes = s.rangeNodes() ?? [sel];
       if (nodes.any((n) => n.parent == null)) return host.toast(cmd.MSG.rootParent);
+      if (nodes.any((n) => host.isFloatRoot(s.idOf(n)!))) return host.toast('떠 있는 토픽에는 부모를 넣을 수 없습니다.');
       final first = nodes[0];
       final range = nodes.length > 1 ? s.range : null;
       pending = PendingSpec(
@@ -247,9 +320,9 @@ class EditSession extends ChangeNotifier {
         range: range,
       );
     } else {
-      if (sel.parent == null) how = PendingHow.child;
+      if (sel.parent == null || host.isFloatRoot(id)) how = PendingHow.child; // 루트·떠 있는 토픽의 형제는 자식으로
       if (how == PendingHow.child) {
-        final unfolded = s.folded.contains(id) && s.toggleFold(id); // 접힌 노드에 자식을 넣으면 펼친다(취소하면 다시 접음)
+        final unfolded = s.peek(id); // 접힌 노드에 자식을 넣으면 화면에서만 펼친다(취소하면 다시 접음. 파일 접힘은 그대로 — E1)
         pending = PendingSpec(parentId: id, index: sel.children.length, how: how, anchorId: id, prevSel: id, unfolded: unfolded);
       } else {
         final i = sel.parent!.children.indexOf(sel);
@@ -274,6 +347,12 @@ class EditSession extends ChangeNotifier {
   /// 편집 중 키. 편집 중이 아니면 ignored. 처리 안 한 키(글자·⌘Z·방향키·⇧Enter 줄바꿈)는 ignored로 입력란 기본 동작에 맡긴다
   KeyEventResult onKeyDown(KeyEvent e) {
     if (!editing) return KeyEventResult.ignored;
+    // 웹: 조합을 끝낸 Enter의 keydown이 조합이 끝난 뒤에 온다(엔진 순서) — 그 Enter가 확정(한 번만: 확정하면 편집이 끝난다)
+    if (e is KeyDownEvent && _isEnter(e.logicalKey) && _plain() && _hold.held(e) && !composing && !controller.value.isComposingRangeValid) {
+      _enterAfterIme = false;
+      finish(FinishHow.enter);
+      return KeyEventResult.handled;
+    }
     // 조합 중 Enter·Tab·Esc는 조합만(앱 명령 없음). 조합을 끝낸 키는 뗄 때까지 무시 — 타이머로 판정하지 않는다
     final sw = swallow(e);
     if (sw != null) return sw;
@@ -307,7 +386,9 @@ class EditSession extends ChangeNotifier {
     if (!editing) return;
     final v = controller.value;
     final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
-    controller.value = TextEditingValue(text: v.text.replaceRange(sel.start, sel.end, '\n'), selection: TextSelection.collapsed(offset: sel.start + 1));
+    final text = v.text.replaceRange(sel.start, sel.end, '\n');
+    _prevText = text; // 우리가 넣은 줄바꿈 — 입력기 Enter로 보지 않는다
+    controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: sel.start + 1));
   }
 
   /// 화면 키보드 완료(TextInputAction.done) = Enter 확정. 줄바꿈은 넣지 않는다.
@@ -349,7 +430,8 @@ class EditSession extends ChangeNotifier {
     } else if (mode == EditMode.replace || mode == EditMode.append) {
       final n = s.nodeOf(_target);
       final untouched = mode == EditMode.append && _raw() == _initial;
-      if (n != null && title.isNotEmpty && !untouched && title != n.title) r = cmd.rename(s, _target, title);
+      final d = n == null ? null : splitDeco(n);
+      if (n != null && title.isNotEmpty && !untouched && title != d!.visible) r = cmd.rename(s, _target, joinTitle(title, d.raw));
     }
     if (r is cmd.CmdFail) {
       host.toast(r.userMessage);
@@ -367,7 +449,7 @@ class EditSession extends ChangeNotifier {
     pending = null;
     if (p != null) {
       final s = host.session();
-      if (p.unfolded && !s.folded.contains(p.parentId)) s.toggleFold(p.parentId);
+      if (p.unfolded) s.unpeek(p.parentId);
       s.select(p.prevSel);
       if (p.range != null) s.setRange(p.range); // 부모 삽입을 취소하면 범위도 그대로
     }
@@ -468,14 +550,15 @@ class _EditFieldState extends State<EditField> {
     widget.view.reserve(size == null ? null : _targetId, size);
   }
 
-  TextStyle _style(double fs, MapColors? c) => TextStyle(fontFamily: uiFontFamily, fontFamilyFallback: uiFontFallback, fontSize: fs, height: lineHeight, fontWeight: FontWeight.w400, color: c?.text);
+  TextStyle _style(double fs, MapColors? c) => TextStyle(fontFamily: mapFontFamily, fontFamilyFallback: mapFontFallback, fontSize: fs, height: lineHeight, fontWeight: FontWeight.w400, color: c?.text);
 
   @override
   Widget build(BuildContext context) {
-    final c = MapColors.of(context);
-    return ListenableBuilder(listenable: edit, builder: (context, _) => MapLayer(
+    // 맵 설정(테마·글꼴)이 바뀌면 입력란도 다시 그린다
+    return ListenableBuilder(listenable: Listenable.merge([edit, widget.view.styleRev]), builder: (context, _) => MapLayer(
       controller: widget.view,
       builder: (context, place) {
+        final c = widget.view.colorsFor(context);
         final armed = !edit.editing;
         final id = _targetId;
         final r = widget.view.rectOf(id);

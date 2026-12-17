@@ -32,7 +32,7 @@ class Host implements NoteHost {
   Host() : s = openSession(utf8.encode(sample), name: '여름 휴가 계획') {
     note = NotePanel(this);
   }
-  final Session s;
+  final DocSession s;
   late final NotePanel note;
   final mapFocus = FocusNode(debugLabel: 'map');
   final toasts = <String>[];
@@ -51,7 +51,7 @@ class Host implements NoteHost {
   }
 
   @override
-  Session session() => s;
+  DocSession session() => s;
   @override
   void toast(String msg) => toasts.add(msg);
   @override

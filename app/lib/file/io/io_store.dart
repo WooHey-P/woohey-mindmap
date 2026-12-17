@@ -268,8 +268,30 @@ class IoStore extends Store {
 
   @override
   Future<void> putDoc(DocRec r) => _edit('docs.json', (l) {
+    // 그림 폴더 기록(dir)은 같은 편집 안에서 보존(C4)
+    final dir = l.where((o) => o['docId'] == r.docId).map((o) => o['dir']).firstWhere((d) => d != null, orElse: () => null);
     l.removeWhere((o) => o['docId'] == r.docId);
-    l.add({'docId': r.docId, if (r.handle != null) 'handle': _enc(r.handle!), 'lastOpenedAt': r.lastOpenedAt});
+    l.add({'docId': r.docId, if (r.handle != null) 'handle': _enc(r.handle!), 'lastOpenedAt': r.lastOpenedAt, 'dir': ?dir});
+  });
+
+  @override
+  Future<Object?> docDir(String docId) => _serial((d) async {
+    for (final o in await _list(d, 'docs.json')) {
+      if (o['docId'] == docId) return o['dir'];
+    }
+    return null;
+  });
+
+  @override
+  Future<void> putDocDir(String docId, Object? rec) => _edit('docs.json', (l) {
+    final i = l.indexWhere((o) => o['docId'] == docId);
+    final o = i < 0 ? <String, Object?>{'docId': docId, 'lastOpenedAt': 0} : l[i];
+    if (rec == null) {
+      o.remove('dir');
+    } else {
+      o['dir'] = rec;
+    }
+    if (i < 0) l.add(o);
   });
 
   @override

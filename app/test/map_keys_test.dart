@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mindmap_core/mindmap_core.dart' hide Clip, Path, Range, titleLines;
+import 'package:woohey_mindmap/file/assets.dart' show ImageInput;
 import 'package:woohey_mindmap/input/router.dart';
 import 'package:woohey_mindmap/map/edit_session.dart';
 import 'package:woohey_mindmap/map/map_stage.dart';
@@ -34,6 +35,9 @@ const sample = '''# 여름 휴가 계획
 ''';
 
 class FakeClipboard implements MapClipboard {
+  ImageInput? image;
+  @override
+  Future<ImageInput?> readImage() async => image;
   String? text;
 
   /// 있으면 응답을 이것이 끝날 때까지 미룬다(비동기 클립보드 경합). 오류로 끝내면 읽기·쓰기 실패
@@ -52,7 +56,7 @@ class FakeClipboard implements MapClipboard {
 }
 
 class TestHost implements EditHost, RouterHost {
-  late Session s;
+  late DocSession s;
   @override
   final view = MapController();
   @override
@@ -78,7 +82,7 @@ class TestHost implements EditHost, RouterHost {
 
   // ---------- EditHost ----------
   @override
-  Session session() => s;
+  DocSession session() => s;
   @override
   void render(bool scroll, [bool reproject = true]) => sync(scroll, reproject);
   @override
@@ -89,6 +93,18 @@ class TestHost implements EditHost, RouterHost {
   bool canArm() => !s.selectedNode.virtual || (s.untitled && s.text.trim().isEmpty);
 
   // ---------- RouterHost ----------
+  @override
+  bool pickKey(KeyEvent e) => false;
+  @override
+  void floatMoved(String id, Offset at) {}
+  @override
+  void freeMove(String id, Offset off) {}
+  @override
+  bool freeNudge(NavKey k) => false;
+  @override
+  void tidy() {}
+  @override
+  bool floatAllowed() => true;
   @override
   void touchMenu() {}
   @override
@@ -126,12 +142,66 @@ class TestHost implements EditHost, RouterHost {
   void toTopBar(TopBarEdge which) => topBar.add(which);
   @override
   void toggleLayout() {
-    view.toggleLayout(edit.pending);
+    view.setStructure(view.structure.next, edit.pending);
     sync(true);
   }
 
   @override
   void help() => helps++;
+  int decorates = 0;
+  @override
+  void decorate() => decorates++;
+  final keyCalls = <String>[];
+  @override
+  void toggleBoundary() => keyCalls.add('boundary');
+  @override
+  void relationKey() => keyCalls.add('relation');
+  final floatsAt = <Offset>[];
+  @override
+  void floatAt(Offset local) => floatsAt.add(local);
+  @override
+  bool decoRelease() => true;
+  @override
+  bool isFloatRoot(String id) => false;
+  @override
+  void toggleCheck([String? id]) => keyCalls.add('check:$id');
+  @override
+  void contextMenu(MapPointer p, Offset global) => keyCalls.add('ctx:${p.nodeId}');
+  @override
+  bool relationPick(String id) => false;
+  @override
+  bool dragAllowed(String id) => false;
+  @override
+  void dropNode(String id, DropAt at) {}
+  @override
+  void detachNode(String id, Offset at) {}
+  @override
+  void selectMap() {}
+  @override
+  bool get mapSelected => false;
+  @override
+  void reselect() {}
+  @override
+  int get multiCount => 0;
+  @override
+  bool get multiActive => false;
+  @override
+  Set<String> get multiIds => const {};
+  @override
+  bool inMulti(String id) => false;
+  @override
+  void clearMulti() {}
+  @override
+  void deleteMulti() {}
+  @override
+  bool marqueeAllowed() => false;
+  @override
+  void toggleMulti(String id) {}
+  @override
+  void marquee(Set<String> ids, {required bool add, required bool done}) {}
+  final images = <ImageInput>[];
+  @override
+  void insertImage(ImageInput image) => images.add(image);
   @override
   void mark(String label) => marks.add(label);
   @override
@@ -609,9 +679,11 @@ void main() {
     expect(h.view.has(jeju), false);
     await press(t, LogicalKeyboardKey.arrowRight);
     expect(h.selTitle, '장소 후보');
-    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
-    expect(h.view.has(jeju), false);
-    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    for (var i = 0; i < 4; i++) {
+      await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true); // 왼쪽 → 방사형 → 아래 → 위
+      expect(h.view.has(jeju), false);
+    }
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true); // 오른쪽 트리로 돌아옴
     await press(t, LogicalKeyboardKey.tab);
     expect(h.view.has(jeju), true);
     await press(t, LogicalKeyboardKey.escape);
@@ -634,7 +706,8 @@ void main() {
     final h = await pumpMap(t);
     await select(t, h, '강릉');
     final id = h.s.selection;
-    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true); // 왼쪽 트리
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true); // 양쪽 방사형
     expect(h.view.side, true);
     expect(h.view.layout!.nodes.values.any((p) => p.left), true);
     expect(h.s.selection, id);
@@ -653,8 +726,10 @@ void main() {
     await press(t, LogicalKeyboardKey.keyZ, meta: true);
     expect(h.text, sample);
     expect(h.selTitle, '강릉');
-    // 왼쪽 가지에서 ⌥→ = 내어쓰기
-    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    // 왼쪽 가지에서 ⌥→ = 내어쓰기(조직도 → 위로 → 오른쪽 → 왼쪽 → 양쪽 방사형)
+    for (var i = 0; i < 4; i++) {
+      await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    }
     await select(t, h, '제주');
     expect(h.view.isLeft(h.s.selection), true);
     await press(t, LogicalKeyboardKey.arrowRight, alt: true);
@@ -906,16 +981,16 @@ void main() {
   });
 
   test('도움말 표: 맥은 기호 그대로, 그 밖은 Ctrl·Alt·Shift', () {
-    expect(help.first.$1, '맵 — 선택 상태');
-    expect(help.length, 10);
+    expect(help.first.$1, '자주 쓰는 키');
+    expect(help.length, 9);
     final mac = helpTable(apple: true);
-    expect(mac[0].$2[7].$1, '⌘Enter');
+    expect(mac[3].$2[2].$1, '⌘Enter');
     final pc = helpTable(apple: false);
-    expect(pc[0].$2[7].$1, 'Ctrl+Enter');
-    expect(pc[0].$2[4].$1, 'Alt+↑ · Alt+↓');
-    expect(pc[7].$2[0].$1, 'Ctrl+Z · Ctrl+Shift+Z');
-    expect(pc[9].$2[2].$1, '핀치 · Ctrl+휠');
-    expect(pc[0].$2[6].$2, '삭제 — 하위·메모 포함, Ctrl+Z로 복원');
+    expect(pc[3].$2[2].$1, 'Ctrl+Enter');
+    expect(pc[3].$2[0].$1, 'Alt+↑ · Alt+↓');
+    expect(pc[0].$2[4].$1, 'Ctrl+Z · Ctrl+Shift+Z');
+    expect(pc[1].$2[10].$1, '핀치 · Ctrl+휠');
+    expect(pc[2].$2[0].$2, '꾸밈 패널 (색·모양·가지 색·마커·경계·요약). 누르면 바로 바뀌고, Esc는 맵으로');
   });
 
   // 휴대폰(전체 화면 아웃라인)은 Esc·F6가 「닫고 맵으로」. 데스크톱·태블릿은 기본 문구

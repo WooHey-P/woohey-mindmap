@@ -27,7 +27,7 @@ Future<AppEnv> openFixture(WidgetTester t) async {
   return e;
 }
 
-String? idOf(Session s, String title) {
+String? idOf(DocSession s, String title) {
   String? hit;
   void walk(MNode n) {
     if (hit == null && n.title == title) hit = s.idOf(n);
@@ -121,7 +121,7 @@ void main() {
     final c = e.c;
     await press(t, LogicalKeyboardKey.slash, meta: true);
     expect(find.text('단축키'), findsOneWidget);
-    expect(find.text('맵 — 선택 상태'), findsOneWidget);
+    expect(find.text('자주 쓰는 키'), findsOneWidget);
     expect(focusIn(const ValueKey('help-close')), true);
     await press(t, LogicalKeyboardKey.slash, meta: true);
     expect(find.text('단축키'), findsNothing);
@@ -195,10 +195,20 @@ void main() {
     final text = c.s!.text;
     await t.tap(find.byKey(const ValueKey('btn-layout')));
     await t.pumpAndSettle();
-    expect(c.layoutName, '양쪽 방사형');
-    expect(find.bySemanticsLabel('레이아웃 전환, 현재 양쪽 방사형'), findsOneWidget);
-    expect(c.view.side, true);
+    expect(c.layoutName, '왼쪽 트리');
+    expect(find.bySemanticsLabel('레이아웃 전환, 현재 왼쪽 트리'), findsOneWidget);
+    expect(c.view.layout!.nodes.values.where((p) => p.parent != null).every((p) => p.left), true);
     expect(c.s!.text, text);
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    expect(c.layoutName, '양쪽 방사형');
+    expect(c.view.side, true);
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    expect(c.layoutName, '아래로 조직도');
+    expect(c.view.layout!.down, true);
+    expect(c.view.layout!.up, false);
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    expect(c.layoutName, '위로 조직도');
+    expect(c.view.layout!.up, true);
     await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
     expect(c.layoutName, '오른쪽 트리');
     expect(c.s!.text, text);

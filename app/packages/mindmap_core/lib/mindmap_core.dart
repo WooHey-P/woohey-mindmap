@@ -41,6 +41,7 @@ export 'src/core/text.dart';
 export 'src/core/tree.dart';
 export 'src/core/verify.dart';
 export 'src/doc/session.dart' hide fnv;
+export 'src/doc/doc_session.dart';
 export 'src/doc/range.dart';
 export 'src/doc/cm/change_set.dart';
 export 'src/doc/cm/history.dart' hide undo, redo; // 이력 명령은 commands.dart의 undo(s)·redo(s)로

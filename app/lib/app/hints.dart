@@ -1,4 +1,4 @@
-// 하단 힌트 바. 맥이 아니면 키 기호를 Ctrl·Alt·Shift로(keyLabel).
+// 하단 힌트 바. 문구는 ux-mockup.html(rev3) HINTS 기준. 맥이 아니면 키 기호를 Ctrl·Alt·Shift로(keyLabel).
 // 힌트 바는 화면 읽기에서 숨긴다(aria-hidden — 같은 내용은 도움말에).
 import 'dart:math' as math;
 
@@ -9,7 +9,7 @@ import 'theme.dart';
 import '../ui/fonts.dart';
 import 'widgets.dart';
 
-enum HintKey { select, selectLeft, root, vroot, range, edit, rootfirst, ime, pending, outline, outline2, outlinePhone, memo, memo2, menu }
+enum HintKey { select, selectLeft, root, vroot, range, edit, rootfirst, ime, pending, outline, outline2, outlineTree, outlinePhone, relation, deco, multi, map, memo, memo2, menu }
 
 typedef HintItem = (String kb, String text);
 
@@ -24,11 +24,16 @@ const _hints = <HintKey, (String mode, String cls, List<HintItem> items)>{
   HintKey.edit: ('편집 중', 'edit', [('Enter', '확정'), ('Tab', '확정 후 자식'), ('⇧Enter', '줄바꿈'), ('Esc', '취소')]),
   // 루트 제목 입력 중(새 맵 첫 화면 Enter 직후 포함): Tab = 확정 후 자식(기존 자식 뒤에 추가)
   HintKey.rootfirst: ('편집 중 · 루트', 'edit', [('Tab', '확정 후 자식'), ('Enter', '확정'), ('Esc', '취소'), ('⌘S', '저장')]),
-  HintKey.ime: ('한글 조합 중', 'ime', [('Enter', '조합만 확정 — 편집 계속'), ('Tab', '조합만 확정'), ('Esc', '조합 취소')]),
+  HintKey.ime: ('한글 조합 중', 'ime', [('Enter', '확정'), ('⇧Enter', '줄바꿈'), ('Tab', '조합만 확정'), ('Esc', '조합 취소')]),
   HintKey.pending: ('새 노드', 'edit', [('Enter', '추가'), ('Tab', '추가 후 자식'), ('Esc', '취소'), ('', '제목이 비면 추가하지 않음')]),
   HintKey.outline: ('맵 · 아웃라인 열림', '', [('Tab', '자식'), ('Enter', '아래 형제'), ('⌘Enter', '부모'), ('⌥Enter', '메모'), ('F6', '아웃라인으로'), ('⌘\\', '아웃라인 닫기')]),
   HintKey.outline2: ('아웃라인 입력', 'edit', [('Tab', '들여쓰기'), ('⇧Tab', '내어쓰기'), ('⌥Enter', '메모'), ('Esc', '맵으로'), ('⌘\\', '닫고 맵으로')]),
   // 휴대폰 전체 화면 아웃라인: 맵이 가려져 있어 Esc·F6 = 닫고 맵으로
+  HintKey.outlineTree: ('아웃라인 목록', '', [('↑↓', '이동'), ('Enter', '아래에 새 노드'), ('F2', '제목'), ('Tab', '들여쓰기'), ('⌥↑↓', '옮기기'), ('⌥Enter', '메모'), ('Esc', '맵으로')]),
+  HintKey.relation: ('관계선 잇기', '', [('←↑↓→', '이을 노드 고르기'), ('Enter', '잇기'), ('Esc', '그만두기')]),
+  HintKey.multi: ('여러 노드 선택', '', [('⌫', '모두 삭제'), ('끌기', '함께 옮기기'), ('⌘클릭', '넣고 빼기'), ('Esc', '선택 해제')]),
+  HintKey.map: ('맵', '', [('아무 키', '직전 토픽 다시 고르기'), ('토픽 클릭', '그 토픽 고르기'), ('⌘Z·⌘S', '그대로'), ('⇧⌘K', '꾸밈 — 맵 설정')]),
+  HintKey.deco: ('꾸밈 패널', '', [('Tab', '다음 항목'), ('Space', '누르기'), ('Enter', '글자 반영'), ('Esc', '맵으로'), ('⇧⌘K', '닫기')]),
   HintKey.outlinePhone: ('아웃라인 입력', 'edit', [('Tab', '들여쓰기'), ('⇧Tab', '내어쓰기'), ('⌥Enter', '메모'), ('Esc', '닫고 맵으로')]),
   HintKey.memo: ('메모', 'edit', [('Enter', '줄바꿈'), ('Tab', '들여쓰기'), ('Esc', '적용하고 닫기'), ('⌘Z', '되돌리기')]),
   HintKey.memo2: ('메모', 'edit', [('Enter', '줄바꿈'), ('Tab', '들여쓰기'), ('Esc', '적용하고 아웃라인으로'), ('⌘Z', '되돌리기')]),

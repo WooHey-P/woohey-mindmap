@@ -2,6 +2,8 @@
 // (HTML·이미지를 해석하지 않는다). 위젯 쪽은 run을 TextSpan으로 그린다(map_view.dart).
 import 'package:mindmap_core/mindmap_core.dart';
 
+import 'deco.dart';
+
 // 문단 안 일반 줄바꿈(lazy continuation)은 공백 하나 — 제목 줄바꿈은 hard break·<br>만
 final _softRe = RegExp(r'[ \t]*\n[ \t]*');
 String _soft(String s) => s.replaceAll(_softRe, ' ');
@@ -19,11 +21,15 @@ List<MdNode> _kids(MdNode c) => ((c['children'] as List?) ?? const []).cast<MdNo
 String plainTitle(MNode n) {
   if (n.virtual || n.inline.isEmpty) return n.title;
   final out = StringBuffer();
+  final deco = decoNode(n);
   void walk(List<MdNode> xs) {
     for (final c in xs) {
+      if (identical(c, deco)) continue; // 꾸밈 주석은 보이지 않는다
       switch (c['type']) {
         case 'text':
-          out.write(_soft(c['value'] as String));
+          for (final (t, _) in markSplit(_soft(c['value'] as String))) {
+            out.write(t);
+          }
         case 'inlineCode':
           out.write(c['value'] as String);
         case 'break':
@@ -81,7 +87,8 @@ class TitleRun {
   String text;
   final bool strong, em, code, strike;
   final String? href;
-  TitleRun(this.text, {this.strong = false, this.em = false, this.code = false, this.strike = false, this.href});
+  final bool mark; // ==강조==
+  TitleRun(this.text, {this.strong = false, this.em = false, this.code = false, this.strike = false, this.href, this.mark = false});
 }
 
 /// 제목 인라인을 서식 조각으로. 가상 루트·인라인 없음이면 제목 원문 한 조각
@@ -92,13 +99,17 @@ List<TitleRun> titleRuns(MNode n) {
     root = root.parent!;
   }
   final out = <TitleRun>[];
+  final deco = decoNode(n);
   void add(List<MdNode> xs, {bool strong = false, bool em = false, bool strike = false, String? href}) {
-    void text(String t, {bool code = false}) =>
-        out.add(TitleRun(t, strong: strong, em: em, code: code, strike: strike, href: href));
+    void text(String t, {bool code = false, bool mark = false}) =>
+        out.add(TitleRun(t, strong: strong, em: em, code: code, strike: strike, href: href, mark: mark));
     for (final c in xs) {
+      if (identical(c, deco)) continue; // 꾸밈 주석은 그리지 않는다
       switch (c['type']) {
         case 'text':
-          text(_soft(c['value'] as String));
+          for (final (t, m) in markSplit(_soft(c['value'] as String))) {
+            text(t, mark: m);
+          }
         case 'strong':
           add(_kids(c), strong: true, em: em, strike: strike, href: href);
         case 'emphasis':
@@ -131,6 +142,41 @@ List<TitleRun> titleRuns(MNode n) {
 
   add(n.inline);
   _tidyLines(out);
+  return out;
+}
+
+/// `==강조==` 나누기(한 text 노드 안만). 정확히 `=` 두 개로 열고 닫고, 안쪽이 비거나 공백으로 시작·끝나면 강조 아님.
+/// 알려진 제한: 원문 `\=`·`&#61;`도 해독 뒤 `=`라 구별하지 못한다
+List<(String, bool)> markSplit(String s) {
+  bool two(int i) => i + 1 < s.length && s[i] == '=' && s[i + 1] == '=' && (i == 0 || s[i - 1] != '=') && (i + 2 >= s.length || s[i + 2] != '=');
+  bool ws(String ch) => ch == ' ' || ch == '\t' || ch == '\n';
+  final out = <(String, bool)>[];
+  var from = 0, i = 0;
+  while (i < s.length) {
+    if (!two(i)) {
+      i++;
+      continue;
+    }
+    var j = i + 2;
+    var close = -1;
+    while (j < s.length) {
+      if (two(j)) {
+        close = j;
+        break;
+      }
+      j++;
+    }
+    if (close < 0) break;
+    final inner = s.substring(i + 2, close);
+    if (inner.isEmpty || ws(inner[0]) || ws(inner[inner.length - 1])) {
+      i = close; // 닫는 쪽을 새 여는 후보로
+      continue;
+    }
+    if (i > from) out.add((s.substring(from, i), false));
+    out.add((inner, true));
+    from = i = close + 2;
+  }
+  if (from < s.length || out.isEmpty) out.add((s.substring(from), false));
   return out;
 }
 
