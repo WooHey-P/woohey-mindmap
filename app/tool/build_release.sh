@@ -61,9 +61,12 @@ case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "not universal: $arch
 stage=$(mktemp -d)
 ditto "$app" "$stage/woohey-mindmap.app"
 ln -s /Applications "$stage/Applications"   # drag-to-install window
-# shortcut: the dmg itself is unsigned (no local Developer ID cert, signing is cloud-only); it is notarized + stapled and Gatekeeper accepts the app inside. Sign it if a local cert is added.
 hdiutil create -quiet -volname woohey-mindmap -srcfolder "$stage" -format UDZO -ov "$out/woohey-mindmap-macos.dmg"
 rm -rf "$stage"
+# The app is signed in the cloud by Xcode; the dmg needs a local Developer ID Application identity in the keychain.
+signer=$(security find-identity -v -p codesigning | sed -n "s/.*) \([0-9A-F]*\) \"Developer ID Application: .* ($team)\"/\1/p" | head -1)
+[ -n "$signer" ] || { echo "no Developer ID Application identity for team $team in the keychain" >&2; exit 1; }
+codesign -s "$signer" --timestamp "$out/woohey-mindmap-macos.dmg"
 xcrun notarytool submit "$out/woohey-mindmap-macos.dmg" --keychain-profile woohey-mindmap --wait | tee "$notary/dmg.log"
 grep -q 'status: Accepted' "$notary/dmg.log" || { echo "dmg notarization failed" >&2; exit 1; }
 xcrun stapler staple "$out/woohey-mindmap-macos.dmg"
