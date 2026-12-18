@@ -38,20 +38,21 @@
     : /Macintosh|Mac OS X/.test(ua) ? 'mac'
     : web ? 'web' : 'other';
 
-  // The rest only applies to the download page.
+  // The rest only applies to pages with the device-matched button (home hero, download page).
   if (!document.getElementById('cta-main')) return;
-  document.getElementById('web-warn').hidden = web;
+  const warn = document.getElementById('web-warn');
+  if (warn) warn.hidden = web;
 
   const main = document.getElementById('cta-main');
   const webBtn = document.getElementById('cta-web');
-  const all = document.getElementById('cta-all');
+  const all = document.getElementById('cta-all') || {};   // only on the home page
   const meta = document.getElementById('cta-meta');
   const tail = both('무료 · 오픈소스(MIT) · v0.1.2', 'Free · Open source (MIT) · v0.1.2 · Korean-only interface');
 
   switch (kind) {
     case 'android':
       main.href = REL + 'woohey-mindmap-android.apk';
-      main.innerHTML = both('Android APK 내려받기', 'Download APK for Android');
+      main.innerHTML = both('Android용 다운로드', 'Download for Android');
       meta.innerHTML = both('Android 7.0 이상 · ', 'Android 7.0 or later · ') + tail;
       all.hidden = false;
       break;
@@ -61,7 +62,7 @@
       break;
     case 'mac':
       main.href = REL + 'woohey-mindmap-macos.dmg';
-      main.innerHTML = both('macOS용 내려받기', 'Download for macOS');
+      main.innerHTML = both('macOS용 다운로드', 'Download for macOS');
       meta.innerHTML = both('macOS 12 이상 · Apple Silicon·Intel · ', 'macOS 12 or later · Apple Silicon and Intel · ') + tail;
       webBtn.hidden = !web;
       all.hidden = false;

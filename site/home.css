@@ -93,6 +93,7 @@ body {
   text-rendering: optimizeLegibility;
   word-break: keep-all;
 }
+[hidden] { display: none !important; }   /* .btn, .dl__warn set display and would show hidden elements */
 h1, h2, h3 { color: var(--color-ink); font-style: normal; margin: 0; overflow-wrap: anywhere; min-width: 0; }
 h2 { font-size: var(--text-2xl); font-weight: 750; letter-spacing: -0.025em; line-height: 1.2; }
 h3 { font-size: var(--text-lg); font-weight: 700; letter-spacing: -0.01em; }
@@ -366,6 +367,11 @@ html:not(.js) .board, .js .stage__fallback { display: none; }
 
 /* ---- download ---- */
 .dl-sec { padding-block: var(--space-3xl) var(--space-2xl); }
+/* Download page: the device-matched pick, then every platform */
+.dl-page { padding-top: calc(var(--space-3xl) + 52px); }
+.dl-page h1 { font-size: var(--text-display); font-weight: 820; letter-spacing: -0.045em; line-height: 1.02; margin-bottom: var(--space-xl); }
+.dl__pick { display: grid; gap: var(--space-sm); margin-bottom: var(--space-3xl); }
+.dl__label { font: 600 var(--text-xs)/1 var(--font-mono); color: var(--color-ink-3); }
 .dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
 @media (min-width: 720px) { .dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dl__card {

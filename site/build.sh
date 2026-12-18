@@ -9,7 +9,7 @@ flutter() { if command -v fvm >/dev/null 2>&1; then fvm flutter "$@"; else comma
 
 out=build/site
 rm -rf "$out" && mkdir -p "$out"
-cp -R site/index.html site/privacy.html site/style.css site/main.js site/home.css site/home.js site/favicon.svg site/img "$out/"
+cp -R site/index.html site/download.html site/privacy.html site/style.css site/main.js site/home.css site/home.js site/favicon.svg site/img "$out/"
 cp -R app/build/web "$out/app"
 
 # Workers static assets: at most 25 MiB per file.

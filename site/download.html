@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko" data-lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-ko="다운로드 — woohey-mindmap" data-en="Download — woohey-mindmap">다운로드 — woohey-mindmap</title>
+<meta name="description" content="단축키로 가지를 뻗고, 구조·꾸밈·그림까지 .whmind 파일 하나에 저장합니다. 마크다운은 가져오고 내보낼 수 있습니다. 무료 · 오픈소스(MIT).">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f1a">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="home.css">
+<script>document.documentElement.classList.add('js')</script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main"><span lang="ko">본문으로 건너뛰기</span><span lang="en">Skip to content</span></a>
+
+<header class="nav">
+  <a class="brand" href="./" aria-label="woohey-mindmap">
+    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 11c4 0 4-7 9-7M6 11h9M6 11c4 0 4 7 9 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="5" cy="11" r="3" fill="var(--color-accent)"/><circle cx="17" cy="4" r="2.2" fill="currentColor"/><circle cx="17" cy="11" r="2.2" fill="currentColor"/><circle cx="17" cy="18" r="2.2" fill="currentColor"/></svg>
+    <span class="brand__name">woohey-mindmap</span>
+  </a>
+  <nav class="nav__links" aria-label="Sections">
+    <a href="./#s-structure"><span lang="ko">구조</span><span lang="en">Structures</span></a>
+    <a href="./#s-file"><span lang="ko">내 기기</span><span lang="en">Local</span></a>
+    <a href="download" aria-current="page"><span lang="ko">다운로드</span><span lang="en">Download</span></a>
+  </nav>
+  <div class="nav__end">
+    <div class="langs" role="group" aria-label="Language">
+      <button type="button" data-set="ko" aria-pressed="true" aria-label="KO 한국어">KO</button>
+      <button type="button" data-set="en" aria-pressed="false" aria-label="EN English">EN</button>
+    </div>
+    <a class="gh" href="https://github.com/WooHey-P/woohey-mindmap">GitHub</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap dl-sec dl-page" aria-labelledby="dl-h">
+    <h1 id="dl-h"><span lang="ko">다운로드</span><span lang="en">Download</span></h1>
+    <div class="dl__pick">
+      <p class="dl__label"><span lang="ko">이 기기에 맞는 버전</span><span lang="en">For this device</span></p>
+      <div class="cta">
+        <a class="btn btn--primary" id="cta-main" href="#platforms"><span lang="ko">모든 플랫폼 보기</span><span lang="en">See all platforms</span></a>
+        <a class="btn btn--ghost" id="cta-web" href="app/" hidden><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
+      </div>
+      <p class="meta" id="cta-meta">
+        <span lang="ko">무료 · 오픈소스(MIT) · v0.1.2</span>
+        <span lang="en">Free · Open source (MIT) · v0.1.2 · Korean-only interface</span>
+      </p>
+    </div>
+    <h2 id="platforms"><span lang="ko">모든 플랫폼</span><span lang="en">All platforms</span></h2>
+    <div class="dl">
+      <div class="dl__card">
+        <h3>macOS</h3>
+        <p><span lang="ko">macOS 12 이상 · Apple Silicon·Intel. dmg 파일 · Apple 공증을 받은 앱입니다(<a href="#help-mac">설치 방법</a>).</span><span lang="en">macOS 12 or later · Apple Silicon and Intel. .dmg · Notarized by Apple (<a href="#help-mac">how to install</a>).</span></p>
+        <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-macos.dmg"><span lang="ko">다운로드</span><span lang="en">Download</span></a>
+      </div>
+      <div class="dl__card">
+        <h3>Android</h3>
+        <p><span lang="ko">Android 7.0 이상 · APK 파일. 다운로드한 APK의 설치를 허용해야 합니다(<a href="#help-android">설치 방법</a>).</span><span lang="en">Android 7.0 or later · .apk. You need to allow the install (<a href="#help-android">how to install</a>).</span></p>
+        <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-android.apk"><span lang="ko">다운로드</span><span lang="en">Download</span></a>
+      </div>
+      <div class="dl__card">
+        <h3><span lang="ko">웹</span><span lang="en">Web</span></h3>
+        <p><span lang="ko">설치 없이 씁니다. 데스크톱 Chrome·Edge에서 동작을 확인했습니다. 파일을 직접 열 수 없는 브라우저에서는 안내 화면이 뜹니다.</span><span lang="en">No install. Tested on desktop Chrome and Edge. Browsers without direct file access show a notice.</span><strong class="dl__warn" id="web-warn" hidden><span lang="ko">이 브라우저에서는 파일을 열 수 없습니다.</span><span lang="en">This browser can’t open local files.</span></strong></p>
+        <a class="btn btn--ghost" href="app/"><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
+      </div>
+      <div class="dl__card dl__card--later">
+        <h3>Windows · iOS · iPadOS</h3>
+        <p><span lang="ko">준비 중입니다. Windows에서는 그동안 웹 버전을 쓸 수 있습니다.</span><span lang="en">Planned. On Windows, use the web version in the meantime.</span></p>
+        <span class="dl__status"><span lang="ko">준비 중</span><span lang="en">Planned</span></span>
+      </div>
+    </div>
+    <p class="dl__ver">v0.1.2 · <a href="https://github.com/WooHey-P/woohey-mindmap/releases/latest"><span lang="ko">릴리스 노트</span><span lang="en">Release notes</span></a></p>
+
+    <div class="help">
+      <details id="help-mac">
+        <summary><span lang="ko">macOS에 설치하기</span><span lang="en">Installing on macOS</span></summary>
+        <div class="body">
+          <ol lang="ko">
+            <li>다운로드한 dmg를 열고, 뜨는 창에서 앱을 <strong>응용 프로그램</strong> 폴더로 끌어다 놓습니다.</li>
+            <li>앱을 엽니다. 인터넷에서 받은 앱이라는 확인 창이 뜨면 <strong>「열기」</strong>를 누릅니다.</li>
+          </ol>
+          <ol lang="en">
+            <li>Open the downloaded dmg and drag the app onto <strong>Applications</strong> in the window that appears.</li>
+            <li>Open it. When macOS asks about an app downloaded from the internet, click <strong>Open</strong>.</li>
+          </ol>
+          <p class="aside"><span lang="ko">Apple 공증을 받은 앱이라 따로 허용할 필요가 없습니다. 회사·학교가 관리하는 Mac에서는 설치가 막혀 있을 수 있습니다.</span><span lang="en">The app is notarized by Apple, so no extra approval is needed. Macs managed by a company or school may still block it.</span></p>
+        </div>
+      </details>
+      <details id="help-android">
+        <summary><span lang="ko">Android에 설치하기</span><span lang="en">Installing on Android</span></summary>
+        <div class="body">
+          <ul lang="ko">
+            <li><strong>Android 8.0 이상:</strong> APK를 연 앱(브라우저나 파일 앱)의 「이 출처 허용」을 켭니다.</li>
+            <li><strong>Android 7.x:</strong> 설정 → 보안 → 「알 수 없는 출처」를 켭니다.</li>
+            <li>업데이트할 때는 새 APK를 기존 앱 위에 그대로 설치합니다.</li>
+          </ul>
+          <ul lang="en">
+            <li><strong>Android 8.0 or later:</strong> allow installs from the app that opened the APK (browser or Files).</li>
+            <li><strong>Android 7.x:</strong> Settings → Security → turn on Unknown sources.</li>
+            <li>To update, install the new APK over the old one.</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="ko">웹 버전이 열리는 브라우저</span><span lang="en">Browsers for the web version</span></summary>
+        <div class="body"><p><span lang="ko">데스크톱 Chrome·Edge에서 확인했습니다. 파일을 직접 열고 저장하는 기능이 없는 브라우저(예: Safari·Firefox)에서는 앱이 안내 화면을 띄웁니다.</span><span lang="en">Tested on desktop Chrome and Edge. Browsers without direct file access (such as Safari and Firefox) show a notice instead.</span></p></div>
+      </details>
+      <details>
+        <summary><span lang="ko">마크다운 파일은 어떻게 다루나요</span><span lang="en">How are Markdown files handled?</span></summary>
+        <div class="body">
+          <ul lang="ko">
+            <li>UTF-8 파일만 가져옵니다. 가져온 맵은 새 <code>.whmind</code>로 저장하고, 원본 <code>.md</code>는 바꾸지 않습니다.</li>
+            <li>내보낼 때 그림은 같은 폴더의 <code>assets/</code>에 함께 씁니다. 관계선은 마크다운에 담기지 않고, 떠 있는 토픽은 루트의 가지로 들어갑니다.</li>
+          </ul>
+          <ul lang="en">
+            <li>Only UTF-8 files import. The imported map saves as a new <code>.whmind</code>; the original <code>.md</code> is left unchanged.</li>
+            <li>On export, images go to <code>assets/</code> in the same folder. Relationships aren’t carried into Markdown, and floating topics become branches of the root.</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <p class="foot__line"><span lang="ko">생각은 가지로, 가지는 내 파일로.</span><span lang="en">Thoughts into branches. Branches into your own file.</span></p>
+  <div class="foot__links">
+    <span>© 2026 WooHey-P</span>
+    <a href="https://github.com/WooHey-P/woohey-mindmap">GitHub</a>
+    <a href="https://github.com/WooHey-P/woohey-mindmap/blob/main/LICENSE">MIT License</a>
+    <a href="privacy"><span lang="ko">개인정보 처리방침</span><span lang="en">Privacy</span></a>
+    <span><span lang="ko">방문 분석 스크립트 없음</span><span lang="en">No analytics scripts</span></span>
+  </div>
+</footer>
+</body>
+</html>
