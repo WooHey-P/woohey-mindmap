@@ -17,6 +17,7 @@ import 'package:mindmap_core/src/doc/cm/history.dart' as cm show redo, undo;
 
 import '../doc/wh_session.dart';
 import '../input/ime_hold.dart';
+import '../input/keymap.dart';
 import '../map/title_render.dart';
 import '../outline/md_commands.dart';
 import '../outline/outline_view.dart' show inputTransaction, selOfValue;
@@ -224,8 +225,7 @@ class NotePanel extends ChangeNotifier {
     final doc = v.text;
     final a = v.selection.isValid ? v.selection.baseOffset : doc.length;
     final h = v.selection.isValid ? v.selection.extentOffset : doc.length;
-    final alt = k.isAltPressed && !k.isMetaPressed && !k.isControlPressed && !k.isShiftPressed;
-    if ((key == LogicalKeyboardKey.escape && noModifiers()) || (isEnter(e) && ((modOnly() && !k.isShiftPressed) || alt))) {
+    if ((key == LogicalKeyboardKey.escape && noModifiers()) || (isEnter(e) && modOnly() && !k.isShiftPressed) || keymap.hits(Cmd.note, e)) {
       apply(true);
       return KeyEventResult.handled;
     }

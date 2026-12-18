@@ -9,6 +9,12 @@ abstract class HostPlatform {
   /// 저장하지 못해도 이번 화면에는 반영(예외를 밖으로 내지 않는다)
   Future<void> saveHint(bool on);
 
+  /// 바꾼 단축키(keymap.encode 값). 없거나 읽지 못하면 null
+  Future<String?> loadKeys();
+
+  /// 저장하지 못해도 이번 화면에는 반영
+  Future<void> saveKeys(String json);
+
   /// 웹: 미저장이면 탭 닫기·새로고침에 브라우저 기본 경고. 그 밖 플랫폼은 아무것도 안 함
   void onBeforeUnload(bool Function() unsaved);
 
@@ -24,6 +30,7 @@ HostPlatform createHostPlatform() => impl.createHostPlatform();
 /// 테스트·기본값: 메모리
 class MemoryHostPlatform implements HostPlatform {
   bool? hint;
+  String? keys;
   final opened = <String>[];
   var reloads = 0;
   bool Function()? unsaved; // 탭 닫기 경고 판정(테스트에서 부른다)
@@ -32,6 +39,10 @@ class MemoryHostPlatform implements HostPlatform {
   Future<bool?> loadHint() async => hint;
   @override
   Future<void> saveHint(bool on) async => hint = on;
+  @override
+  Future<String?> loadKeys() async => keys;
+  @override
+  Future<void> saveKeys(String json) async => keys = json;
   @override
   void onBeforeUnload(bool Function() unsaved) => this.unsaved = unsaved;
   @override

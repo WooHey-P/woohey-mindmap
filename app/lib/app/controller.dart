@@ -37,9 +37,11 @@ import '../ui/help_table.dart' show keyLabel;
 import 'context_menu.dart';
 import 'deco_panel.dart' show DecoTarget;
 import 'dialogs.dart';
+import '../map/schedule.dart' show isoDay;
 import 'touch_bar.dart' show MoreSheet;
 import 'hints.dart';
 import 'host_platform.dart';
+import '../input/keymap.dart';
 import 'welcome.dart';
 
 enum Screen { loading, unsupported, busy, welcome, editor }
@@ -236,9 +238,17 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   AppLifecycleListener? _exit;
   bool _disposed = false;
 
+  // 단축키를 바꾸면 저장하고 메뉴·툴팁·힌트의 키 표기를 다시 그린다
+  void _keysChanged() {
+    platform.saveKeys(keymap.encode());
+    chrome();
+  }
+
   // ---------- 부팅 ----------
   Future<void> start() async {
     hintPref = await platform.loadHint();
+    keymap.load(await platform.loadKeys());
+    keymap.addListener(_keysChanged);
     platform.onBeforeUnload(() => unsaved && !_leaving); // 다른 탭에 넘기고 떠날 때는 묻지 않는다(백업이 넘어감)
     final desktop = !kIsWeb && (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows || defaultTargetPlatform == TargetPlatform.linux);
     if (desktop) _exit = AppLifecycleListener(onExitRequested: _onExitRequested);
@@ -381,9 +391,11 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   @override
   void dispose() {
     _disposed = true;
+    keymap.removeListener(_keysChanged);
     view.images?.dispose();
     _exit?.dispose();
     _toastTimer?.cancel();
+    _keyTipTimer?.cancel();
     _inboxTimer?.cancel();
     _autoTimer?.cancel();
     decoFocus.dispose();
@@ -615,8 +627,18 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   // ---------- 파일 ----------
+  // 같은 문서가 파일 없음 → 파일에 이어짐으로 바뀐 순간(새 맵 첫 저장) 한 번 자동 저장을 알린다
+  DocSession? _linkSeen;
+  bool _linkHad = false;
+
   @override
   void status(SaveStatus st, String? warn, String fileName, BackupState? bs) {
+    final cur = s, linked = flow.handle != null;
+    if (identical(cur, _linkSeen) && !_linkHad && linked && autoSaveDelay != null) {
+      toast('저장했습니다. 이제부터는 손을 멈추면 ${autoSaveDelay!.inSeconds}초 뒤 자동 저장합니다.');
+    }
+    _linkSeen = cur;
+    _linkHad = linked;
     // 미저장일 때 저장 상태 옆 작은 백업 표시. 복구는 「백업됨」까지 보장(그 뒤 입력은 백업이 끝나야 복구된다)
     if (bs == BackupState.failed && _backupShown != BackupState.failed) live = ui.backupFailedLive;
     _backupShown = bs;
@@ -957,12 +979,88 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   /// 상단 「꾸밈」 버튼·터치 도구줄: 열기·닫기만(포커스는 그대로 — 맵이 키를 지킨다)
+  // ---------- 일정: 토픽 시작·종료 날짜 + 간트 패널 ----------
+  /// 오른쪽 간트 패널(.whmind만)
+  bool ganttOpen = false;
+
+  @override
+  void toggleGantt() {
+    if (s is! WhSession) return toast('일정은 .whmind 맵에서만 됩니다.');
+    ganttOpen = !ganttOpen;
+    _layoutSide();
+  }
+
+  /// 간트 줄 누르기: 맵에서 그 토픽 고르기(접혀 있으면 펼쳐 보이게)
+  void ganttSelect(String id) {
+    final s = this.s;
+    if (s == null || s.nodeOf(id) == null || locked || modalOpen() || busy()) return;
+    if (edit.editing && !edit.finish(FinishHow.blur)) return;
+    if (!decoRelease()) return;
+    _leaveMapSel();
+    clearMulti();
+    s.select(id);
+    sync(true, true);
+    focusMap();
+  }
+
+  /// 꾸밈 패널 「일정」: 시작(start) 또는 종료 날짜를 달력으로. 고른 날이 다른 쪽을 넘으면 다른 쪽도 그날로(시작 ≤ 종료)
+  Future<void> pickSchedule(String id, {required bool start}) async {
+    final s = this.s;
+    if (s is! WhSession || s.nodeOf(id) == null) return;
+    final cur = s.scheduleOf(id);
+    final mine = start ? cur?.start : cur?.end, other = start ? cur?.end : cur?.start;
+    final now = DateTime.now();
+    final init = isoDay(mine) ?? isoDay(other) ?? DateTime(now.year, now.month, now.day);
+    final r = await _modal<String>(DatePickDialog(title: start ? '시작 날짜' : '종료 날짜', initial: init, clearable: mine != null));
+    if (r == null || !identical(s, this.s) || s.nodeOf(id) == null) return;
+    final v = r.isEmpty ? null : r;
+    // 여러 토픽 선택 중이고 그 안의 토픽이면 고른 토픽 모두의 같은 쪽 날짜를(각자의 다른 쪽은 그대로, 넘으면 맞춤)
+    final ids = multiActive && multiIds.contains(id) ? [...multiIds] : [id];
+    _cmdResult(s.t.batch([
+      for (final x in ids)
+        () {
+          final c = s.scheduleOf(x);
+          var st = start ? v : c?.start, en = start ? c?.end : v;
+          if (st != null && en != null && st.compareTo(en) > 0) start ? en = st : st = en;
+          return s.setSchedule(x, st, en);
+        },
+    ]));
+  }
+
+  /// 간트 막대 끌기를 놓음: 그 날짜로(한 번 = 실행 취소 한 단계)
+  void setScheduleDates(String id, String? start, String? end) {
+    final s = this.s;
+    if (s is! WhSession || locked || busy()) return;
+    _cmdResult(s.setSchedule(id, start, end));
+  }
+
+  void clearSchedule(String id) {
+    final s = this.s;
+    if (s is! WhSession) return;
+    final ids = multiActive && multiIds.contains(id) ? [...multiIds] : [id];
+    _cmdResult(s.t.batch([for (final x in ids) () => s.setSchedule(x, null, null)]));
+  }
+
   void toggleDeco() {
     if (s == null) return;
     if (decoOpen) return closeDeco();
     if (locked) return;
     decoOpen = true;
     _layoutSide();
+  }
+
+  /// 상단 구조 버튼: 맵을 고르고 꾸밈 패널(맵 — 구조 썸네일)을 연다. 이미 그 상태면 닫는다.
+  /// ⇧⌘L(나무형 5종 순환)과 달리 11종을 보고 고른다
+  void openStructure() {
+    if (s == null || locked) return;
+    if (decoOpen && _mapSel) {
+      closeDeco();
+      if (!decoOpen) reselect(); // 패널 때문에 고른 맵 선택도 끝내고 직전 토픽으로
+      return;
+    }
+    selectMap();
+    if (!_mapSel) return; // 제목 편집 중 등 맵을 고를 수 없는 때
+    if (!decoOpen) toggleDeco();
   }
 
   void closeDeco() {
@@ -1010,7 +1108,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       key: '${s.docId}:n:$id',
       nodeId: id,
       checked: n.checked,
-      name: name,
+      name: multiActive ? '고른 토픽 $multiCount개' : name, // 여러 선택이면 바꾼 꾸밈이 모두에(decoApply)
       visible: sp.visible,
       deco: d,
       root: n.parent == null,
@@ -1048,6 +1146,24 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     final n = s.selectedNode;
     if (next == t.deco && visible == t.visible) return null; // 바꾼 것 없음 — 원문 공백도 그대로
     final title = joinTitle(visible, writeDeco(splitDeco(n).raw, next));
+    // 여러 토픽 선택: 이번에 바꾼 꾸밈(색·모양·가지 색·경계·요약)만 다른 고른 토픽에도. 제목 글자는 지금 토픽만
+    if (multiActive && s is WhSession) {
+      final was = t.deco;
+      Deco apply(Deco d) => d.copyWith(
+            fill: next.fill != was.fill ? () => next.fill : null,
+            shape: next.shape != was.shape ? next.shape : null,
+            branch: next.branch != was.branch ? () => next.branch : null,
+            boundary: next.boundary != was.boundary ? () => next.boundary : null,
+            summary: next.summary != was.summary ? () => next.summary : null,
+          );
+      _cmdResult(s.t.batch([
+        if (title != n.title) () => cmd.rename(s, s.selection, title),
+        for (final (id, m, sp, d) in _multiDecos(s))
+          if (id != s.selection)
+            if (joinTitle(sp.visible, writeDeco(sp.raw, apply(d))) case final t2 when t2 != m.title) () => cmd.rename(s, id, t2),
+      ]));
+      return null;
+    }
     if (title == n.title) return null;
     _cmdResult(cmd.rename(s, s.selection, title));
     return null;
@@ -1075,6 +1191,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void toggleBoundary() {
     final s = this.s;
     if (s == null || _decoBlocked) return;
+    // 여러 토픽 선택: 하나라도 경계가 없으면 모두 켜고, 모두 있으면 모두 끈다(실행 취소 한 단계)
+    if (multiActive && s is WhSession) return _decoMulti((d) => d.boundary == null, (d, on) => d.copyWith(boundary: () => on ? (d.boundary ?? '') : null));
     final rn = s.rangeNodes();
     if (rn != null && rn.length > 1) {
       if (s is! WhSession) return toast('여러 형제를 묶는 경계는 .whmind 문서에서 쓸 수 있습니다 — 노드 하나를 고르세요');
@@ -1093,6 +1211,41 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     _cmdResult(cmd.rename(s, s.selection, joinTitle(sp.visible, writeDeco(sp.raw, next))));
   }
 
+  // ---------- 여러 토픽 선택에 한꺼번에(고른 토픽 전부에 적용) ----------
+  /// 꾸밈 주석을 고칠 수 있는 고른 토픽(파일 이름 루트·깨진 주석은 뺀다)
+  List<(String, MNode, ({String visible, String? raw}), Deco)> _multiDecos(WhSession s) => [
+        for (final id in multiIds)
+          if (s.nodeOf(id) case final n? when !n.virtual)
+            if (splitDeco(n) case final sp when !parseDeco(sp.raw).broken) (id, n, sp, parseDeco(sp.raw)),
+      ];
+
+  /// 고른 토픽 모두의 꾸밈을 한 번에: [anyOff]가 참인 토픽이 하나라도 있으면 켜기(on = true)
+  void _decoMulti(bool Function(Deco d) anyOff, Deco Function(Deco d, bool on) next) {
+    final s = this.s;
+    if (s is! WhSession) return;
+    final xs = _multiDecos(s);
+    if (xs.isEmpty) return toast('꾸밀 수 있는 토픽이 없습니다');
+    final on = xs.any((x) => anyOff(x.$4));
+    _cmdResult(s.t.batch([
+      for (final (id, n, sp, d) in xs)
+        if (joinTitle(sp.visible, writeDeco(sp.raw, next(d, on))) case final t when t != n.title) () => cmd.rename(s, id, t),
+    ]));
+  }
+
+  /// 여러 선택 접기·펼치기: 하위가 있는 토픽 중 하나라도 펼쳐져 있으면 모두 접고, 모두 접혀 있으면 모두 편다
+  @override
+  void foldMulti() {
+    final s = this.s;
+    if (s == null || _decoBlocked) return;
+    final ids = [for (final id in multiIds) if (s.nodeOf(id) case final n? when n.children.isNotEmpty) id];
+    if (ids.isEmpty) return toast('고른 토픽에 접을 하위가 없습니다');
+    final fold = ids.any((id) => !s.isFolded(s.nodeOf(id)!));
+    for (final id in ids) {
+      if (s.isFolded(s.nodeOf(id)!) != fold) s.toggleFold(id);
+    }
+    sync(true, true);
+  }
+
   // ---------- 우클릭 메뉴 ----------
   /// 노드면 그 노드를 고른 뒤 노드 메뉴, 빈 곳이면 맵 메뉴. 고른 동작은 키·터치 도구줄과 같은 경로
   @override
@@ -1103,12 +1256,45 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (!decoRelease()) return;
     flushOutline(); // 아웃라인 타이핑 직후: 미뤄 둔 커서→선택 동기를 지금(메뉴가 포커스를 가져갈 때 뒤늦게 선택을 바꾸지 않게)
     final id = p.nodeId;
+    // 관계선 위(토픽 밖): 그 관계선을 고르고 관계선 메뉴
+    final relId = id == null && s is WhSession ? view.relationAt(p.position) : null;
+    if (relId != null) {
+      selectRelation(relId);
+      if (relationSelected != relId) return;
+      final bent = view.relationBendOf(relId) != Offset.zero;
+      final pick = await _modal<String>(
+          ContextMenu(at: global, items: [
+            ('rel-edit', '이름 고치기', 'Enter'),
+            if (bent) ('rel-reset', '모양 되돌리기', ''),
+            null,
+            ('rel-delete', '삭제', '⌫'),
+          ]),
+          dim: false,
+          fallback: focusMap);
+      if (s != this.s || relationSelected != relId) return;
+      focusMap();
+      if (pick != null) keyTip(pick == 'rel-delete' ? '관계선 삭제' : '관계선 이름 고치기', switch (pick) { 'rel-delete' => '⌫', 'rel-edit' => 'Enter', _ => '' });
+      switch (pick) {
+        case 'rel-edit':
+          editRelation(relId);
+        case 'rel-reset':
+          relationBend(relId, Offset.zero);
+        case 'rel-delete':
+          deleteRelation(relId);
+      }
+      return;
+    }
     // 상자 선택 안의 노드: 선택한 노드 모두에 대한 메뉴
     if (id != null && multiCount > 1 && inMulti(id)) {
       final n = multiCount;
       final targets = {...multiIds}; // 메뉴를 연 때의 대상(닫은 뒤 다시 확인)
       final pick = await _modal<String>(
           ContextMenu(at: global, items: [
+            ('fold-multi', '모두 접기 · 펼치기', keyLabel('⌥.')),
+            if (s is WhSession) ('check-multi', '모두 할 일 바꾸기', keyLabel('⇧⌘X')),
+            ('boundary-multi', '모두 경계 켜기 · 끄기', keyLabel('⇧⌘B')),
+            ('deco', '꾸밈 패널 — 고른 토픽 모두에', keyLabel('⇧⌘K')),
+            null,
             ('delete-multi', '선택한 노드 $n개 삭제', '⌫'),
             if (view.freeActive) ('tidy-multi', '선택한 가지 정렬', keyLabel('⌥⌘0')),
             ('clear-multi', '선택 해제', 'Esc'),
@@ -1117,8 +1303,21 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
           fallback: focusMap);
       if (s != this.s) return;
       focusMap();
-      if (pick == 'delete-multi') deleteMulti();
+      if (pick == 'delete-multi') {
+        keyTip('선택한 노드 삭제', '⌫');
+        deleteMulti();
+      }
       if (pick == 'clear-multi') clearMulti();
+      switch (pick) {
+        case 'fold-multi':
+          foldMulti();
+        case 'check-multi':
+          toggleCheck();
+        case 'boundary-multi':
+          toggleBoundary();
+        case 'deco':
+          if (!decoOpen) toggleDeco();
+      }
       if (pick == 'tidy-multi') tidyIds({for (final x in targets) if (s.nodeOf(x) != null) x});
       return;
     }
@@ -1150,12 +1349,16 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         if (wh && view.isFloatRoot(id)) ('attach', '맵에 붙이기', '토픽에 끌기'),
         if (n.children.isNotEmpty && n.parent != null) ('fold', s.folded.contains(s.selection) ? '펼치기' : '접기', k('⌥.')),
         null,
+        if (wh && n.parent != null) ('pick-siblings', '형제 모두 선택', k('⌥⌘A')),
+        if (wh && n.children.isNotEmpty) ('pick-children', '자식 모두 선택', k('⇧⌥⌘A')),
+        if (wh) ...[('pick-all', '전체 선택', k('⌘A')), null],
         ('copy', '복사', k('⌘C')),
         if (n.parent != null) ('cut', '잘라내기', k('⌘X')),
         if (!router.browserPaste) ('paste', '붙여넣기', k('⌘V')), // 웹은 브라우저 붙여넣기 동작 안에서만 클립보드를 준다 — ⌘V로
         if (n.parent != null) ...[null, ('delete', '삭제', '⌫')],
       ] else ...[
         if (wh) ('float', '여기에 떠 있는 토픽…', '더블클릭'),
+        if (wh) ('pick-all', '전체 선택', k('⌘A')),
         ('fit', '전체 맞춤', k('⌘0')),
         if (wh && view.freeActive) ('tidy-all', '전체 정렬', k('⌥⌘0')),
         ('layout', '레이아웃 전환', k('⇧⌘L')),
@@ -1164,6 +1367,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     ];
     final pick = await _modal<String>(ContextMenu(at: global, items: items), dim: false, fallback: focusMap);
     if (pick == null || s != this.s) return;
+    _menuTip(items, pick);
     // 메뉴 동작은 맵 선택 상태 경로(클립보드 등은 맵 포커스를 본다). 포커스는 마이크로태스크에서 적용되므로 기다렸다가 다시 확인
     focusMap();
     await Future<void>.delayed(Duration.zero);
@@ -1217,6 +1421,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         toggleLayout();
       case 'outline':
         toggleOutline();
+      case 'pick-all':
+        selectScope(PickScope.all);
+      case 'pick-siblings':
+        selectScope(PickScope.siblings);
+      case 'pick-children':
+        selectScope(PickScope.children);
     }
   }
 
@@ -1295,6 +1505,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void _leaveMapSel() {
     if (!_mapSel) return;
     _mapSel = false;
+    _relSel = null;
+    view.setRelationSelected(null);
     view.hideSelection(false);
     _layoutSide(); // 꾸밈 패널이 토픽 꾸밈으로
   }
@@ -1370,6 +1582,38 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   @override
+  void selectScope(PickScope k) {
+    final s = this.s;
+    if (s == null) return;
+    if (s is! WhSession) return toast('여러 토픽 선택은 .whmind 맵에서만 됩니다.');
+    if (!marqueeAllowed()) return;
+    final cur = s.nodeOf(s.selection);
+    if (cur == null) return;
+    final all = <MNode>[];
+    void walk(MNode n) {
+      if (n.parent != null) all.add(n);
+      n.children.forEach(walk);
+    }
+
+    if (k == PickScope.all) walk(s.tree);
+    final nodes = switch (k) {
+      PickScope.all => all,
+      PickScope.siblings => cur.parent?.children ?? const <MNode>[],
+      PickScope.children => cur.children,
+    };
+    // 접혀 숨은 토픽은 빼고(상자 선택과 같다 — 접힌 토픽은 하위째 따라간다)
+    final ids = {for (final n in nodes) if (s.idOf(n) case final id? when view.has(id)) id};
+    if (ids.isEmpty) {
+      return toast(switch (k) {
+        PickScope.all => '고를 토픽이 없습니다.',
+        PickScope.siblings => '루트에는 형제가 없습니다.',
+        PickScope.children => cur.children.isEmpty ? '자식 토픽이 없습니다.' : '자식이 접혀 있습니다. 펼친 뒤 고르세요.',
+      });
+    }
+    marquee(ids, add: false, done: true); // 상자 선택이 끝난 것과 같은 길(맵 선택 풀기·꾸밈 초안 반영·첫 토픽에 키보드)
+  }
+
+  @override
   void toggleMulti(String id) {
     final s = this.s;
     if (s == null || s.nodeOf(id)?.parent == null) return; // 루트는 여러 노드 선택에 넣지 않는다
@@ -1420,6 +1664,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void toggleCheck([String? id]) {
     final s = this.s;
     if (s == null || _decoBlocked) return;
+    // 여러 토픽 선택(키·메뉴): 지금 토픽의 다음 상태를 고른 토픽 모두에(실행 취소 한 단계)
+    if (id == null && multiActive && s is WhSession) {
+      final next = switch (s.selectedNode.checked) { null => false, false => true, true => null };
+      _cmdResult(s.t.batch([for (final x in multiIds) if (!(s.nodeOf(x)?.virtual ?? true)) () => s.t.setChecked(x, next)]));
+      return;
+    }
     final n = s.nodeOf(id ?? s.selection);
     if (n == null || n.virtual) return;
     setCheck(id ?? s.selection, id != null ? !(n.checked ?? false) : switch (n.checked) { null => false, false => true, true => null });
@@ -1510,9 +1760,85 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (s is! WhSession || s.nodeOf(from) == null) return;
     final to = s.selection;
     if (to == from) return toast('같은 노드끼리는 이을 수 없습니다 — 다른 노드를 고르세요');
-    final label = await askText('관계선 이름', '「${_titleOf(s, from)}」 → 「${_titleOf(s, to)}」. 비워 두면 이름 없이 잇습니다.', '', '잇기');
-    if (label == null || s != this.s) return;
-    _cmdResult(s.t.addRelationship(from, to, label));
+    // 이름은 묻지 않는다 — 선을 더블클릭하면 그 자리에서 붙인다. 이미 이어졌으면 그대로(이름을 지우지 않게)
+    if (s.relations().any((r) => r.from == from && r.to == to)) return toast('이미 이어진 관계선입니다. 선을 더블클릭하면 이름을 바꿉니다.');
+    final r = s.t.addRelationship(from, to);
+    _cmdResult(r);
+    if (r is cmd.CmdOk) toast('관계선을 이었습니다. 선을 더블클릭하면 이름을 붙입니다.');
+  }
+
+  // ---------- 관계선 선택: 맵 선택 + 고른 관계선. 토픽처럼 ⌫·Enter·⌘C·⌘X, 아무 키는 직전 토픽으로 ----------
+  String? _relSel;
+
+  /// 고른 관계선(맵 선택일 때만, 실행 취소 등으로 사라졌으면 null)
+  @override
+  String? get relationSelected {
+    final s = this.s, id = _relSel;
+    if (!_mapSel || id == null || s is! WhSession || !s.relations().any((r) => r.id == id)) return null;
+    return id;
+  }
+
+  /// 관계선 고르기(null = 맵 선택은 두고 관계선만 놓기)
+  @override
+  void selectRelation(String? id) {
+    final s = this.s;
+    if (id == null) {
+      if (_relSel == null) return;
+      _relSel = null;
+      view.setRelationSelected(null);
+      return chrome();
+    }
+    if (s is! WhSession || !s.relations().any((r) => r.id == id)) return;
+    if (!_mapSel) selectMap();
+    if (!_mapSel) return; // 편집·조합·잇기 중
+    _relSel = id;
+    view.setRelationSelected(id);
+    focusMap();
+    chrome();
+  }
+
+  @override
+  void deleteRelation(String id) {
+    final s = this.s;
+    if (s is! WhSession || !relationAllowed()) return;
+    _cmdResult(s.t.removeRelationship(id));
+    selectRelation(null);
+  }
+
+  @override
+  bool relationAllowed() => s is WhSession && !locked && !modalOpen() && !busy() && !edit.editing && relFrom == null && relEditing == null;
+
+  @override
+  void relationBend(String id, Offset bend) {
+    final s = this.s;
+    if (s is! WhSession || !relationAllowed()) return;
+    _cmdResult(s.setRelationBend(id, bend));
+    selectRelation(id); // 고르지 않은 선을 끌어 옮겨도 그 선을 고른다
+  }
+
+  /// 이름을 고치는 중인 관계선(그 자리 입력란 — app.dart)
+  String? relEditing;
+
+  @override
+  void editRelation(String id) {
+    final s = this.s;
+    if (s is! WhSession || locked || modalOpen() || busy() || edit.editing || relFrom != null) return;
+    if (!s.relations().any((r) => r.id == id)) return;
+    relEditing = id;
+    _notify();
+  }
+
+  /// 입력란 끝: text = 새 이름(비우면 이름 없음), null = 그만두기. 이름 바꾸기 한 번 = 실행 취소 한 단계
+  // shortcut: 쓰는 중인 이름은 백업에 넣지 않는다 — 탭이 닫히면 그 글자만 잃는다(선은 남음). 잃으면 안 되는 글이 되면 drafts()에
+  void finishRelationEdit(String? text) {
+    final id = relEditing;
+    if (id == null) return;
+    relEditing = null;
+    final s = this.s;
+    final r = s is WhSession ? s.relations().where((x) => x.id == id).firstOrNull : null;
+    if (text != null && r != null && (r.label ?? '') != text.trim()) _cmdResult((s as WhSession).t.addRelationship(r.from, r.to, text));
+    _notify();
+    focusMap();
   }
 
   // ---------- 떠 있는 토픽 ----------
@@ -1895,6 +2221,37 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     _notify();
   }
 
+  /// 단축키 안내(마우스로 실행한 기능에 단축키가 있으면 오른쪽 아래에 잠깐): (기능 이름, 단축키 표기). 터치 기기는 띄우지 않는다
+  ({String what, String key})? keyTipMsg;
+  Timer? _keyTipTimer;
+  final _keyTipCount = <String, int>{};
+  static final _hangul = RegExp('[가-힣]');
+
+  /// [key]는 표기 그대로(⌘L 또는 keyLabel을 거친 Ctrl+L). 키가 아닌 안내(「더블클릭」·「빈 곳에 끌기」)·빈 값은 띄우지 않는다.
+  /// 같은 단축키는 한 세션에 두 번까지(익힌 사람을 귀찮게 하지 않게)
+  @override
+  void keyTip(String what, String key) {
+    if (touch || key.trim().isEmpty || _hangul.hasMatch(key)) return;
+    final label = keyLabel(key);
+    final n = _keyTipCount[label] ?? 0;
+    if (n >= 2) return;
+    _keyTipCount[label] = n + 1;
+    keyTipMsg = (what: what.replaceAll('…', ''), key: label); // 메뉴 이름의 「…」(창이 뜬다는 표시)은 안내에서 뺀다
+    _keyTipTimer?.cancel();
+    _keyTipTimer = Timer(const Duration(seconds: 3), () {
+      keyTipMsg = null;
+      _notify();
+    });
+    _notify();
+  }
+
+  /// 메뉴에서 고른 항목의 단축키 안내(항목 표의 셋째 칸)
+  void _menuTip(List<MenuEntry> items, String pick) {
+    for (final e in items) {
+      if (e != null && e.$1 == pick) return keyTip(e.$2, e.$3);
+    }
+  }
+
   @override
   void toast(String m) {
     toastMsg = m;
@@ -1978,7 +2335,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
             : menuFocus.hasFocus
                 ? HintKey.menu
                 : _mapSel
-                ? HintKey.map
+                ? (relationSelected != null ? HintKey.relsel : HintKey.map)
                 : null;
     final range = (s.rangeNodes()?.length ?? 0) > 1;
     final HintKey key = panel ??

@@ -593,4 +593,46 @@ void main() {
     s.redo();
     expect(nodeOffset(s.nodeOf('a')!), isNull);
   });
+
+  test('batch: 여러 명령 = 실행 취소 한 단계, 하나라도 실패하면 모두 되돌리고 그 실패, 바뀐 게 없으면 이력 없음', () {
+    final s = make();
+    final a = idOfTitle(s, 'a'), b = idOfTitle(s, 'b');
+    expect(s.batch([() => s.setChecked(a, false), () => s.setChecked(b, false)]).ok, true);
+    expect([s.nodeOf(a)!.checked, s.nodeOf(b)!.checked], [false, false]);
+    expect(s.undo(), true);
+    expect([s.nodeOf(a)!.checked, s.nodeOf(b)!.checked], [null, null]); // 한 번에
+    expect(s.redo(), true);
+    expect([s.nodeOf(a)!.checked, s.nodeOf(b)!.checked], [false, false]);
+    s.undo();
+    final r = s.batch([() => s.setChecked(a, true), () => s.setSchedule(b, '2026-12-31', '2026-12-01')]);
+    expect(r, isA<CmdFail>());
+    expect(s.nodeOf(a)!.checked, null); // 앞 명령도 되돌림
+    expect(s.canRedo, true); // 실패한 batch는 이력을 바꾸지 않는다(앞의 다시 실행도 그대로)
+    final r2 = s.batch([() => s.setChecked(a, null)]);
+    expect([r2.ok, (r2 as CmdOk).changed], [true, false]);
+    expect(checkInvariants(s.doc), isNull);
+  });
+
+  test('일정(날짜만): 시작·종료 하나만도, 거꾸로·없는 날짜는 거부, 다른 스타일 보존, 지우면 style도 비움, 실행 취소, JSON 왕복', () {
+    final s = make();
+    final a = idOfTitle(s, 'a'), b = idOfTitle(s, 'b');
+    expect(s.setSchedule(a, '2026-12-20', '2026-12-31').ok, true);
+    expect(scheduleOf(s.nodeOf(a)!), (start: '2026-12-20', end: '2026-12-31'));
+    expect(s.setSchedule(b, null, '2027-01-05').ok, true); // 마감만
+    expect(scheduleOf(s.nodeOf(b)!), (start: null, end: '2027-01-05'));
+    expect(s.setSchedule(a, '2026-12-31', '2026-12-20'), isA<CmdFail>());
+    expect(s.setSchedule(a, '2026-02-30', null), isA<CmdFail>());
+    expect(s.setSchedule(a, '26-12-01', null), isA<CmdFail>());
+    s.nodeOf(a)!.style = {...?s.nodeOf(a)!.style, 'fill': 'red'};
+    expect(s.setSchedule(a, null, null).ok, true);
+    expect(s.nodeOf(a)!.style, {'fill': 'red'});
+    expect(s.setSchedule(b, null, null).ok, true);
+    expect(s.nodeOf(b)!.style, isNull);
+    s.undo();
+    expect(scheduleOf(s.nodeOf(b)!)?.end, '2027-01-05');
+    final back = cloneDoc(s.doc); // encodeContent → decodeContent
+    expect(scheduleOf(back.nodes.firstWhere((x) => x.id == b))?.end, '2027-01-05');
+    expect(checkInvariants(s.doc), isNull);
+    expect(scheduleOf(TNode(title: 'x', style: {'schedule': {'start': 'bad'}})), isNull); // 손상 값은 없는 것으로(보존만)
+  });
 }

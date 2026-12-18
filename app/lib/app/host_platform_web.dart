@@ -8,6 +8,7 @@ import 'host_platform.dart';
 HostPlatform createHostPlatform() => _WebHostPlatform();
 
 const _key = 'woohey-mindmap:hint';
+const _keysKey = 'woohey-mindmap:keys';
 
 class _WebHostPlatform implements HostPlatform {
   @override
@@ -24,6 +25,24 @@ class _WebHostPlatform implements HostPlatform {
   Future<void> saveHint(bool on) async {
     try {
       web.window.localStorage.setItem(_key, on ? 'on' : 'off');
+    } catch (_) {
+      // 저장 못 해도 이번 화면에는 반영
+    }
+  }
+
+  @override
+  Future<String?> loadKeys() async {
+    try {
+      return web.window.localStorage.getItem(_keysKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveKeys(String json) async {
+    try {
+      web.window.localStorage.setItem(_keysKey, json);
     } catch (_) {
       // 저장 못 해도 이번 화면에는 반영
     }

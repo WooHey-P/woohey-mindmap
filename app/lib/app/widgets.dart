@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-enum BtnStyle { normal, primary, danger, ghost }
+/// flat = 상단 바 도구 버튼(테두리 없음, 올리면 옅은 바탕, 켜짐은 강조색 바탕)
+enum BtnStyle { normal, primary, danger, ghost, flat }
 
 /// 버튼처럼 눌리는 위젯의 Enter·Space. 웹 기본 단축키는 Enter를 ButtonActivateIntent로 보내므로(Space만 ActivateIntent) 둘 다 받는다
 Map<Type, Action<Intent>> activateActions(VoidCallback? onPressed) => {
@@ -19,6 +20,7 @@ class AppButton extends StatefulWidget {
   final bool icon; // 30×30 정사각
   final bool? pressed; // aria-pressed
   final String? semanticsLabel; // aria-label(없으면 글자)
+  final String? tooltip; // 올리면 보이는 설명(단축키 등)
   final FocusNode? focusNode;
   final bool autofocus;
   final double height;
@@ -32,6 +34,7 @@ class AppButton extends StatefulWidget {
     this.icon = false,
     this.pressed,
     this.semanticsLabel,
+    this.tooltip,
     this.focusNode,
     this.autofocus = false,
     this.height = 30,
@@ -55,13 +58,14 @@ class _AppButtonState extends State<AppButton> {
       BtnStyle.primary => (c.accent, c.accentText, c.accent),
       BtnStyle.danger => (c.surface, c.danger, c.danger),
       BtnStyle.ghost => (Colors.transparent, c.text, _hover ? c.controlLine : Colors.transparent),
+      BtnStyle.flat => w.pressed == true ? (c.accentWeak, c.accent, Colors.transparent) : (_hover ? c.surface2 : Colors.transparent, c.text, Colors.transparent),
       BtnStyle.normal => w.pressed == true ? (c.accentWeak, c.text, c.accent) : (c.surface, c.text, c.controlLine),
     };
     final box = Container(
       height: w.style == BtnStyle.ghost && w.height == 30 ? 26 : w.height,
       width: w.icon ? w.height : null,
       padding: w.icon ? EdgeInsets.zero : w.padding,
-      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(6)),
+      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(w.style == BtnStyle.flat ? 8 : 6)),
       child: Center(
         widthFactor: 1,
         child: DefaultTextStyle.merge(
@@ -84,6 +88,7 @@ class _AppButtonState extends State<AppButton> {
           ),
         ),
     ]);
+    final tip = w.tooltip;
     return Semantics(
       button: true,
       enabled: w.onPressed != null,
@@ -99,7 +104,7 @@ class _AppButtonState extends State<AppButton> {
         onShowFocusHighlight: (v) => setState(() => _ring = v),
         onShowHoverHighlight: (v) => setState(() => _hover = v),
         actions: activateActions(w.onPressed),
-        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: w.onPressed, child: ringed),
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: w.onPressed, child: tip == null ? ringed : Tooltip(message: tip, excludeFromSemantics: true, child: ringed)),
       ),
     );
   }
@@ -116,14 +121,9 @@ class Kbd extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(4),
-        border: Border(
-          left: BorderSide(color: c.controlLine),
-          top: BorderSide(color: c.controlLine),
-          right: BorderSide(color: c.controlLine),
-          bottom: BorderSide(color: c.controlLine, width: 2),
-        ),
+        color: c.surface2,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: c.controlLine.withValues(alpha: 0.6)),
       ),
       child: Text(text, style: TextStyle(fontFamily: monoFamily, fontFamilyFallback: monoFallback, fontSize: 11, color: c.text, height: 1.3)),
     );

@@ -1,10 +1,13 @@
 // 대화상자. 버튼 규칙(macOS): 왼쪽부터 취소 — 대안 — 기본(오른쪽·파란색·시작 포커스).
 // 데이터를 잃는 확인은 취소(시작 포커스) — 위험(빨간 테두리). Esc = 취소(null). 바깥 클릭으로는 닫히지 않는다(네이티브 <dialog>와 같게).
 // 닫은 뒤 포커스 복원(열기 직전 요소, 없으면 fallback)은 여는 쪽(AppController._modal)이 한다.
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../file/flow.dart' show Btn, BtnKind;
+import '../input/keymap.dart';
 import '../input/router.dart' show appleKeys;
 import '../ui/help_table.dart';
 import 'theme.dart';
@@ -13,10 +16,11 @@ import 'widgets.dart';
 /// 대화상자 틀: 제목·본문을 의미 구조로 잇고(Semantics), Esc면 null로 닫는다
 class _Frame extends StatelessWidget {
   final double maxWidth;
+  final double maxHeight;
   final Widget child;
   final bool Function()? escBlocked; // 한글 조합 중 Esc는 조합 취소(입력기 몫)
   final KeyEventResult Function(KeyEvent e)? onKey;
-  const _Frame({required this.child, this.maxWidth = 460, this.escBlocked, this.onKey});
+  const _Frame({required this.child, this.maxWidth = 460, this.maxHeight = double.infinity, this.escBlocked, this.onKey});
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +41,7 @@ class _Frame extends StatelessWidget {
       },
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: (size.width - 32).clamp(0, maxWidth), maxHeight: size.height - 48),
+          constraints: BoxConstraints(maxWidth: (size.width - 32).clamp(0, maxWidth), maxHeight: math.min(size.height - 48, maxHeight)),
           child: Material(
             color: c.surface,
             elevation: 0,
@@ -194,9 +198,30 @@ class _AskTextDialogState extends State<AskTextDialog> {
   }
 }
 
-final _keyPart = RegExp(r'^[⌘⌥⇧←↑↓→⌫]|^(Tab|Enter|Esc|Space|Delete|F\d|Ctrl|Alt|Shift)');
+/// 도움말 찾기의 영어 낱말(한글 낱말이 든 줄을 이 낱말로도 찾는다)
+const _english = [
+  ('접기', 'fold collapse'), ('펼치기', 'unfold expand'), ('실행 취소', 'undo'), ('다시 실행', 'redo'), ('되돌리기', 'undo revert reset'),
+  ('저장', 'save'), ('열기', 'open'), ('도움말', 'help shortcut keyboard'), ('단축키', 'shortcut hotkey keybinding'),
+  ('자식', 'child subtopic'), ('형제', 'sibling'), ('부모', 'parent'), ('루트', 'root'), ('토픽', 'topic node'), ('노드', 'node topic'),
+  ('추가', 'add new insert create'), ('삽입', 'insert'), ('삭제', 'delete remove'), ('지우기', 'delete remove clear'),
+  ('복사', 'copy'), ('잘라내기', 'cut'), ('붙여넣기', 'paste'), ('선택', 'select selection'), ('고르기', 'select pick'), ('전체', 'all'),
+  ('이동', 'move navigate'), ('옮기기', 'move drag'), ('순서', 'order reorder'), ('들여쓰기', 'indent'), ('내어쓰기', 'outdent'),
+  ('제목', 'title rename edit'), ('고치기', 'edit rename'), ('쓰기', 'write type edit'), ('확정', 'commit confirm'), ('취소', 'cancel'),
+  ('줄바꿈', 'newline line break'), ('메모', 'note memo'), ('꾸밈', 'style format decorate'), ('색', 'color'), ('경계', 'boundary'),
+  ('할 일', 'todo task checkbox'), ('완료', 'done complete'), ('관계선', 'relationship relation link connect'), ('잇기', 'connect link'),
+  ('형광펜', 'highlight'), ('그림', 'image picture'), ('일정', 'schedule date gantt calendar'), ('레이아웃', 'layout structure'),
+  ('구조', 'structure layout'), ('정렬', 'tidy align arrange'), ('자유 배치', 'free layout position'), ('떠 있는', 'floating'),
+  ('확대', 'zoom in'), ('축소', 'zoom out'), ('맞춤', 'fit zoom'), ('화면', 'view screen'), ('아웃라인', 'outline'),
+  ('메뉴', 'menu context'), ('클릭', 'click'), ('끌기', 'drag'), ('휠', 'wheel scroll'), ('핀치', 'pinch'), ('상단 바', 'toolbar'),
+  ('힌트', 'hint'), ('한글', 'korean ime'), ('파일', 'file'), ('내보내기', 'export'), ('가져오기', 'import'),
+];
 
-/// 단축키 도움말: 표는 라우터의 실제 배정(helpTable). Esc·⌘/·닫기로 닫는다. 하단 힌트 바 켜기·끄기 설정
+final _keyPart = RegExp(r'^[⌘⌥⇧←↑↓→⌫]|^(Tab|Enter|Esc|Space|Delete|F\d|Ctrl|Alt|Shift)');
+// 수정 키 + 마우스 동작(⌘클릭 · ⌥+끌기 · Ctrl+휠): 키는 자판 모양, 동작은 글로
+final _mixed = RegExp(r'^((?:[⌘⌥⇧]|Ctrl\+|Alt\+|Shift\+)+)\+?([가-힣].*)$');
+
+/// 단축키 도움말: 찾기(글자 · 키를 직접 눌러서) · 묶음 고르기 · 바꿀 수 있는 키는 ✎로 내 키로(keymap, 기기에 저장).
+/// 표는 라우터의 실제 배정(helpTable). Esc·도움말 키·닫기로 닫는다. 하단 힌트 바 켜기·끄기 설정
 class HelpDialog extends StatefulWidget {
   final bool? hintPref; // 고른 적 없으면 null — 표시는 화면(휴대폰이면 끔)을 따라간다
   final void Function(bool on) onHint;
@@ -210,110 +235,695 @@ class HelpDialog extends StatefulWidget {
 class _HelpDialogState extends State<HelpDialog> {
   late bool? _pref = widget.hintPref;
   final _scroll = ScrollController();
+  final _q = TextEditingController(); // 글자로 찾기
+  final _searchFocus = FocusNode(debugLabel: 'help-search');
+  final _recFocus = FocusNode(debugLabel: 'help-record', skipTraversal: true);
+  String? _group; // 고른 묶음(null = 전체)
+  bool _hunt = false; // 키를 눌러 찾는 중
+  String? _huntKey; // 눌러서 찾는 키(기호 표기)
+  Cmd? _editing; // 키를 바꾸는 중인 명령
+  String? _err; // 바꾸려던 키를 쓸 수 없는 까닭
+  String? _notice; // 방금 바꾼 결과
+
+  @override
+  void initState() {
+    super.initState();
+    keymap.addListener(_changed);
+  }
+
+  void _changed() => setState(() {});
 
   @override
   void dispose() {
+    keymap.removeListener(_changed);
     _scroll.dispose();
+    _q.dispose();
+    _searchFocus.dispose();
+    _recFocus.dispose();
     super.dispose();
   }
 
-  Widget _keys(BuildContext context, String keys) {
-    final c = AppColors.of(context);
-    final parts = keys.split(' · ');
-    return Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-      for (final p in parts) _keyPart.hasMatch(p) ? Kbd(p) : Text(p, style: TextStyle(fontSize: 13, color: c.muted)),
-    ]);
+  bool get _composing => _q.value.composing.isValid && !_q.value.composing.isCollapsed;
+  bool get _recording => _hunt || _editing != null;
+
+  /// 찾는 말: 묶음 제목·이름·덧붙임·키 어디든(대소문자 무시). cmd·opt·shift 등 영어 이름은 기호로도 찾는다
+  static bool _hit(String q, String title, HelpRow r) {
+    final ko = '$title ${r.what} ${r.detail ?? ''} ${r.keys} ${r.cmd?.title ?? ''}';
+    // 영어 이름으로도(fold · undo · zoom …): 줄에 든 한글 낱말의 영어 낱말을 덧붙여 찾는다
+    final hay = '$ko ${[for (final (k, en) in _english) if (ko.contains(k)) en].join(' ')}'.toLowerCase();
+    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    return words.every(
+      (w) =>
+          hay.contains(w) ||
+          hay.contains(switch (w) {
+            'cmd' || 'command' => '⌘',
+            'opt' || 'option' => '⌥',
+            'shift' => '⇧',
+            'del' || 'backspace' => '⌫',
+            'up' => '↑',
+            'down' => '↓',
+            'left' => '←',
+            'right' => '→',
+            _ => w,
+          }),
+    );
   }
 
-  Widget _row(BuildContext context, Widget what, Widget right) {
+  void _stopRecording() {
+    setState(() {
+      _hunt = false;
+      _editing = null;
+    });
+    if (!phoneLayout(context, touch: widget.touch)) _searchFocus.requestFocus();
+  }
+
+  void _startEdit(Cmd c) {
+    setState(() {
+      _editing = c;
+      _hunt = false;
+      _err = null;
+      _notice = null;
+    });
+    _recFocus.requestFocus();
+  }
+
+  void _startHunt() {
+    setState(() {
+      _hunt = true;
+      _editing = null;
+      _notice = null;
+    });
+    _recFocus.requestFocus();
+  }
+
+  /// 키 받기(바꾸기·눌러서 찾기): 수정 키만 누른 동안은 기다리고, Esc는 그만
+  KeyEventResult _onRecKey(FocusNode node, KeyEvent e) {
+    if (!_recording || !node.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (e is KeyUpEvent) return KeyEventResult.handled;
+    final kb = HardwareKeyboard.instance;
+    final mods = kb.isShiftPressed || kb.isAltPressed || kb.isMetaPressed || kb.isControlPressed;
+    if (e.logicalKey == LogicalKeyboardKey.escape && !mods) {
+      _stopRecording();
+      return KeyEventResult.handled;
+    }
+    final modifierKeys = {
+      LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight, //
+      LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight,
+    };
+    if (modifierKeys.contains(e.logicalKey) || e is KeyRepeatEvent) return KeyEventResult.handled;
+    final apple = appleKeys();
+    final label = Keymap.labelOf(e, apple: apple);
+    if (_hunt) {
+      setState(() => _huntKey = label ?? '');
+      _stopRecording();
+      return KeyEventResult.handled;
+    }
+    final c = _editing!;
+    final problem = label == null ? '이 키는 단축키로 쓸 수 없습니다' : Keymap.problem(label);
+    if (problem != null) {
+      setState(() => _err = platformKeys(problem, apple: apple));
+      return KeyEventResult.handled;
+    }
+    final other = keymap.assign(c, label!);
+    final now = platformKeys(label, apple: apple);
+    _notice = other == null ? '「${c.title}」 키를 $now(으)로 바꿨습니다' : '「${c.title}」 = $now · 이 키를 쓰던 「${other.title}」은 ${platformKeys(keymap.of(other), apple: apple)}(으)로 맞바꿨습니다';
+    _stopRecording();
+    return KeyEventResult.handled;
+  }
+
+  Widget _cap(BuildContext context, String t, {bool on = false}) {
     final c = AppColors.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-      // 키 열은 행 폭의 60%까지만: 넘으면 Wrap이 줄을 바꾼다(제한이 없으면 한 줄로 넘친다)
-      child: LayoutBuilder(
-        builder: (context, box) => Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-          Expanded(child: what),
-          const SizedBox(width: 12),
-          ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.6), child: right),
-        ]),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: on ? c.accentWeak : c.surface2,
+        borderRadius: BorderRadius.circular(5),
+        border: Border(
+          top: BorderSide(color: on ? c.accent : c.controlLine),
+          left: BorderSide(color: on ? c.accent : c.controlLine),
+          right: BorderSide(color: on ? c.accent : c.controlLine),
+          bottom: BorderSide(color: on ? c.accent : c.controlLine, width: 2), // 자판 모양
+        ),
+      ),
+      child: Text(
+        t,
+        style: TextStyle(fontFamily: monoFamily, fontFamilyFallback: monoFallback, fontSize: 12, color: on ? c.accent : c.text, height: 1.35),
       ),
     );
   }
 
-  Widget _h4(BuildContext context, String t) => Padding(
-        padding: const EdgeInsets.only(top: 10, bottom: 3),
-        child: Semantics(header: true, child: Text(t, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.of(context).muted))),
-      );
+  Widget _keys(BuildContext context, String keys, {bool custom = false}) {
+    final c = AppColors.of(context);
+    if (keys.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final p in keys.split(' · '))
+          if (_mixed.firstMatch(p) case final m?) ...[
+            _cap(context, m[1]!.replaceAll(RegExp(r'\+$'), ''), on: custom),
+            Text(m[2]!, style: TextStyle(fontSize: 12, color: c.muted)),
+          ] else if (_keyPart.hasMatch(p))
+            _cap(context, p, on: custom)
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), color: c.line.withValues(alpha: 0.5)),
+              child: Text(p, style: TextStyle(fontSize: 12, color: c.muted, height: 1.35)),
+            ),
+      ],
+    );
+  }
+
+  Widget _row(BuildContext context, HelpRow r, {required bool first, required bool editable}) {
+    final c = AppColors.of(context);
+    final cmd = r.cmd;
+    final editing = cmd != null && _editing == cmd;
+    final custom = cmd != null && keymap.isCustom(cmd);
+    return Container(
+      key: cmd == null ? null : ValueKey('help-row-${cmd.name}'),
+      padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
+      decoration: BoxDecoration(
+        color: editing ? c.accentWeak.withValues(alpha: 0.5) : null,
+        border: first ? null : Border(top: BorderSide(color: c.line)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  r.what,
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.35),
+                ),
+                if (r.detail != null) Text(r.detail!, style: TextStyle(fontSize: 12, color: c.muted, height: 1.4)),
+                if (editing && _err != null)
+                  Text(
+                    _err!,
+                    key: const ValueKey('help-key-error'),
+                    style: TextStyle(fontSize: 12, color: c.danger, height: 1.4),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 250),
+            child: editing
+                ? Container(
+                    key: const ValueKey('help-recording'),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: c.accent, width: 1.5),
+                    ),
+                    child: Text('새 키를 누르세요 · Esc 취소', style: TextStyle(fontSize: 12, color: c.accent)),
+                  )
+                : _keys(context, r.keys, custom: custom),
+          ),
+          if (editable)
+            SizedBox(
+              width: 64,
+              child: cmd == null
+                  ? null
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (custom)
+                          AppButton(
+                            key: ValueKey('help-reset-${cmd.name}'),
+                            icon: true,
+                            style: BtnStyle.flat,
+                            semanticsLabel: '${cmd.title} 기본 키로',
+                            tooltip: '기본 키(${platformKeys(cmd.def)})로',
+                            onPressed: () {
+                              final other = keymap.reset(cmd);
+                              setState(() => _notice = '「${cmd.title}」 키를 기본값으로 되돌렸습니다${other == null ? '' : ' · 「${other.title}」은 ${platformKeys(keymap.of(other))}'}');
+                            },
+                            child: Icon(Icons.restart_alt, size: 16, color: c.muted),
+                          ),
+                        AppButton(
+                          key: ValueKey('help-edit-${cmd.name}'),
+                          icon: true,
+                          style: BtnStyle.flat,
+                          semanticsLabel: '${cmd.title} 키 바꾸기',
+                          tooltip: '키 바꾸기',
+                          onPressed: () => editing ? _stopRecording() : _startEdit(cmd),
+                          child: Icon(editing ? Icons.close : Icons.edit_outlined, size: 16, color: editing ? c.accent : c.muted),
+                        ),
+                      ],
+                    ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(BuildContext context, String label, bool on, VoidCallback tap, {Key? key}) {
+    final c = AppColors.of(context);
+    return Semantics(
+      button: true,
+      selected: on,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(14),
+        onTap: tap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: on ? c.accent : null,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: on ? c.accent : c.controlLine),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12, color: on ? c.accentText : c.text, fontWeight: on ? FontWeight.w600 : FontWeight.w400),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final apple = appleKeys();
     final phone = phoneLayout(context, touch: widget.touch);
-    final table = helpTable(apple: apple, phone: phone);
+    final editable = !phone; // 화면 자판·터치에는 키 바꾸기·눌러서 찾기를 두지 않는다
+    final q = _q.text.trim();
+    final hunt = _huntKey == null || _huntKey!.isEmpty ? null : platformKeys(_huntKey!, apple: apple);
+    final all = helpTable(apple: apple, phone: phone);
+    final table = [
+      for (final (title, rows) in all)
+        if (_group == null || _group == title)
+          (
+            title,
+            [
+              for (final r in rows)
+                if ((q.isEmpty || _hit(q, title, r)) && (hunt == null || r.keys.split(' · ').contains(hunt))) r,
+            ],
+          ),
+    ].where((g) => g.$2.isNotEmpty).toList();
     final on = _pref ?? !phone; // controller.hintOn과 같은 규칙
-    List<Widget> group((String, List<(String, String)>) g) => [
-          _h4(context, g.$1),
-          for (final (k, what) in g.$2) _row(context, Text(what, style: TextStyle(fontSize: 13, color: c.text)), _keys(context, k)),
-        ];
-    final left = [for (final g in table.take(5)) ...group(g)];
-    final right = [
-      for (final g in table.skip(5)) ...group(g),
-      _h4(context, '설정'),
-      _row(
-        context,
-        Text('하단 힌트 바 (끄면 여기서 다시 켬)', style: TextStyle(fontSize: 13, color: c.text)),
-        AppButton(
-          key: const ValueKey('help-hint'),
-          pressed: on,
-          semanticsLabel: '하단 힌트 바',
-          onPressed: () {
-            setState(() => _pref = !on);
-            widget.onHint(!on);
-          },
-          child: Text(on ? '켜짐' : '꺼짐'),
-        ),
-      ),
-    ];
-    final wide = MediaQuery.sizeOf(context).width > 720;
+    final empty = hunt != null
+        ? '$hunt 키는 아직 아무 기능에도 쓰지 않습니다 — ✎로 원하는 기능에 줄 수 있습니다'
+        : _huntKey == ''
+        ? '이 키는 단축키로 쓸 수 없습니다'
+        : q.isNotEmpty
+        ? '「$q」에 맞는 단축키가 없습니다'
+        : '단축키가 없습니다';
     return _Frame(
-      maxWidth: 840,
+      maxWidth: 720,
+      maxHeight: 860,
+      escBlocked: () => _composing,
       onKey: (e) {
-        final mod = apple ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
-        if (mod && e.logicalKey == LogicalKeyboardKey.slash) {
+        if (_recording) return KeyEventResult.ignored; // 키 받기 Focus가 먼저 받는다
+        // 찾는 말·눌러 찾은 키가 있으면 Esc는 먼저 지운다(한 번 더 누르면 닫기)
+        if (e.logicalKey == LogicalKeyboardKey.escape && !_composing && (_q.text.isNotEmpty || _huntKey != null)) {
+          setState(() {
+            _q.clear();
+            _huntKey = null;
+          });
+          return KeyEventResult.handled;
+        }
+        if (keymap.hits(Cmd.help, e, apple: apple)) {
           Navigator.of(context).pop();
-          return KeyEventResult.handled; // 라우터의 ⌘/(다시 열기)까지 가지 않게
+          return KeyEventResult.handled; // 라우터의 도움말 키(다시 열기)까지 가지 않게
         }
         return KeyEventResult.ignored;
       },
-      child: Semantics(
-        scopesRoute: true,
-        namesRoute: true,
-        label: '단축키',
-        explicitChildNodes: true,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // 닫기는 제목 줄에: 처음 포커스가 표 시작을 가리지 않게
-          Row(children: [
-            Expanded(child: _title(context, '단축키')),
-            AppButton(key: const ValueKey('help-close'), style: BtnStyle.primary, autofocus: true, onPressed: () => Navigator.of(context).pop(), child: const Text('닫기')),
-          ]),
-          const SizedBox(height: 6),
-          _body(context, keyLabel('Esc · ⌘/로 닫기. 대화상자가 열려 있으면 그 대화상자 키만 작동합니다.', apple: apple)),
-          const SizedBox(height: 8),
-          Flexible(
-            child: SingleChildScrollView(
-              controller: _scroll,
-              child: wide
-                  ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: left)),
-                      const SizedBox(width: 28),
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: right)),
-                    ])
-                  : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...left, ...right]),
-            ),
+      child: Focus(
+        focusNode: _recFocus,
+        onKeyEvent: _onRecKey,
+        child: Semantics(
+          scopesRoute: true,
+          namesRoute: true,
+          label: '단축키',
+          explicitChildNodes: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.max, // 높이 고정: 찾거나 묶음을 골라 줄이 줄어도 대화상자가 출렁이지 않게
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 닫기는 제목 줄에: 처음 포커스가 표 시작을 가리지 않게
+              Row(
+                children: [
+                  Expanded(child: _title(context, '단축키')),
+                  AppButton(key: const ValueKey('help-close'), style: BtnStyle.primary, autofocus: phone, onPressed: () => Navigator.of(context).pop(), child: const Text('닫기')),
+                ],
+              ),
+              const SizedBox(height: 4),
+              _body(context, keyLabel(editable ? '찾거나, 키를 직접 눌러 찾거나, ✎로 내 키로 바꿀 수 있습니다. Esc · ⌘/로 닫기.' : 'Esc · ⌘/로 닫기.', apple: apple)),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      label: '단축키 찾기',
+                      textField: true,
+                      child: TextField(
+                        key: const ValueKey('help-search'),
+                        controller: _q,
+                        focusNode: _searchFocus,
+                        autofocus: !phone, // 휴대폰은 화면 키보드가 표를 가리지 않게 닫기 버튼에
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        onChanged: (_) => setState(() {}),
+                        onTapOutside: (_) {}, // 대화상자 안 다른 곳을 눌러도 포커스를 놓지 않는다(놓으면 Esc·⌘/가 대화상자에 오지 않음)
+                        style: TextStyle(fontSize: 14, color: c.text),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: '기능 이름으로 찾기 — 예: 복사, 관계선, cmd shift',
+                          hintStyle: TextStyle(fontSize: 13, color: c.muted),
+                          prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
+                          prefixIconConstraints: const BoxConstraints(minWidth: 34),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: c.controlLine),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: c.focus, width: 2),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (editable) ...[
+                    const SizedBox(width: 8),
+                    AppButton(
+                      key: const ValueKey('help-hunt'),
+                      pressed: _hunt,
+                      tooltip: '누른 키가 어떤 기능인지 찾기',
+                      onPressed: () => _hunt ? _stopRecording() : _startHunt(),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.keyboard_outlined, size: 16, color: _hunt ? c.accent : c.text),
+                          const SizedBox(width: 6),
+                          Text(_hunt ? '키를 누르세요…' : '키로 찾기'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (hunt != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text('누른 키 ', style: TextStyle(fontSize: 12, color: c.muted)),
+                    _cap(context, hunt, on: true),
+                    const SizedBox(width: 6),
+                    AppButton(
+                      key: const ValueKey('help-hunt-clear'),
+                      icon: true,
+                      style: BtnStyle.flat,
+                      semanticsLabel: '누른 키 지우기',
+                      onPressed: () => setState(() => _huntKey = null),
+                      child: Icon(Icons.close, size: 14, color: c.muted),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _chip(context, '전체', _group == null, () => setState(() => _group = null), key: const ValueKey('help-group-all')),
+                  for (final (title, _) in all) _chip(context, title, _group == title, () => setState(() => _group = _group == title ? null : title), key: ValueKey('help-group-$title')),
+                ],
+              ),
+              if (_notice != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  key: const ValueKey('help-notice'),
+                  padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                  decoration: BoxDecoration(color: c.accentWeak, borderRadius: BorderRadius.circular(6)),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle_outline, size: 16, color: c.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(_notice!, style: TextStyle(fontSize: 12.5, color: c.text)),
+                      ),
+                      AppButton(
+                        icon: true,
+                        style: BtnStyle.flat,
+                        semanticsLabel: '알림 닫기',
+                        onPressed: () => setState(() => _notice = null),
+                        child: Icon(Icons.close, size: 14, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (table.isEmpty)
+                        Padding(
+                          key: const ValueKey('help-none'),
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            empty,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 13, color: c.muted),
+                          ),
+                        ),
+                      for (final (title, rows) in table) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12, bottom: 6, left: 2),
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c.muted, letterSpacing: 0.2),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: c.bg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: c.line),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [for (var i = 0; i < rows.length; i++) _row(context, rows[i], first: i == 0, editable: editable)],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Text('하단 힌트 바', style: TextStyle(fontSize: 13, color: c.text)),
+                  const SizedBox(width: 8),
+                  AppButton(
+                    key: const ValueKey('help-hint'),
+                    pressed: on,
+                    semanticsLabel: '하단 힌트 바',
+                    onPressed: () {
+                      setState(() => _pref = !on);
+                      widget.onHint(!on);
+                    },
+                    child: Text(on ? '켜짐' : '꺼짐'),
+                  ),
+                  const Spacer(),
+                  if (keymap.customCount > 0)
+                    AppButton(
+                      key: const ValueKey('help-reset-all'),
+                      style: BtnStyle.flat,
+                      onPressed: () {
+                        keymap.reset();
+                        setState(() => _notice = '모든 키를 기본값으로 되돌렸습니다');
+                      },
+                      child: Text('바꾼 키 ${keymap.customCount}개 · 모두 기본값으로'),
+                    ),
+                ],
+              ),
+            ],
           ),
-        ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// 날짜 고르기(달력 한 달): 날짜를 누르거나 방향키로 옮겨 Enter = 그 날('YYYY-MM-DD'), 「날짜 지우기」 = '', Esc·취소 = null.
+/// 방향키 ←→ 하루 · ↑↓ 한 주 · PageUp·PageDown 한 달. 주는 일요일부터(국내 달력)
+class DatePickDialog extends StatefulWidget {
+  final String title;
+  final DateTime initial;
+  final bool clearable;
+  const DatePickDialog({super.key, required this.title, required this.initial, this.clearable = false});
+
+  @override
+  State<DatePickDialog> createState() => _DatePickDialogState();
+}
+
+class _DatePickDialogState extends State<DatePickDialog> {
+  late DateTime _cur = widget.initial;
+  final _focus = FocusNode(debugLabel: 'date-pick');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _focus.requestFocus() : null);
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  String _iso(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  void _move(int days) => setState(() => _cur = DateTime(_cur.year, _cur.month, _cur.day + days));
+
+  void _month(int k) => setState(() {
+    final last = DateTime(_cur.year, _cur.month + k + 1, 0).day; // 그 달 마지막 날
+    _cur = DateTime(_cur.year, _cur.month + k, _cur.day.clamp(1, last));
+  });
+
+  KeyEventResult _key(KeyEvent e) {
+    final k = e.logicalKey;
+    switch (k) {
+      case LogicalKeyboardKey.arrowLeft:
+        _move(-1);
+      case LogicalKeyboardKey.arrowRight:
+        _move(1);
+      case LogicalKeyboardKey.arrowUp:
+        _move(-7);
+      case LogicalKeyboardKey.arrowDown:
+        _move(7);
+      case LogicalKeyboardKey.pageUp:
+        _month(-1);
+      case LogicalKeyboardKey.pageDown:
+        _month(1);
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
+        Navigator.of(context).pop(_iso(_cur));
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final first = DateTime(_cur.year, _cur.month, 1);
+    final lead = first.weekday % 7; // 일요일 = 0
+    final days = DateTime(_cur.year, _cur.month + 1, 0).day;
+    Widget cell(int day) {
+      final d = DateTime(_cur.year, _cur.month, day);
+      final on = d == _cur, isToday = d == today, sun = d.weekday == DateTime.sunday;
+      return GestureDetector(
+        key: ValueKey('date-${_iso(d)}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(context).pop(_iso(d)),
+        child: Container(
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: on ? c.accent : null,
+            border: isToday && !on ? Border.all(color: c.accent) : null,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            '$day',
+            style: TextStyle(fontSize: 13, color: on ? c.accentText : (sun ? c.danger : c.text), fontWeight: on || isToday ? FontWeight.w700 : null),
+          ),
+        ),
+      );
+    }
+
+    return _Frame(
+      maxWidth: 320,
+      onKey: _key,
+      child: Focus(
+        focusNode: _focus,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _title(context, widget.title),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                AppButton(
+                  key: const ValueKey('date-prev'),
+                  icon: true,
+                  style: BtnStyle.flat,
+                  semanticsLabel: '이전 달',
+                  onPressed: () => _month(-1),
+                  child: const Icon(Icons.chevron_left_rounded, size: 18),
+                ),
+                Expanded(
+                  child: Text(
+                    '${_cur.year}년 ${_cur.month}월',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+                  ),
+                ),
+                AppButton(
+                  key: const ValueKey('date-next'),
+                  icon: true,
+                  style: BtnStyle.flat,
+                  semanticsLabel: '다음 달',
+                  onPressed: () => _month(1),
+                  child: const Icon(Icons.chevron_right_rounded, size: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            GridView.count(
+              crossAxisCount: 7,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              childAspectRatio: 1.25,
+              mainAxisSpacing: 2,
+              crossAxisSpacing: 2,
+              children: [
+                for (final (i, w) in const ['일', '월', '화', '수', '목', '금', '토'].indexed)
+                  Center(
+                    child: Text(w, style: TextStyle(fontSize: 11, color: i == 0 ? c.danger : c.muted)),
+                  ),
+                for (var i = 0; i < lead; i++) const SizedBox.shrink(),
+                for (var d = 1; d <= days; d++) cell(d),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text('←→ 하루 · ↑↓ 한 주 · PageUp·PageDown 한 달 · Enter 고르기', style: TextStyle(fontSize: 11, color: c.faint)),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                AppButton(key: const ValueKey('date-today'), style: BtnStyle.ghost, onPressed: () => Navigator.of(context).pop(_iso(today)), child: const Text('오늘')),
+                if (widget.clearable) ...[
+                  const SizedBox(width: 6),
+                  AppButton(key: const ValueKey('date-clear'), style: BtnStyle.ghost, onPressed: () => Navigator.of(context).pop(''), child: const Text('날짜 지우기')),
+                ],
+                const Spacer(),
+                AppButton(key: const ValueKey('date-cancel'), onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

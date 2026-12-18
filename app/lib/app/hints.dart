@@ -9,7 +9,7 @@ import 'theme.dart';
 import '../ui/fonts.dart';
 import 'widgets.dart';
 
-enum HintKey { select, selectLeft, root, vroot, range, edit, rootfirst, ime, pending, outline, outline2, outlineTree, outlinePhone, relation, deco, multi, map, memo, memo2, menu }
+enum HintKey { relsel, select, selectLeft, root, vroot, range, edit, rootfirst, ime, pending, outline, outline2, outlineTree, outlinePhone, relation, deco, multi, map, memo, memo2, menu }
 
 typedef HintItem = (String kb, String text);
 
@@ -31,7 +31,8 @@ const _hints = <HintKey, (String mode, String cls, List<HintItem> items)>{
   // 휴대폰 전체 화면 아웃라인: 맵이 가려져 있어 Esc·F6 = 닫고 맵으로
   HintKey.outlineTree: ('아웃라인 목록', '', [('↑↓', '이동'), ('Enter', '아래에 새 노드'), ('F2', '제목'), ('Tab', '들여쓰기'), ('⌥↑↓', '옮기기'), ('⌥Enter', '메모'), ('Esc', '맵으로')]),
   HintKey.relation: ('관계선 잇기', '', [('←↑↓→', '이을 노드 고르기'), ('Enter', '잇기'), ('Esc', '그만두기')]),
-  HintKey.multi: ('여러 노드 선택', '', [('⌫', '모두 삭제'), ('끌기', '함께 옮기기'), ('⌘클릭', '넣고 빼기'), ('Esc', '선택 해제')]),
+  HintKey.multi: ('여러 노드 선택', '', [('⌫', '모두 삭제'), ('⌘C·⌘X', '복사·잘라내기'), ('⌥.', '모두 접기'), ('⇧⌘K', '모두 꾸미기'), ('끌기', '함께 옮기기'), ('⌘클릭', '넣고 빼기'), ('Esc', '선택 해제')]),
+  HintKey.relsel: ('관계선 선택', '', [('⌫', '삭제'), ('Enter', '이름'), ('끌기', '모양 옮기기'), ('Esc', '직전 토픽으로')]),
   HintKey.map: ('맵', '', [('아무 키', '직전 토픽 다시 고르기'), ('토픽 클릭', '그 토픽 고르기'), ('⌘Z·⌘S', '그대로'), ('⇧⌘K', '꾸밈 — 맵 설정')]),
   HintKey.deco: ('꾸밈 패널', '', [('Tab', '다음 항목'), ('Space', '누르기'), ('Enter', '글자 반영'), ('Esc', '맵으로'), ('⇧⌘K', '닫기')]),
   HintKey.outlinePhone: ('아웃라인 입력', 'edit', [('Tab', '들여쓰기'), ('⇧Tab', '내어쓰기'), ('⌥Enter', '메모'), ('Esc', '닫고 맵으로')]),
@@ -111,9 +112,9 @@ class HintBar extends StatelessWidget {
     };
     return ExcludeSemantics(
       child: Container(
-        height: 34,
+        height: 36,
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
+        decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
         child: LayoutBuilder(builder: (context, box) {
           // 넘치면 덜 중요한 뒤쪽 항목부터 뺀다(상태와 「⌘/」는 남긴다)
           final help = state.showHelp ? _gap + kbdW(helpKey) + w(' 모든 단축키', text) : 0.0;
@@ -130,8 +131,8 @@ class HintBar extends StatelessWidget {
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: math.max(0, box.maxWidth - help)),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                decoration: BoxDecoration(color: modeBg, border: Border.all(color: modeBorder), borderRadius: BorderRadius.circular(4)),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), // 가로 8 + 테두리 1 = 잴 때 더하는 18
+                decoration: BoxDecoration(color: modeBg, border: Border.all(color: modeBorder), borderRadius: BorderRadius.circular(99)),
                 child: Text(state.mode, maxLines: 1, overflow: TextOverflow.ellipsis, style: modeStyle.copyWith(color: modeFg)),
               ),
             ),

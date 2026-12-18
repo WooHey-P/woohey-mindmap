@@ -8,6 +8,10 @@ import '../map/deco.dart';
 import '../map/layout.dart' show Connector, MapStructure, defaultConnector;
 import '../map/map_style.dart';
 import '../map/map_view.dart' show CheckBoxMark;
+import '../map/schedule.dart';
+import '../doc/wh_session.dart' show WhSession;
+import '../input/keymap.dart';
+import '../ui/help_table.dart' show keyLabel;
 import 'controller.dart';
 import 'structure_thumb.dart';
 import 'theme.dart';
@@ -211,11 +215,27 @@ class _DecoPanelState extends State<DecoPanel> {
     VoidCallback? act(VoidCallback f) => on ? f : null;
     final d = t.deco;
     final marker = leadingMarker(t.visible);
-    Widget label(String s) => Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: col.muted)));
-    Widget row(List<Widget> xs) => Wrap(spacing: 4, runSpacing: 4, children: xs);
+    Widget label(String s) => Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: col.muted, letterSpacing: 0.2)));
+    Widget row(List<Widget> xs) => Wrap(spacing: 6, runSpacing: 6, children: xs);
+    // 색 고르기: 둥근 견본만(이름은 올리면 보이는 설명·화면 읽기), 고른 것은 강조 테두리
+    // 9개(없음 + 8색)가 패널 한 줄(300 − 여백 32)에 들어가는 크기: 26 × 9 + 간격 4 × 8 = 266
+    Widget dots(List<Widget> xs) => Wrap(spacing: 4, runSpacing: 4, children: xs);
+    Widget dot(String key, Color? fill, String name, bool pressed, VoidCallback? run, {bool line = false}) => AppButton(
+          key: ValueKey(key),
+          icon: true,
+          height: 26,
+          pressed: pressed,
+          semanticsLabel: name,
+          tooltip: name,
+          onPressed: run,
+          child: fill == null
+              ? Icon(Icons.block_rounded, size: 15, color: col.muted) // 없음·기본
+              : line
+              ? Container(width: 16, height: 4, decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(2)))
+              : Container(width: 16, height: 16, decoration: BoxDecoration(color: fill, shape: BoxShape.circle, border: Border.all(color: col.controlLine.withValues(alpha: 0.5)))),
+        );
     Widget btn(String key, String text, VoidCallback? run, {bool? pressed, String? sem, Widget? child}) =>
         AppButton(key: ValueKey(key), pressed: pressed, semanticsLabel: sem, onPressed: run, height: 28, fontSize: 12, padding: const EdgeInsets.symmetric(horizontal: 8), child: child ?? Text(text));
-    Widget swatch(Color c, {double w = 12, double h = 12}) => Container(width: w, height: h, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)));
     if (t.map) return _frame(context, t, col, _mapBody(context, t, label, btn));
     final body = <Widget>[
       if (t.why != null)
@@ -228,18 +248,53 @@ class _DecoPanelState extends State<DecoPanel> {
               btn('deco-marker-$m', m, act(() => _apply((d) => d, (v) => toggleMarker(v, m))), pressed: marker == m, sem: '마커 $m'),
           ]),
           if (t.tree && t.nodeId != null) ...[
-            label('할 일 ⇧⌘X'),
+            label(keyLabel('할 일 ⇧⌘X')),
             row([
               for (final (v, text) in const [(null, '없음'), (false, '할 일'), (true, '완료')])
-                btn('deco-check-${v ?? 'none'}', text, act(() => c.setCheck(t.nodeId!, v)), pressed: t.checked == v),
+                btn('deco-check-${v ?? 'none'}', text, act(() {
+                  c.setCheck(t.nodeId!, v);
+                  c.keyTip('할 일 바꾸기', '⇧⌘X');
+                }), pressed: t.checked == v),
             ]),
+            // 일정(날짜만): 시작·종료 각각 달력, 하나만 있어도 된다
+            label('일정'),
+            Builder(builder: (context) {
+              final s = c.s;
+              final sc = s is WhSession ? s.scheduleOf(t.nodeId!) : null;
+              Widget day(String key, String what, String? iso, bool start) {
+                final d = isoDay(iso);
+                return Expanded(
+                  child: AppButton(
+                    key: ValueKey(key),
+                    height: 34,
+                    fontSize: 12,
+                    semanticsLabel: '$what ${d == null ? '없음' : dayLong(d)}',
+                    onPressed: act(() => c.pickSchedule(t.nodeId!, start: start)),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(children: [ // 칸을 꽉 채운다(날짜가 잘리지 않게)
+                      Icon(Icons.event_outlined, size: 15, color: d == null ? col.faint : col.accent),
+                      const SizedBox(width: 6),
+                      Flexible(child: Text(d == null ? what : dayLong(d), overflow: TextOverflow.ellipsis, style: TextStyle(color: d == null ? col.muted : col.text))),
+                    ]),
+                  ),
+                );
+              }
+
+              return Row(children: [
+                day('deco-start', '시작', sc?.start, true),
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text('~', style: TextStyle(color: col.muted))),
+                day('deco-end', '종료', sc?.end, false),
+                if (sc != null) ...[
+                  const SizedBox(width: 4),
+                  AppButton(key: const ValueKey('deco-sched-clear'), icon: true, height: 34, style: BtnStyle.flat, semanticsLabel: '일정 지우기', tooltip: '일정 지우기', onPressed: act(() => c.clearSchedule(t.nodeId!)), child: const Icon(Icons.close_rounded, size: 16)),
+                ],
+              ]);
+            }),
           ],
           label('채우기'),
-          row([
-            btn('deco-fill-none', '없음', act(() => _apply((d) => d.copyWith(fill: () => null))), pressed: d.fill == null),
-            for (final x in DecoColor.values)
-              btn('deco-fill-${x.name}', '', act(() => _apply((d) => d.copyWith(fill: () => x))),
-                  pressed: d.fill == x, sem: decoColorNames[x], child: Row(mainAxisSize: MainAxisSize.min, children: [swatch(mc.deco(x).$1), const SizedBox(width: 4), Text(decoColorNames[x]!)])),
+          dots([
+            dot('deco-fill-none', null, '채우기 없음', d.fill == null, act(() => _apply((d) => d.copyWith(fill: () => null)))),
+            for (final x in DecoColor.values) dot('deco-fill-${x.name}', mc.deco(x).$1, decoColorNames[x]!, d.fill == x, act(() => _apply((d) => d.copyWith(fill: () => x)))),
           ]),
           label('모양'),
           // 상자 = 기본: 맵 토픽 모양을 따른다(루트는 상자 — 계획 D1)
@@ -248,16 +303,17 @@ class _DecoPanelState extends State<DecoPanel> {
               btn('deco-shape-${x.name}', x == DecoShape.rect ? '기본' : decoShapeNames[x]!, act(() => _apply((d) => d.copyWith(shape: x))), pressed: d.shape == x, sem: x == DecoShape.rect ? '모양 기본(맵 토픽 모양)' : null),
           ]),
           label('가지 색(이 노드와 하위로 가는 선)'),
-          row([
-            btn('deco-branch-none', '기본', act(() => _apply((d) => d.copyWith(branch: () => null))), pressed: d.branch == null),
-            for (final x in DecoColor.values)
-              btn('deco-branch-${x.name}', '', act(() => _apply((d) => d.copyWith(branch: () => x))),
-                  pressed: d.branch == x, sem: '가지 ${decoColorNames[x]}', child: Row(mainAxisSize: MainAxisSize.min, children: [swatch(mc.branchOf(x), w: 14, h: 3), const SizedBox(width: 4), Text(decoColorNames[x]!)])),
+          dots([
+            dot('deco-branch-none', null, '가지 색 기본(자동)', d.branch == null, act(() => _apply((d) => d.copyWith(branch: () => null)))),
+            for (final x in DecoColor.values) dot('deco-branch-${x.name}', mc.branchOf(x), '가지 ${decoColorNames[x]}', d.branch == x, act(() => _apply((d) => d.copyWith(branch: () => x))), line: true),
           ]),
         ],
         label(t.range ? '범위(고른 형제들을 상자로)' : '경계(이 노드와 하위 전체를 상자로)'),
         Row(children: [
-          btn('deco-boundary', d.boundary != null ? '켜짐' : '꺼짐', act(() => _apply((d) => d.copyWith(boundary: () => d.boundary == null ? '' : null))),
+          btn('deco-boundary', d.boundary != null ? '켜짐' : '꺼짐', act(() {
+            _apply((d) => d.copyWith(boundary: () => d.boundary == null ? '' : null));
+            c.keyTip('경계 켜기·끄기', '⇧⌘B');
+          }),
               pressed: d.boundary != null),
           const SizedBox(width: 6),
           Expanded(child: _field(context, const ValueKey('deco-boundary-title'), _bTitle, _bFocus, '경계 제목(선택)', enabled: on && d.boundary != null)),
@@ -274,7 +330,10 @@ class _DecoPanelState extends State<DecoPanel> {
                 btn('deco-unrel-$id', '지우기', act(() => c.decoUnrel(id)), sem: '관계선 지우기 $text'),
               ]),
             ),
-          btn('deco-relation', '관계선 잇기… ⌘L', act(c.relationKey)),
+          btn('deco-relation', '관계선 잇기… ${keyLabel('⌘L')}', act(() {
+            c.relationKey();
+            c.keyTip('관계선 잇기', '⌘L');
+          })),
         ],
       ],
       if (t.tree) ...[
@@ -331,7 +390,7 @@ class _DecoPanelState extends State<DecoPanel> {
         padding: const EdgeInsets.only(top: 6),
         child: Text('토픽을 누르면 그 토픽의 꾸밈으로 돌아갑니다.', style: TextStyle(fontSize: 12, color: col.muted)),
       ),
-      label('구조 ⇧⌘L'),
+      label(keyLabel('구조 ⇧⌘L')),
       Wrap(spacing: 4, runSpacing: 4, children: [
         for (final s in MapStructure.gallery)
           // 그 구조로 바꿨을 때의 선(고른 선이 없으면 그 구조의 기본)
@@ -388,7 +447,7 @@ class _DecoPanelState extends State<DecoPanel> {
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('자유 배치는 이 구조에서는 쓰지 않습니다(나무형·트리 구조도만).', style: TextStyle(fontSize: 12, color: col.muted)))
           else ...[
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('끌면 자리 옮기기, ⌥를 누르고 끌면 부모 바꾸기, ⌥⇧+방향키로 20씩. 끄면 다시 정렬된 모습(옮긴 자리는 남아 다시 켜면 돌아옴). 터치에서 부모를 바꾸려면 잘라내기·붙여넣기.', style: TextStyle(fontSize: 12, color: col.muted))),
-            Padding(padding: const EdgeInsets.only(top: 4), child: btn('map-free-reset', '전체 정렬 ⌥⌘0', c.tidyAll, sem: '전체 정렬')),
+            Padding(padding: const EdgeInsets.only(top: 4), child: btn('map-free-reset', keyLabel('전체 정렬 ⌥⌘0'), c.tidyAll, sem: '전체 정렬')),
           ],
         ],
       ],
@@ -405,9 +464,8 @@ class _DecoPanelState extends State<DecoPanel> {
       focusNode: c.decoFocus,
       onKeyEvent: (_, e) {
         if (e is KeyUpEvent || _composing) return KeyEventResult.ignored;
-        final kb = HardwareKeyboard.instance;
-        // ⇧⌘K(패널 안): 닫고 맵으로. 전역 키는 패널 안에서 ⌘\·⌘/만 받으므로 여기서
-        if (e.logicalKey == LogicalKeyboardKey.keyK && kb.isShiftPressed && (kb.isMetaPressed || kb.isControlPressed)) {
+        // 꾸밈 패널 키(기본 ⇧⌘K, 패널 안): 닫고 맵으로. 전역 키는 패널 안에서 아웃라인·도움말만 받으므로 여기서
+        if (keymap.hits(Cmd.deco, e)) {
           c.closeDeco();
           return KeyEventResult.handled;
         }
@@ -426,22 +484,28 @@ class _DecoPanelState extends State<DecoPanel> {
             border: widget.sheet ? Border(top: BorderSide(color: col.line)) : Border(left: BorderSide(color: col.line)),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: col.line))),
               child: Row(children: [
+                Icon(t.map ? Icons.map_outlined : Icons.palette_outlined, size: 18, color: col.accent),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Semantics(
                     header: true,
                     child: Text(t.name.isEmpty ? '꾸밈' : '꾸밈 — ${t.name}',
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: col.text)),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: col.text)),
                   ),
                 ),
-                AppButton(key: const ValueKey('deco-close'), icon: true, style: BtnStyle.ghost, semanticsLabel: '꾸밈 패널 닫기', onPressed: c.closeDeco, child: const Text('✕')),
+                AppButton(key: const ValueKey('deco-close'), icon: true, style: BtnStyle.flat, semanticsLabel: '꾸밈 패널 닫기', tooltip: '닫기  ${keyLabel('⇧⌘K')}', onPressed: () {
+                  c.closeDeco();
+                  c.keyTip('꾸밈 패널 닫기', '⇧⌘K');
+                }, child: const Icon(Icons.close_rounded, size: 18)),
               ]),
             ),
             Flexible(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: body),
               ),
             ),

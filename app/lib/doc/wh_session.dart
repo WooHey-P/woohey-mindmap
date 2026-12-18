@@ -29,7 +29,9 @@ String? decoComment(m.TDoc d, m.TNode n) {
   for (final c in DecoColor.values) {
     if (c.name == s['branch']) branch = c;
   }
-  final deco = Deco(fill: fill, shape: shape, branch: branch, boundary: d.boundaryOf(n.id)?['label'] as String?, summary: d.summaryOf(n.id)?['label'] as String?);
+  final sc = m.scheduleOf(n);
+  final deco = Deco(
+      fill: fill, shape: shape, branch: branch, boundary: d.boundaryOf(n.id)?['label'] as String?, summary: d.summaryOf(n.id)?['label'] as String?, start: sc?.start, end: sc?.end);
   return deco.isEmpty ? null : writeDeco(null, deco);
 }
 
@@ -46,10 +48,15 @@ Map<String, Object?>? styleOf(Deco d, Map<String, Object?>? old) {
   final s = {...?old}
     ..remove('fill')
     ..remove('shape')
-    ..remove('branch');
+    ..remove('branch')
+    ..remove('schedule');
   if (d.fill != null) s['fill'] = d.fill!.name;
   if (d.shape != DecoShape.rect) s['shape'] = d.shape.name;
   if (d.branch != null) s['branch'] = d.branch!.name;
+  // 일정: 주석에 실려 온 날짜(시작 > 종료면 버린다 — 명령과 같은 규칙)
+  if ((d.start != null || d.end != null) && (d.start == null || d.end == null || d.start!.compareTo(d.end!) <= 0)) {
+    s['schedule'] = {'start': ?d.start, 'end': ?d.end};
+  }
   return s.isEmpty ? null : s;
 }
 
@@ -142,7 +149,10 @@ List<Map<String, Object?>> draftsToTree(String md, String name, WhSession s, Lis
 class WhRelation {
   final String id, from, to;
   final String? label;
-  const WhRelation(this.id, this.from, this.to, this.label);
+
+  /// 곡선 가운데를 기본 자리에서 옮긴 거리(맵 좌표). 기본 모양이면 0
+  final Offset bend;
+  const WhRelation(this.id, this.from, this.to, this.label, [this.bend = Offset.zero]);
 }
 
 /// 떠 있는 토픽 한 개(맵 좌표 — 루트 가운데가 원점)
@@ -176,9 +186,9 @@ class WhSession implements DocSession {
         resources: {...p.resources}, unknownEntries: p.unknownEntries, manifestExtra: p.manifestExtra, bytes: bytes);
   }
 
-  /// 새 맵: 루트 하나(제목 = 이름)
-  factory WhSession.blank({String? rootTitle, String? docId}) {
-    final d = m.TDoc(root: m.TNode(title: rootTitle ?? UNTITLED));
+  /// 새 맵: 루트 하나(제목 = 이름). [layout] = 처음 맵 설정(새 맵은 무지개 가지 — 복구·임시 세션은 빈 값)
+  factory WhSession.blank({String? rootTitle, String? docId, Map<String, Object?>? layout}) {
+    final d = m.TDoc(root: m.TNode(title: rootTitle ?? UNTITLED), layout: layout);
     return WhSession(m.TreeSession(d, docId: docId, name: UNTITLED, untitled: true));
   }
 
@@ -468,7 +478,35 @@ class WhSession implements DocSession {
 
   // ---------- 관계선·떠 있는 토픽 ----------
   List<WhRelation> relations() =>
-      [for (final r in t.doc.relationships) WhRelation('${r['id']}', '${r['from']}', '${r['to']}', r['label'] as String?)];
+      [for (final r in t.doc.relationships) WhRelation('${r['id']}', '${r['from']}', '${r['to']}', r['label'] as String?, _bendOf(r['bend']))];
+
+  static Offset _bendOf(Object? b) => b is Map && b['x'] is num && b['y'] is num ? Offset((b['x'] as num).toDouble(), (b['y'] as num).toDouble()) : Offset.zero;
+
+  /// 토픽 일정(날짜만). 없으면 null
+  ({String? start, String? end})? scheduleOf(String id) {
+    final n = t.nodeOf(id);
+    return n == null ? null : m.scheduleOf(n);
+  }
+
+  CmdResult setSchedule(String id, String? start, String? end) => t.setSchedule(id, start, end);
+
+  /// 일정이 있는 토픽(문서 순서 — 간트 줄): 깊이는 루트 0
+  List<({String id, int depth, String? start, String? end, bool? checked})> schedules() {
+    final out = <({String id, int depth, String? start, String? end, bool? checked})>[];
+    void walk(m.TNode n, int depth) {
+      final sc = m.scheduleOf(n);
+      if (sc != null) out.add((id: n.id, depth: depth, start: sc.start, end: sc.end, checked: n.checked));
+      for (final c in n.children) {
+        walk(c, depth + 1);
+      }
+    }
+
+    walk(t.doc.root, 0);
+    return out;
+  }
+
+  /// 관계선 몸통 옮기기(실행 취소 한 단계)
+  CmdResult setRelationBend(String id, Offset bend) => t.setRelationshipBend(id, bend.dx, bend.dy);
 
   /// 떠 있는 토픽(루트의 자식 + style.float)의 자리(맵 좌표, 왼쪽 위). 아니면 null
   Offset? floatOf(String id) {

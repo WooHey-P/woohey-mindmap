@@ -29,6 +29,35 @@ m.TDoc doc() => m.TDoc(root: m.TNode(title: 'R', children: [
     ]));
 
 void main() {
+  // 같은 자리(A1 뒤 = A2 앞)를 가리키는데 막대가 오르내리고 모양이 바뀌던 결함
+  testWidgets('같은 자리는 같은 막대: A1 뒤·A2 앞, 토픽 안·근처 어디로 가리켜도 A1·A2 사이 가운데 한 곳', (t) async {
+    final e = await openWh(t, doc());
+    final s = e.c.s as WhSession;
+    String id(String title) => s.t.doc.nodes.firstWhere((n) => n.title == title).id;
+    final v = e.c.view;
+    Offset scr(Offset map) => map * v.scale + v.pan;
+    final a1 = v.rectOf(id('A1'))!, a2 = v.rectOf(id('A2'))!;
+    final midY = (a1.bottom + a2.top) / 2;
+    final points = {
+      '근처 A1 아래': Offset(a1.left - 10, a1.bottom + 1),
+      '근처 A2 위': Offset(a1.left - 10, a2.top - 1),
+      'A1 안 아래쪽': Offset(a1.center.dx, a1.bottom - 1),
+      'A2 안 위쪽': Offset(a2.center.dx, a2.top + 1),
+    };
+    final slots = <Rect>[];
+    for (final MapEntry(:key, :value) in points.entries) {
+      final d = v.dropTarget(scr(value), {id('C')}, allowNear: true)!;
+      expect([d.parent, d.child, d.slot != null, d.link != null], [id('A'), false, true, true], reason: key);
+      expect(d.slot!.center.dy, closeTo(midY, 0.01), reason: key);
+      slots.add(d.slot!);
+    }
+    expect(slots.toSet().length, 1, reason: '$slots');
+    // 끝(A2 뒤)은 이웃이 없으니 A2 아래 한 칸
+    final end = v.dropTarget(scr(Offset(a2.center.dx, a2.bottom - 1)), {id('C')}, allowNear: true)!;
+    expect(end.slot!.top > a2.bottom, true);
+    await close(t, e);
+  }, variant: mac);
+
   testWidgets('근접: 자식 쪽 근처 = 그 토픽의 자식, 자식 사이 근처 = 그 사이, 60px 밖 = 없음, 자기 하위 위 = 없음, 미리보기 막대·선', (t) async {
     final e = await openWh(t, doc());
     final s = e.c.s as WhSession;

@@ -14,6 +14,7 @@ import 'package:woohey_mindmap/map/edit_session.dart';
 import 'package:woohey_mindmap/map/map_stage.dart';
 import 'package:woohey_mindmap/map/map_view.dart';
 import 'package:woohey_mindmap/map/title_render.dart';
+import 'package:woohey_mindmap/input/keymap.dart';
 import 'package:woohey_mindmap/ui/help_table.dart';
 
 const sample = '''# 여름 휴가 계획
@@ -151,6 +152,10 @@ class TestHost implements EditHost, RouterHost {
   int decorates = 0;
   @override
   void decorate() => decorates++;
+  @override
+  void toggleGantt() {}
+  @override
+  void foldMulti() {}
   final keyCalls = <String>[];
   @override
   void toggleBoundary() => keyCalls.add('boundary');
@@ -193,6 +198,22 @@ class TestHost implements EditHost, RouterHost {
   void clearMulti() {}
   @override
   void deleteMulti() {}
+  @override
+  void selectScope(PickScope k) {}
+  @override
+  void editRelation(String id) {}
+  @override
+  void keyTip(String what, String key) {}
+  @override
+  void relationBend(String id, Offset bend) {}
+  @override
+  bool relationAllowed() => false;
+  @override
+  String? get relationSelected => null;
+  @override
+  void selectRelation(String? id) {}
+  @override
+  void deleteRelation(String id) {}
   @override
   bool marqueeAllowed() => false;
   @override
@@ -982,20 +1003,25 @@ void main() {
 
   test('도움말 표: 맥은 기호 그대로, 그 밖은 Ctrl·Alt·Shift', () {
     expect(help.first.$1, '자주 쓰는 키');
-    expect(help.length, 9);
-    final mac = helpTable(apple: true);
-    expect(mac[3].$2[2].$1, '⌘Enter');
-    final pc = helpTable(apple: false);
-    expect(pc[3].$2[2].$1, 'Ctrl+Enter');
-    expect(pc[3].$2[0].$1, 'Alt+↑ · Alt+↓');
-    expect(pc[0].$2[4].$1, 'Ctrl+Z · Ctrl+Shift+Z');
-    expect(pc[1].$2[10].$1, '핀치 · Ctrl+휠');
-    expect(pc[2].$2[0].$2, '꾸밈 패널 (색·모양·가지 색·마커·경계·요약). 누르면 바로 바뀌고, Esc는 맵으로');
+    HelpRow row(List<HelpGroup> t, String group, String what) => t.firstWhere((g) => g.$1 == group).$2.firstWhere((r) => r.what == what);
+    final mac = helpTable(apple: true), pc = helpTable(apple: false);
+    expect(row(mac, '구조 바꾸기', '부모 삽입').keys, '⌘Enter');
+    expect(row(pc, '구조 바꾸기', '부모 삽입').keys, 'Ctrl+Enter');
+    expect(row(pc, '구조 바꾸기', '순서 위 · 아래').keys, 'Alt+↑ · Alt+↓');
+    expect(row(pc, '자주 쓰는 키', '다시 실행').keys, 'Ctrl+Shift+Z');
+    expect(row(pc, '마우스 · 터치', '확대 · 축소').keys, '핀치 · Ctrl+휠');
+    expect(row(pc, '고르기', '자식 모두 선택').keys, 'Shift+Alt+Ctrl+A');
+    expect(row(pc, '꾸미기', '꾸밈 패널').detail, '색·모양·마커·경계·요약·일정 — Esc는 맵으로');
+    // 바꿀 수 있는 명령은 모두 표에 한 줄씩
+    expect({for (final g in help) for (final r in g.$2) if (r.cmd != null) r.cmd}, Cmd.values.toSet());
   });
 
   // 휴대폰(전체 화면 아웃라인)은 Esc·F6가 「닫고 맵으로」. 데스크톱·태블릿은 기본 문구
   test('도움말 표: 아웃라인 Esc · F6 — 휴대폰이면 닫고 맵으로', () {
-    (String, String) row(List<HelpGroup> table) => table.firstWhere((g) => g.$1 == '아웃라인').$2.firstWhere((r) => r.$1 == 'Esc · F6');
+    (String, String) row(List<HelpGroup> table) {
+      final r = table.firstWhere((g) => g.$1 == '아웃라인').$2.firstWhere((r) => r.keys == 'Esc · F6');
+      return (r.keys, r.what);
+    }
     expect(row(helpTable(apple: true)), ('Esc · F6', '맵으로 (패널은 열린 채)'));
     expect(row(helpTable(apple: true, phone: false)), ('Esc · F6', '맵으로 (패널은 열린 채)'));
     expect(row(helpTable(apple: true, phone: true)), ('Esc · F6', '닫고 맵으로'));

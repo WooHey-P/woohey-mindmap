@@ -1,94 +1,150 @@
-// 단축키 도움말 표(⌘/). 라우터(input/router.dart)와 편집 세션·아웃라인·메모의 실제 배정을 옮긴 것 —
-// 배정을 바꾸면 이 표도 함께 고친다. 맥이 아니면 ⌘·⌥·⇧를 Ctrl·Alt·Shift로 보여 준다(helpTable).
+// 단축키 도움말 표(⌘/). 라우터(input/router.dart)와 편집 세션·아웃라인·메모의 실제 배정을 옮긴 것 — 배정을 바꾸면 이 표도 함께 고친다.
+// 바꿀 수 있는 키(cmd가 있는 줄)는 keymap의 지금 키로 보인다. 맥이 아니면 ⌘·⌥·⇧를 Ctrl·Alt·Shift로 보여 준다(helpTable).
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import '../input/keymap.dart';
 import '../input/router.dart' show appleKeys;
 
-typedef HelpRow = (String keys, String what);
+/// what = 짧은 이름, keys = 키(여러 개면 ' · '), detail = 덧붙임(작은 글씨), cmd = 도움말에서 바꿀 수 있는 명령
+class HelpRow {
+  final String what;
+  final String keys;
+  final String? detail;
+  final Cmd? cmd;
+  const HelpRow(this.what, this.keys, {this.detail, this.cmd});
+}
+
 typedef HelpGroup = (String title, List<HelpRow> rows);
 
 const help = <HelpGroup>[
   ('자주 쓰는 키', [
-    ('Tab · Enter', '자식 추가 · 아래 형제 추가 (루트에서는 둘 다 자식)'),
-    ('글자 · F2', '바로 제목 쓰기 · 제목 끝에서 고치기'),
-    ('←↑↓→', '노드 사이 이동 (화면 방향대로)'),
-    ('⌫', '삭제 (하위·메모 포함)'),
-    ('⌘Z · ⇧⌘Z', '실행 취소 · 다시 실행'),
-    ('⌘S', '저장 (파일로 연 맵은 손을 멈추고 3초 뒤 자동 저장)'),
-    ('⌘/', '이 도움말'),
+    HelpRow('자식 추가', 'Tab'),
+    HelpRow('아래 형제 추가', 'Enter', detail: '루트에서는 자식'),
+    HelpRow('위 형제 추가', '⇧Enter'),
+    HelpRow('제목 바로 쓰기', '글자', detail: '토픽을 고르고 그냥 치면 새로 씀'),
+    HelpRow('제목 끝에서 고치기', 'F2 · Space'),
+    HelpRow('토픽 사이 이동', '←↑↓→', detail: '화면 방향대로'),
+    HelpRow('삭제', '⌫', detail: '하위·메모까지'),
+    HelpRow('실행 취소', '⌘Z', cmd: Cmd.undo),
+    HelpRow('다시 실행', '⇧⌘Z', cmd: Cmd.redo),
+    HelpRow('저장', '⌘S', detail: '파일로 연 맵은 손을 멈추고 3초 뒤 자동 저장', cmd: Cmd.save),
+    HelpRow('단축키 도움말', '⌘/', cmd: Cmd.help),
   ]),
-  ('마우스 · 터치', [
-    ('클릭 · 더블클릭', '고르기 · 제목 고치기'),
-    ('우클릭 · 길게 누르기', '노드 메뉴 (빈 곳은 맵 메뉴, 오른쪽으로 끌면 화면 이동). 키보드는 ⇧F10 · 메뉴 키'),
-    ('노드 끌기', '다른 노드 가운데에 놓으면 그 자식, 위·아래 끝에 놓으면 그 앞·뒤로, 빈 곳에 놓으면 떼어서 떠 있는 토픽(하위째)'),
-    ('떠 있는 토픽 끌기', '빈 곳이면 자리만 옮기고, 토픽 위에 놓으면 그 토픽에 붙는다'),
-    ('자유 배치(꾸밈 「맵」 「배치」에서 체크)', '기본은 정렬 · 켜면 끌어서 자리 옮기기 · ⌥+끌기는 부모 바꾸기 · ⌥⇧+방향키 20씩 · ⌥⌘0 정렬(선택한 가지 안의 옮긴 자리를 자동 자리로, 빈 곳을 눌렀으면 전체) · 우클릭 「자리 되돌리기」는 그 토픽만 · 터치는 부모를 바꾸려면 잘라내기·붙여넣기'),
-    ('빈 곳 더블클릭', '그 자리에 떠 있는 토픽'),
-    ('체크 상자 누르기', '할 일 완료 · 되돌리기'),
-    ('빈 곳 끌기', '상자 선택 — 여러 노드를 골라 ⌫로 함께 삭제, 그중 하나를 끌어 함께 옮기기 (⇧+끌기는 더 고르기, Esc는 해제)'),
-    ('⌘클릭', '노드를 하나씩 여러 노드 선택에 넣고 빼기 (제목 속 링크 글자 위는 링크 열기)'),
-    ('오른쪽 끌기 · 휠', '화면 이동 (터치는 한 손가락 끌기)'),
-    ('핀치 · ⌘+휠', '확대 · 축소'),
-  ]),
-  ('꾸미기', [
-    ('⇧⌘K', '꾸밈 패널 (색·모양·가지 색·마커·경계·요약). 누르면 바로 바뀌고, Esc는 맵으로'),
-    ('⇧⌘B', '경계 켜기 · 끄기'),
-    ('⇧⌘X', '할 일: 없음 → 할 일 → 완료'),
-    ('⌘L', '관계선 잇기 — 이을 노드를 누르거나 방향키로 고르고 Enter'),
-    ('⇧↓ · ⇧↑', '형제 여러 개 고르기 — 그 상태에서 ⇧⌘B·⇧⌘K는 고른 형제들에만'),
-    ('==글자==', '제목에 쓰면 형광펜'),
+  ('고르기', [
+    HelpRow('전체 선택', '⌘A', detail: '접혀 숨은 토픽은 빼고', cmd: Cmd.selectAll),
+    HelpRow('형제 모두 선택', '⌥⌘A', cmd: Cmd.selectSiblings),
+    HelpRow('자식 모두 선택', '⇧⌥⌘A', cmd: Cmd.selectChildren),
+    HelpRow('형제 여러 개 고르기', '⇧↑ · ⇧↓', detail: '이 상태의 경계·꾸밈은 고른 형제들에만'),
+    HelpRow('하나씩 넣고 빼기', '⌘클릭'),
+    HelpRow('상자 선택', '빈 곳 끌기', detail: '⇧+끌기 = 더 고르기 · Esc 해제'),
+    HelpRow('여러 토픽에 한꺼번에', '⌥. · ⇧⌘X · ⇧⌘B · ⇧⌘K', detail: '여러 개를 고른 채 접기·할 일·경계·꾸밈·일정·삭제(⌫)·복사(⌘C) — 실행 취소 한 번에 모두'),
+    HelpRow('토픽 메뉴', '⇧F10 · 메뉴 키', detail: '우클릭·길게 누르기와 같음'),
   ]),
   ('구조 바꾸기', [
-    ('⌥↑ · ⌥↓', '순서 위 · 아래'),
-    ('⌥← · ⌥→', '내어쓰기 · 들여쓰기 (왼쪽 가지는 반대)'),
-    ('⌘Enter', '부모 삽입 — 고른 노드(들)를 새 노드 아래로'),
-    ('⌥.', '접기 · 펼치기'),
-    ('⌘C · ⌘X · ⌘V', '하위까지 복사 · 잘라내기 · 붙여넣기(마지막 자식으로)'),
-    ('⌥Enter', '메모 열기'),
+    HelpRow('순서 위 · 아래', '⌥↑ · ⌥↓'),
+    HelpRow('내어쓰기 · 들여쓰기', '⌥← · ⌥→', detail: '왼쪽 가지는 반대'),
+    HelpRow('부모 삽입', '⌘Enter', detail: '고른 토픽(들)을 새 토픽 아래로', cmd: Cmd.insertParent),
+    HelpRow('접기 · 펼치기', '⌥.', cmd: Cmd.fold),
+    HelpRow('복사', '⌘C', detail: '하위·꾸밈·일정까지'),
+    HelpRow('잘라내기', '⌘X'),
+    HelpRow('붙여넣기', '⌘V', detail: '고른 토픽의 마지막 자식으로 · 그림도 됨'),
+  ]),
+  ('꾸미기', [
+    HelpRow('꾸밈 패널', '⇧⌘K', detail: '색·모양·마커·경계·요약·일정 — Esc는 맵으로', cmd: Cmd.deco),
+    HelpRow('경계 켜기 · 끄기', '⇧⌘B', cmd: Cmd.boundary),
+    HelpRow('할 일', '⇧⌘X', detail: '없음 → 할 일 → 완료', cmd: Cmd.todo),
+    HelpRow('메모', '⌥Enter', cmd: Cmd.note),
+    HelpRow('형광펜', '==글자==', detail: '제목에 이렇게 쓰면'),
+  ]),
+  ('관계선', [
+    HelpRow('관계선 잇기', '⌘L', detail: '이을 토픽을 누르거나 방향키로 고르고 Enter', cmd: Cmd.relation),
+    HelpRow('관계선 고르기', '클릭'),
+    HelpRow('이름 고치기', '더블클릭 · Enter · F2', detail: '고른 관계선'),
+    HelpRow('모양 옮기기', '몸통 끌기', detail: '양 끝은 토픽에 붙은 채'),
+    HelpRow('지우기', '⌫', detail: '고른 관계선'),
+  ]),
+  ('마우스 · 터치', [
+    HelpRow('고르기', '클릭'),
+    HelpRow('제목 고치기', '더블클릭'),
+    HelpRow('메뉴', '우클릭 · 길게 누르기', detail: '빈 곳은 맵 메뉴'),
+    HelpRow('토픽 옮기기', '끌기', detail: '가운데 = 자식 · 위·아래 끝 = 앞·뒤 · 빈 곳 = 떼어서 띄우기'),
+    HelpRow('떠 있는 토픽 만들기', '빈 곳 더블클릭'),
+    HelpRow('할 일 완료', '체크 상자 누르기'),
+    HelpRow('화면 이동', '오른쪽 끌기 · 휠', detail: '터치는 한 손가락 끌기'),
+    HelpRow('확대 · 축소', '핀치 · ⌘+휠'),
+  ]),
+  ('자유 배치', [
+    HelpRow('켜기', '꾸밈 「맵」 → 「배치」', detail: '빈 곳을 누르고 꾸밈 패널'),
+    HelpRow('자리 옮기기', '끌기'),
+    HelpRow('부모 바꾸기', '⌥+끌기', detail: '터치는 잘라내기·붙여넣기'),
+    HelpRow('조금씩 옮기기', '⌥⇧+방향키', detail: '20씩'),
+    HelpRow('정렬', '⌥⌘0', detail: '고른 가지의 옮긴 자리를 자동 자리로 (빈 곳을 눌렀으면 전체)', cmd: Cmd.tidy),
+    HelpRow('한 토픽만 되돌리기', '우클릭 → 자리 되돌리기'),
   ]),
   ('제목 쓰는 중', [
-    ('Enter · Tab · Esc', '확정(한글 조합 중에도 한 번) · 확정하고 자식 추가 · 취소'),
-    ('⇧Enter', '제목 안에서 줄바꿈'),
-    ('⌘Z', '입력란 안에서만 되돌리기'),
+    HelpRow('확정', 'Enter', detail: '한글 조합 중에도 한 번'),
+    HelpRow('확정하고 자식 추가', 'Tab'),
+    HelpRow('줄바꿈', '⇧Enter'),
+    HelpRow('취소', 'Esc'),
+    HelpRow('되돌리기', '⌘Z', detail: '입력란 안에서만'),
   ]),
   ('아웃라인', [
-    ('⌘\\', '아웃라인 열기 · 닫기'),
-    ('↑↓ · ←→', '행 이동 · 접기·펼치기'),
-    ('Enter · F2 · 글자', '아래에 새 노드 · 제목 고치기 · 제목 새로 쓰기'),
-    ('Tab · ⇧Tab', '들여쓰기 · 내어쓰기'),
-    ('⌥↑ · ⌥↓ · ⌫', '노드 옮기기 · 지우기'),
-    ('Esc · F6', '맵으로 (패널은 열린 채)'),
+    HelpRow('열기 · 닫기', '⌘\\', cmd: Cmd.outline),
+    HelpRow('행 이동', '↑ · ↓'),
+    HelpRow('접기 · 펼치기', '← · →'),
+    HelpRow('아래에 새 노드', 'Enter'),
+    HelpRow('제목 고치기 · 새로 쓰기', 'F2 · 글자'),
+    HelpRow('들여쓰기 · 내어쓰기', 'Tab · ⇧Tab'),
+    HelpRow('노드 옮기기', '⌥↑ · ⌥↓'),
+    HelpRow('지우기', '⌫'),
+    HelpRow('맵으로 (패널은 열린 채)', 'Esc · F6'),
   ]),
   ('메모', [
-    ('Enter · Tab', '줄바꿈 · 들여쓰기'),
-    ('Esc', '적용하고 닫기'),
+    HelpRow('줄바꿈', 'Enter'),
+    HelpRow('들여쓰기', 'Tab'),
+    HelpRow('적용하고 닫기', 'Esc · ⌘Enter'),
   ]),
   ('파일 · 화면', [
-    ('⌘O · ⇧⌘S', '열기 · 다른 이름으로 저장 (새 맵·.md로 내보내기는 「파일」 메뉴)'),
-    // Chromium의 폴더 선택(showDirectoryPicker)은 홈·다운로드 폴더 자체를 막는다(web_access.dart pickDir)
-    if (kIsWeb) ('', '웹에서는 다운로드·홈 폴더 자체에 저장할 수 없음 — 그 안에 폴더를 만들어 고른다'),
-    ('⇧⌘L', '레이아웃: 오른쪽 트리 → 왼쪽 트리 → 양쪽 방사형 → 아래로 조직도 → 위로 조직도 (선 모양·토픽 모양은 꾸밈 패널 「맵」 — 빈 곳을 누르고 ⇧⌘K)'),
-    ('⌘= · ⌘- · ⌘0', '확대 · 축소 · 전체 맞춤'),
-    ('Esc · ⇧Tab', '맵에서 상단 바 첫 버튼 · 마지막 버튼으로 (상단 바에서 Esc는 맵으로)'),
+    HelpRow('열기', '⌘O', detail: '.md 가져오기도', cmd: Cmd.open),
+    HelpRow('다른 이름으로 저장', '⇧⌘S', detail: '새 맵·.md 내보내기는 「파일」 메뉴', cmd: Cmd.saveAs),
+    HelpRow('일정 패널', '⇧⌘G', detail: '날짜가 있는 토픽을 간트·달력으로', cmd: Cmd.gantt),
+    HelpRow('레이아웃 전환', '⇧⌘L', detail: '오른쪽 트리 → 왼쪽 트리 → 방사형 → 조직도(아래) → 조직도(위)', cmd: Cmd.layout),
+    HelpRow('확대', '⌘=', cmd: Cmd.zoomIn),
+    HelpRow('축소', '⌘-', cmd: Cmd.zoomOut),
+    HelpRow('전체 맞춤', '⌘0', cmd: Cmd.fit),
+    HelpRow('상단 바로', 'Esc · ⇧Tab', detail: '첫 버튼 · 마지막 버튼 (상단 바에서 Esc는 맵으로)'),
   ]),
   ('알아 두기', [
-    ('한글 입력 중', '조합 중에는 단축키가 작동하지 않습니다 — 글자를 먼저 끝내세요'),
-    ('파일 이름 루트', '맨 위 제목이 없는 .md는 루트가 파일 이름이라 고칠 수 없습니다'),
-    ('그림', '⌘V로 붙여넣거나 꾸밈 패널 「그림 넣기…」 — 맵 파일 안에 함께 저장됩니다'),
+    HelpRow('한글 조합 중에는 단축키가 작동하지 않음', '', detail: '글자를 먼저 끝내세요'),
+    HelpRow('파일 이름 루트는 고칠 수 없음', '', detail: '맨 위 제목이 없는 .md는 루트가 파일 이름'),
+    HelpRow('그림 넣기', '⌘V', detail: '또는 꾸밈 패널 「그림 넣기…」 — 맵 파일 안에 함께 저장'),
+    // Chromium의 폴더 선택(showDirectoryPicker)은 홈·다운로드 폴더 자체를 막는다(web_access.dart pickDir)
+    if (kIsWeb) HelpRow('웹에서는 다운로드·홈 폴더 자체에 저장할 수 없음', '', detail: '그 안에 폴더를 만들어 고른다'),
   ]),
 ];
 
-/// 맥이 아니면 수정 키 기호를 글자로: ⌘ → Ctrl+, ⌥ → Alt+, ⇧ → Shift+(⌫는 그대로). 표의 키·설명 모두
-String keyLabel(String s, {bool? apple}) {
+/// 맥이 아니면 수정 키 기호를 글자로: ⌘ → Ctrl+, ⌥ → Alt+, ⇧ → Shift+(⌫는 그대로). 바꾼 키를 반영하지 않는다(기본값 표시용)
+String platformKeys(String s, {bool? apple}) {
   if (apple ?? appleKeys()) return s;
   return s.replaceAll('⌘+', 'Ctrl+').replaceAll('⇧⌘', 'Ctrl+Shift+').replaceAll('⌘', 'Ctrl+').replaceAll('⌥', 'Alt+').replaceAll('⇧', 'Shift+');
 }
 
-/// 플랫폼에 맞춘 도움말 표. 휴대폰(전체 화면 아웃라인)은 아웃라인 Esc·F6가 닫고 맵으로(controller.dart _OutlineHost.escape)
+/// 글 속 키 표기: 도움말에서 바꾼 키를 반영하고(keymap.relabel) 플랫폼에 맞춘다. 메뉴·툴팁·힌트·알림이 모두 이것을 거친다
+String keyLabel(String s, {bool? apple}) => platformKeys(keymap.relabel(s), apple: apple);
+
+/// 플랫폼에 맞춘 도움말 표(바꾼 키 반영). 휴대폰(전체 화면 아웃라인)은 아웃라인 Esc·F6가 닫고 맵으로(controller.dart _OutlineHost.escape)
 List<HelpGroup> helpTable({bool? apple, bool phone = false}) {
   final a = apple ?? appleKeys();
   return [
     for (final (title, rows) in help)
-      (title, [for (final (k, w) in rows) (keyLabel(k, apple: a), keyLabel(phone && k == 'Esc · F6' ? '닫고 맵으로' : w, apple: a))]),
+      (title, [
+        for (final r in rows)
+          HelpRow(
+            phone && r.keys == 'Esc · F6' ? '닫고 맵으로' : r.what,
+            r.cmd == null ? keyLabel(r.keys, apple: a) : platformKeys(keymap.of(r.cmd!), apple: a), // 고정 줄에 든 바꿀 수 있는 키도 지금 키로
+            detail: r.detail == null ? null : keyLabel(r.detail!, apple: a),
+            cmd: r.cmd,
+          ),
+      ]),
   ];
 }

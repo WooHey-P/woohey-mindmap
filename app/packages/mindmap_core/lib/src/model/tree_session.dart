@@ -39,6 +39,26 @@ const knownStyleKeys = {'fill', 'shape', 'branch'};
   return x is num && y is num && x.isFinite && y.isFinite ? (x: x.toDouble(), y: y.toDouble()) : null;
 }
 
+final _isoDate = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+/// 'YYYY-MM-DD'이고 실제 있는 날짜인가(2026-02-30 아님)
+bool isIsoDate(String v) {
+  final m = _isoDate.firstMatch(v);
+  if (m == null) return false;
+  final y = int.parse(m[1]!), mo = int.parse(m[2]!), d = int.parse(m[3]!);
+  final t = DateTime.utc(y, mo, d);
+  return t.year == y && t.month == mo && t.day == d;
+}
+
+/// 일정(날짜만 — style.schedule {start?, end?}, 'YYYY-MM-DD'). 하나만 있어도 된다. 없거나 손상이면 null(손상 값은 보존만)
+({String? start, String? end})? scheduleOf(TNode n) {
+  final f = n.style?['schedule'];
+  if (f is! Map) return null;
+  String? d(Object? v) => v is String && isIsoDate(v) ? v : null;
+  final s = d(f['start']), e = d(f['end']);
+  return s == null && e == null ? null : (start: s, end: e);
+}
+
 /// 자유 배치 자리(style.offset {dx, dy} — 자동 배치 자리에서 하위째 옮긴 거리, 루트·떠 있는 토픽 제외). 없거나 손상이면 null
 ({double dx, double dy})? nodeOffset(TNode n) {
   if (n.parent == null || floatPos(n) != null) return null;
@@ -304,6 +324,32 @@ class TreeSession {
     return true;
   }
 
+  /// 여러 명령을 실행 취소 한 단계로(여러 토픽에 같은 꾸밈·할 일 등). 하나라도 실패하면 모두 되돌리고 그 실패를 돌려준다
+  CmdResult batch(Iterable<CmdResult Function()> cmds) {
+    if (readOnly) return _fail('read-only', '읽기 전용 문서입니다.');
+    final n0 = _undo.length;
+    final before = encodeContent(_doc);
+    final selB = _selection, rangeB = _range;
+    final redoB = [..._redo]; // 실패하면 다시 실행 이력도 그대로
+    for (final c in cmds) {
+      final r = c();
+      if (r is! CmdFail) continue;
+      if (_undo.length > n0) {
+        _undo.removeRange(n0, _undo.length);
+        _jump(before, selB, rangeB, TReason.cmd);
+      }
+      _redo
+        ..clear()
+        ..addAll(redoB);
+      return r;
+    }
+    if (_undo.length == n0) return CmdOk(false, _selection);
+    final last = _undo.last;
+    _undo.removeRange(n0, _undo.length);
+    _undo.add(_Step(before, last.after, selB, last.selAfter, rangeB, last.rangeAfter));
+    return CmdOk(true, _selection);
+  }
+
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
 
@@ -337,6 +383,22 @@ class TreeSession {
       final n = nodeOf(id)!;
       if (n.checked == checked) return (changed: false, focus: id);
       n.checked = checked;
+      return (changed: true, focus: id);
+    });
+  }
+
+  /// 일정 바꾸기(둘 다 null = 지우기). 시작이 종료보다 늦으면 거부. 한 번 = 실행 취소 한 단계
+  CmdResult setSchedule(String id, String? start, String? end) {
+    if (nodeOf(id) == null) return _fail('unknown-node', MSG.unknown);
+    if ((start != null && !isIsoDate(start)) || (end != null && !isIsoDate(end))) return _fail('bad-date', '날짜 형식이 맞지 않습니다(YYYY-MM-DD).');
+    if (start != null && end != null && start.compareTo(end) > 0) return _fail('bad-range', '시작 날짜가 종료 날짜보다 늦습니다.');
+    return _run(() {
+      final n = nodeOf(id)!;
+      final old = scheduleOf(n);
+      if (old?.start == start && old?.end == end && (old != null || n.style?['schedule'] == null)) return (changed: false, focus: id);
+      final rest = {for (final e in (n.style ?? const <String, Object?>{}).entries) if (e.key != 'schedule') e.key: e.value};
+      final next = start == null && end == null ? null : {'start': ?start, 'end': ?end};
+      n.style = next == null && rest.isEmpty ? null : {...rest, 'schedule': ?next};
       return (changed: true, focus: id);
     });
   }
@@ -441,6 +503,20 @@ class TreeSession {
         _doc.relationships.add({'id': id, 'from': fromId, 'to': toId, 'label': lb});
         lastRelationship = id;
       }
+      return (changed: true, focus: _selection);
+    });
+  }
+
+  /// 관계선 몸통 옮기기: 곡선 가운데를 기본 자리에서 (dx, dy)만큼(맵 좌표, 양 끝은 그대로). 0, 0이면 기본 모양으로
+  CmdResult setRelationshipBend(String id, double dx, double dy) {
+    final i = _doc.relationships.indexWhere((r) => r['id'] == id);
+    if (i < 0) return _fail('unknown-relation', MSG.unknown);
+    if (!dx.isFinite || !dy.isFinite) return _fail('bad-pos', MSG.unchanged);
+    return _run(() {
+      final r = _doc.relationships[i], old = r['bend'];
+      final next = dx == 0 && dy == 0 ? null : {'x': dx, 'y': dy};
+      if (old is Map && next != null ? old['x'] == dx && old['y'] == dy : old == next) return (changed: false, focus: _selection);
+      _doc.relationships[i] = {for (final e in r.entries) if (e.key != 'bend') e.key: e.value, 'bend': ?next};
       return (changed: true, focus: _selection);
     });
   }

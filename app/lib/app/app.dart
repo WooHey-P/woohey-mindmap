@@ -14,6 +14,7 @@ import '../outline/outline_view.dart';
 import '../ui/help_table.dart' show keyLabel;
 import 'controller.dart';
 import 'deco_panel.dart';
+import 'gantt_panel.dart';
 import 'hints.dart';
 import 'theme.dart';
 import 'touch_bar.dart';
@@ -137,6 +138,29 @@ Widget _withToast(AppController c, Widget child) => Builder(
           height: 1,
           child: Semantics(liveRegion: true, label: c.liveAssert, child: const SizedBox.shrink()),
         ),
+        if (c.keyTipMsg case final tip?)
+          Positioned(
+            right: 16,
+            bottom: 50,
+            child: IgnorePointer(
+              child: Container(
+                key: const ValueKey('key-tip'),
+                padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
+                decoration: BoxDecoration(
+                  color: col.surface,
+                  border: Border.all(color: col.line),
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: const [BoxShadow(color: Color(0x26000000), offset: Offset(0, 6), blurRadius: 18)],
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.keyboard_outlined, size: 15, color: col.accent),
+                  const SizedBox(width: 8),
+                  Text('${tip.what} — 단축키 ', style: TextStyle(fontSize: 12, color: col.muted)),
+                  Kbd(tip.key),
+                ]),
+              ),
+            ),
+          ),
         if (msg != null)
           Positioned(
             left: 16,
@@ -147,11 +171,12 @@ Widget _withToast(AppController c, Widget child) => Builder(
                 liveRegion: true,
                 child: Container(
                   key: const ValueKey('toast'),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                  constraints: const BoxConstraints(maxWidth: 560),
                   decoration: BoxDecoration(
                     color: col.text,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: const [BoxShadow(color: Color(0x14000000), offset: Offset(0, 6), blurRadius: 20)],
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: const [BoxShadow(color: Color(0x33000000), offset: Offset(0, 8), blurRadius: 28)],
                   ),
                   child: Text(msg, style: TextStyle(color: col.bg, fontSize: 13)),
                 ),
@@ -208,7 +233,14 @@ class _EditorScreenState extends State<EditorScreen> {
       container: true,
       label: '마인드맵',
       value: c.inputLabel,
-      child: ColoredBox(color: col.bg, child: _map),
+      child: ColoredBox(
+        color: col.bg,
+        // 관계선 이름 입력란은 맵 Focus 밖(맵 키 라우터가 Enter·글자를 가로채지 않게), 위치는 맵과 같은 좌표
+        child: Stack(fit: StackFit.expand, children: [
+          _map,
+          if (c.relEditing != null) _RelationField(key: ValueKey('rel-edit-${c.relEditing}'), c: c, id: c.relEditing!),
+        ]),
+      ),
     );
     Widget panel() => DecoratedBox(
           decoration: BoxDecoration(
@@ -247,6 +279,8 @@ class _EditorScreenState extends State<EditorScreen> {
                               // 아웃라인·메모: 고정 폭(넓은 창에서 맵을 40%씩 가리지 않게), 좁은 창은 화면의 40%까지
                               if (side) SizedBox(width: (MediaQuery.sizeOf(context).width * 0.4).clamp(0, 380), child: panel()),
                               if (c.decoOpen) SizedBox(width: 300, child: DecoPanel(c: c)),
+                              // 일정 간트: 날짜 칸이 보이게 넓게(창의 45%, 320–640)
+                              if (c.ganttOpen) SizedBox(width: (MediaQuery.sizeOf(context).width * 0.45).clamp(320, 640), child: GanttPanel(c: c)),
                             ],
                           ),
                   ),
@@ -273,6 +307,102 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 }
 
+/// 관계선 이름을 그 선의 이름 자리에서 고치는 입력란: Enter = 반영, Esc = 그만두기, 밖을 누르면 반영
+class _RelationField extends StatefulWidget {
+  final AppController c;
+  final String id;
+  const _RelationField({super.key, required this.c, required this.id});
+
+  @override
+  State<_RelationField> createState() => _RelationFieldState();
+}
+
+class _RelationFieldState extends State<_RelationField> {
+  late final TextEditingController _text;
+  final _focus = FocusNode(debugLabel: 'relation-name');
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = widget.c.s;
+    final r = s is WhSession ? s.relations().where((x) => x.id == widget.id).firstOrNull : null;
+    _text = TextEditingController(text: r?.label ?? '')..selection = TextSelection(baseOffset: 0, extentOffset: (r?.label ?? '').length);
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _finish(_text.text); // 밖을 누르면 반영
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _focus.requestFocus() : null);
+  }
+
+  void _finish(String? v) {
+    if (_done) return;
+    _done = true;
+    widget.c.finishRelationEdit(v);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final col = AppColors.of(context);
+    return ListenableBuilder(
+      listenable: widget.c.view.geometry,
+      builder: (context, _) {
+        final at = widget.c.view.relationLabelAt(widget.id);
+        if (at == null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _finish(null)); // 선이 사라짐(접힘·삭제)
+          return const SizedBox.shrink();
+        }
+        const w = 200.0, h = 32.0;
+        return Stack(children: [
+          Positioned(
+            left: at.dx - w / 2,
+            top: at.dy - h / 2,
+            width: w,
+            height: h,
+            child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, e) {
+                if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+                  _finish(null);
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: Material(
+                type: MaterialType.transparency,
+                child: TextField(
+                  key: const ValueKey('rel-name'),
+                  controller: _text,
+                  focusNode: _focus,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: col.text),
+                  onSubmitted: _finish,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '관계선 이름',
+                    filled: true,
+                    fillColor: col.surface,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: col.accent), borderRadius: BorderRadius.circular(6)),
+                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: col.focus, width: 2), borderRadius: BorderRadius.circular(6)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
 class _Sep extends StatelessWidget {
   const _Sep();
   @override
@@ -286,10 +416,12 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final col = AppColors.of(context);
-    final k = TextStyle(fontSize: 11, color: col.faint);
     final st = c.saveStatus;
+    // 파일에 이어진 문서는 손을 멈추면 자동 저장되므로 경고색 대신 차분한 「자동 저장 대기」. 파일이 없거나 자동 저장이 멈췄을 때만 경고
+    final autoOn = AppController.autoSaveDelay != null && c.flow.autoSaves;
+    final noFile = st == SaveStatus.dirty && c.flow.handle == null;
     final (stText, stFg, stBg) = switch (st) {
-      SaveStatus.dirty => ('저장 안 됨', col.warn, col.warnWeak),
+      SaveStatus.dirty => autoOn ? ('자동 저장 대기', col.muted, col.surface2) : ('저장 안 됨', col.warn, col.warnWeak),
       SaveStatus.saving => ('저장 중…', col.muted, col.surface2),
       SaveStatus.saved => ('저장됨', col.ok, null),
       SaveStatus.failed => ('저장 실패', col.danger, col.dangerWeak),
@@ -307,18 +439,31 @@ class _TopBar extends StatelessWidget {
           // 데스크톱: 이름·상태 칸이 남는 폭을 모두 차지 — 「저장됨 ↔ 저장 안 됨」처럼 글자가 바뀌어도 오른쪽 버튼이 움직이지 않는다
           (false, false) => Expanded(child: ClipRect(child: SingleChildScrollView(scrollDirection: Axis.horizontal, physics: const NeverScrollableScrollPhysics(), child: info))),
         };
-    final outline = AppButton(
-      key: const ValueKey('btn-outline'),
-      pressed: c.outlineOpen,
-      onPressed: c.toggleOutline,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text('☰ 아웃라인 '),
-          if (!phone) Text(keyLabel('⌘\\'), style: k),
-        ],
-      ),
-    );
+    // 좁은 데스크톱 창: 도구 버튼은 아이콘만(이름·저장 상태·「파일로 저장…」이 잘리지 않게)
+    final narrow = !phone && !touch && MediaQuery.sizeOf(context).width < 1000;
+    // 도구 버튼: 아이콘 + 이름, 단축키는 올리면 보이는 설명으로(바를 가볍게)
+    Widget tool(String key, IconData icon, String label, {String? shortcut, VoidCallback? onPressed, bool? pressed, String? sem, FocusNode? focusNode, bool iconOnly = false}) {
+      final bare = iconOnly || narrow;
+      return AppButton(
+        key: ValueKey(key),
+        style: BtnStyle.flat,
+        height: 32,
+        icon: bare,
+        pressed: pressed,
+        focusNode: focusNode,
+        semanticsLabel: sem ?? (bare ? label : null),
+        tooltip: phone ? null : (shortcut == null ? label : '$label  ${keyLabel(shortcut)}'),
+        onPressed: onPressed == null || shortcut == null
+            ? onPressed
+            : () {
+                onPressed();
+                c.keyTip(sem ?? label, shortcut);
+              },
+        child: bare ? Icon(icon, size: 18) : Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 17), const SizedBox(width: 6), Text(label)]),
+      );
+    }
+
+    final outline = tool('btn-outline', Icons.view_sidebar_outlined, '아웃라인', shortcut: '⌘\\', pressed: c.outlineOpen, onPressed: c.toggleOutline);
     Widget bar(List<Widget> kids) => touch ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: kids)) : Row(children: kids);
     return Focus(
       focusNode: c.topFocus,
@@ -332,7 +477,7 @@ class _TopBar extends StatelessWidget {
       },
       child: FocusTraversalGroup(
         child: Container(
-          height: 48,
+          height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: col.surface,
@@ -356,9 +501,11 @@ class _TopBar extends StatelessWidget {
                   child: AppButton(
                     key: const ValueKey('btn-file'),
                     focusNode: c.fileButton,
-                    style: BtnStyle.ghost,
+                    style: BtnStyle.flat,
+                    height: 32,
+                    pressed: c.menuOpen ? true : null,
                     onPressed: () => c.menuOpen ? c.closeMenu(true) : c.openMenu(),
-                    child: const Text('≡ 파일 ▾'),
+                    child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.menu_rounded, size: 18), SizedBox(width: 6), Text('파일'), Icon(Icons.expand_more_rounded, size: 16)]),
                   ),
                 ),
               ),
@@ -375,7 +522,7 @@ class _TopBar extends StatelessWidget {
                             c.fileName,
                             overflow: TextOverflow.ellipsis,
                             maxLines: 1,
-                            style: TextStyle(fontWeight: FontWeight.w600, color: col.text, fontSize: 14),
+                            style: TextStyle(fontWeight: FontWeight.w700, color: col.text, fontSize: 15),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -383,19 +530,53 @@ class _TopBar extends StatelessWidget {
                           liveRegion: true,
                           child: StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg, hollowDot: st == SaveStatus.saved),
                         ),
+                        // 새 맵·가져온 .md: 파일 위치를 한 번 정하면 그다음부터 자동 저장
+                        if (noFile) ...[
+                          const SizedBox(width: 8),
+                          AppButton(
+                            key: const ValueKey('btn-save-file'),
+                            style: BtnStyle.primary,
+                            height: 26,
+                            fontSize: 12,
+                            tooltip: '저장 위치를 정하면 그다음부터 자동 저장  ${keyLabel('⌘S')}',
+                            onPressed: () {
+                              c.flow.save();
+                              c.keyTip('저장', '⌘S');
+                            },
+                            child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.save_alt_rounded, size: 14), SizedBox(width: 4), Text('파일로 저장…')]),
+                          ),
+                        ],
                         if (bs != null) ...[
                           const SizedBox(width: 8),
                           Semantics(
                             label: c.ui.backupLabel(bs),
                             excludeSemantics: true,
-                            child: Text(
-                              switch (bs) {
-                                BackupState.pending => '백업 중…',
-                                BackupState.done => '백업됨',
-                                BackupState.failed => '백업 실패',
-                              },
-                              key: const ValueKey('backup-state'),
-                              style: TextStyle(fontSize: 11, color: bs == BackupState.failed ? col.danger : col.muted, fontWeight: bs == BackupState.failed ? FontWeight.w600 : null),
+                            child: Tooltip(
+                              message: c.ui.backupLabel(bs),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                Icon(
+                                  switch (bs) {
+                                    BackupState.pending => Icons.cloud_upload_outlined,
+                                    BackupState.done => Icons.cloud_done_outlined,
+                                    BackupState.failed => Icons.cloud_off_outlined,
+                                  },
+                                  size: 14,
+                                  color: bs == BackupState.failed ? col.danger : col.faint,
+                                ),
+                                // 좁은 창은 아이콘만(실패는 글자까지)
+                                if (!narrow || bs == BackupState.failed) ...[
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    switch (bs) {
+                                      BackupState.pending => '백업 중…',
+                                      BackupState.done => '백업됨',
+                                      BackupState.failed => '백업 실패',
+                                    },
+                                    key: const ValueKey('backup-state'),
+                                    style: TextStyle(fontSize: 11, color: bs == BackupState.failed ? col.danger : col.muted, fontWeight: bs == BackupState.failed ? FontWeight.w600 : null),
+                                  ),
+                                ],
+                              ]),
                             ),
                           ),
                         ],
@@ -420,39 +601,38 @@ class _TopBar extends StatelessWidget {
                 const SizedBox(width: 8),
                 outline,
                 gap,
-                AppButton(key: const ValueKey('btn-more'), focusNode: c.helpButton, icon: true, semanticsLabel: '더 보기', onPressed: c.moreMenu, child: const Text('⋯')),
+                tool('btn-more', Icons.more_horiz_rounded, '더 보기', focusNode: c.helpButton, onPressed: c.moreMenu, iconOnly: true),
               ] else ...[
               touch ? const SizedBox(width: 12) : const SizedBox(width: 8),
-              AppButton(
-                key: const ValueKey('btn-deco'),
-                semanticsLabel: '꾸밈 패널',
-                pressed: c.decoOpen,
-                onPressed: c.toggleDeco,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [const Text('꾸밈 '), Text(keyLabel('⇧⌘K'), style: k)]),
-              ),
+              tool('btn-deco', Icons.palette_outlined, '꾸밈', shortcut: '⇧⌘K', sem: '꾸밈 패널', pressed: c.decoOpen, onPressed: c.toggleDeco),
               gap,
-              AppButton(
-                key: const ValueKey('btn-layout'),
-                semanticsLabel: '레이아웃 전환, 현재 ${c.layoutName}',
-                onPressed: c.toggleLayout,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('⇄ ${c.layoutName} '),
-                    Text(keyLabel('⇧⌘L'), style: k),
-                  ],
-                ),
-              ),
+              // 구조: 순환이 아니라 꾸밈 패널의 구조 썸네일을 연다(순환은 ⇧⌘L로 남김)
+              tool('btn-layout', Icons.account_tree_outlined, c.layoutName, sem: '구조 고르기, 현재 ${c.layoutName}', pressed: c.decoOpen && c.mapSelected, onPressed: c.openStructure),
+              gap,
+              tool('btn-gantt', Icons.view_timeline_outlined, '일정', shortcut: '⇧⌘G', sem: '일정 간트 패널', pressed: c.ganttOpen, onPressed: c.toggleGantt),
               gap,
               outline,
               const _Sep(),
-              AppButton(key: const ValueKey('btn-zoom-out'), icon: true, semanticsLabel: '축소', onPressed: () => c.view.zoom(-0.1), child: const Text('−')),
+              // 배율: − 지금 배율 +
+              Container(
+                height: 32,
+                decoration: BoxDecoration(color: col.surface2, borderRadius: BorderRadius.circular(8)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  tool('btn-zoom-out', Icons.remove_rounded, '축소', shortcut: '⌘-', onPressed: () => c.view.zoom(-0.1), iconOnly: true),
+                  ListenableBuilder(
+                    listenable: c.view.transform,
+                    builder: (context, _) => SizedBox(
+                      width: 44,
+                      child: Text('${(c.view.scale * 100).round()}%', key: const ValueKey('zoom-level'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: col.muted, fontFeatures: const [FontFeature.tabularFigures()])),
+                    ),
+                  ),
+                  tool('btn-zoom-in', Icons.add_rounded, '확대', shortcut: '⌘=', onPressed: () => c.view.zoom(0.1), iconOnly: true),
+                ]),
+              ),
               gap,
-              AppButton(key: const ValueKey('btn-zoom-in'), icon: true, semanticsLabel: '확대', onPressed: () => c.view.zoom(0.1), child: const Text('+')),
-              gap,
-              AppButton(key: const ValueKey('btn-fit'), semanticsLabel: '전체 맞춤', onPressed: c.view.fit, child: const Text('⤢ 맞춤')),
+              tool('btn-fit', Icons.fit_screen_outlined, '전체 맞춤', shortcut: '⌘0', onPressed: c.view.fit, iconOnly: true),
               const _Sep(),
-              AppButton(key: const ValueKey('btn-help'), focusNode: c.helpButton, icon: true, semanticsLabel: '단축키 도움말', onPressed: c.help, child: const Text('?')),
+              tool('btn-help', Icons.keyboard_outlined, '단축키 도움말', shortcut: '⌘/', focusNode: c.helpButton, onPressed: c.help, iconOnly: true),
               ],
             ],
           ),
@@ -520,6 +700,7 @@ class _FileMenuState extends State<_FileMenu> {
         onPressed: () {
           c.closeMenu(false);
           run();
+          c.keyTip(label, key);
         },
       );
     }

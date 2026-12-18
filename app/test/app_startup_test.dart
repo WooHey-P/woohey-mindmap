@@ -1,4 +1,6 @@
 // 앱 부팅·첫 화면·첫 저장(새 맵 흐름). 메모리 파일만 — 실제 사용자 파일 없음.
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +65,50 @@ void main() {
     expect(c.fileName, '여행.md');
     expect(c.windowTitle, '여행.md — woohey mindmap');
     expect(c.edit.focusNode.hasFocus, true);
+    await close(t, e);
+  }, variant: mac);
+
+  // 새 맵은 루트 제목이 이름, 「파일로 저장…」 한 번이면 그다음부터 자동 저장(「자동 저장 대기」 → 「저장됨」)
+  testWidgets('새 맵: 이름 = 루트 제목, 「파일로 저장…」 → 자동 저장 안내, 편집하면 「자동 저장 대기」 뒤 3초 후 저장', (t) async {
+    AppController.autoSaveDelay = const Duration(seconds: 3);
+    addTearDown(() => AppController.autoSaveDelay = null);
+    final e = await pumpApp(t);
+    final c = e.c;
+    await press(t, LogicalKeyboardKey.enter);
+    expect(c.fileName, '제목 없음');
+    await type(t, '여행');
+    await press(t, LogicalKeyboardKey.tab);
+    await type(t, '제주');
+    await press(t, LogicalKeyboardKey.enter);
+    await t.pump(const Duration(seconds: 4)); // 파일이 없으면 자동 저장하지 않는다
+    expect(e.fa.files, isEmpty);
+    expect(c.fileName, '여행');
+    expect(find.text('저장 안 됨'), findsOneWidget);
+    expect(find.byKey(const ValueKey('btn-save-file')), findsOneWidget);
+
+    await t.tap(find.byKey(const ValueKey('btn-save-file')));
+    await t.pumpAndSettle();
+    expect(find.text('저장할 파일 이름'), findsOneWidget);
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    await c.flow.backupIdle();
+    await t.pump();
+    expect(e.fa.get('여행.md'), utf('# 여행\n\n- 제주\n'));
+    expect(c.saveStatus, SaveStatus.saved);
+    expect(c.toastMsg, contains('3초 뒤 자동 저장'));
+    expect(find.byKey(const ValueKey('btn-save-file')), findsNothing);
+
+    c.focusMap();
+    await t.pump();
+    await press(t, LogicalKeyboardKey.tab);
+    await type(t, '성산');
+    await press(t, LogicalKeyboardKey.enter);
+    expect(find.text('자동 저장 대기'), findsOneWidget);
+    expect(find.text('저장 안 됨'), findsNothing);
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpAndSettle();
+    expect(c.saveStatus, SaveStatus.saved);
+    expect(utf8.decode(e.fa.get('여행.md')!), contains('성산'));
     await close(t, e);
   }, variant: mac);
 

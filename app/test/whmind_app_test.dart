@@ -10,6 +10,7 @@ import 'package:mindmap_core/model.dart' as m;
 import 'package:woohey_mindmap/doc/wh_session.dart';
 import 'package:woohey_mindmap/file/assets.dart' show ImageInput;
 import 'package:woohey_mindmap/file/fake.dart';
+import 'package:woohey_mindmap/app/welcome.dart' show firstLine;
 
 import 'app_harness.dart';
 
@@ -36,6 +37,11 @@ Future<AppEnv> openWh(WidgetTester t, [Uint8List? bytes]) async {
 m.TDoc saved(AppEnv e) => m.decodePackage(e.fa.get('map.whmind')!).doc;
 
 void main() {
+  test('첫 화면 복구 목록 이름: 루트 제목의 꾸밈 주석(일정·색)은 뗀다', () {
+    expect(firstLine('# Plan <!-- mm: end=2027-01-06 -->\n\n- 가\n'), 'Plan');
+    expect(firstLine('# 계획\n'), '계획');
+  });
+
   testWidgets('열기: 트리가 맵에 그대로(꾸밈은 투영 주석으로 — 맵에는 안 보임), 저장 상태', (t) async {
     final e = await openWh(t);
     final c = e.c;
@@ -183,10 +189,16 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
-  testWidgets('기본 형식(.whmind): 새 맵은 .whmind 세션', (t) async {
+  testWidgets('기본 형식(.whmind): 새 맵은 .whmind 세션, 무지개 가지로 시작(편집 아님 — 실행 취소 없음)', (t) async {
     final e = await pumpApp(t, whmind: true);
     await press(t, LogicalKeyboardKey.enter); // 첫 화면 「새 맵」
-    expect(e.c.s, isA<WhSession>());
+    final s = e.c.s as WhSession;
+    expect([s.t.doc.layout['rainbow'], e.c.view.style.rainbow, s.dirty, s.t.canUndo], [true, true, false, false]);
+    // 새 맵 이름 = 루트의 보이는 제목(일정·색 꾸밈 주석은 이름이 아니다)
+    s.t.rename(s.t.tree.id, 'Plan');
+    s.setSchedule(s.t.tree.id, null, '2027-01-06');
+    e.c.flow.refresh();
+    expect(e.c.fileName, 'Plan');
     await close(t, e);
   }, variant: mac);
 

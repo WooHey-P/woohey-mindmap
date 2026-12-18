@@ -35,6 +35,8 @@ class MapStage extends StatelessWidget {
         onFloatMoved: router.h.floatMoved,
         floatAllowed: router.h.floatAllowed,
         onFreeMove: router.h.freeMove,
+        onRelationBend: router.h.relationBend,
+        relationAllowed: router.h.relationAllowed,
       ),
       EditField(edit: edit, view: view, touch: touch),
       AddHandles(view: view, edit: edit, onAdd: router.addFromHandle),

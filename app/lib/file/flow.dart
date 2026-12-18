@@ -199,7 +199,12 @@ class FileFlow {
     final s = h.session();
     if (s == null) return '';
     final fh = _handles[s];
-    return fh != null ? fh.name : (s.untitled ? s.name : '${s.name}.${_extOf(s)}');
+    if (fh != null) return fh.name;
+    if (!s.untitled) return '${s.name}.${_extOf(s)}';
+    // 새 맵: 루트 제목이 있으면 그 이름으로 보인다(첫 저장 때 제안하는 이름과 같은 출처)
+    final r = s.tree;
+    final t = r.virtual ? '' : splitDecoText(r.title).title.trim(); // 꾸밈 주석(색·일정)은 이름이 아니다
+    return t.isEmpty ? s.name : t;
   }
 
   /// 상단 바 상태: 새 맵(파일 없음)·열린 미확정 입력도 「저장 안 됨」
@@ -401,6 +406,12 @@ class FileFlow {
       if (!_autoOk(s, fh)) return false;
       return _saveTo(_capture(s, fh), null, true); // 안전 취소(다른 이름 저장·전환 시작)는 멈추지 않는다 — 멈춤은 실패 경로만
     });
+  }
+
+  /// 지금 문서가 파일에 이어져 있고 자동 저장이 멈추지 않았는가(상단 바 「자동 저장 대기」 ↔ 「저장 안 됨」)
+  bool get autoSaves {
+    final s = h.session();
+    return s != null && _handles[s] != null && _autoHold[s] != true;
   }
 
   /// 저장 중인가(직접·자동) — 컨트롤러는 끝난 뒤 자동 저장을 다시 예약한다
@@ -742,7 +753,7 @@ class FileFlow {
     final cur = _handles[s];
     final root = s.tree;
     final ext = _extOf(s);
-    final name = cur != null ? cur.name : suggestedName(root.virtual ? (s.untitled ? '' : s.name) : root.title, ext: ext);
+    final name = cur != null ? cur.name : suggestedName(root.virtual ? (s.untitled ? '' : s.name) : splitDecoText(root.title).title, ext: ext);
     final d = await _chooseDest(name, current: cur, forbid: _importedFrom[s], ext: ext);
     if (d == null) return false; // 취소: 내용·선택·「저장 안 됨」 그대로
     if (d.current) return run(() => _saveTo(_capture(s, cur)));
@@ -1239,7 +1250,7 @@ class FileFlow {
     if (!await confirmLeave()) return false;
     await _leaveCurrent();
     _failed = false;
-    await h.load(whmindMode ? WhSession.blank() : newSession());
+    await h.load(whmindMode ? WhSession.blank(layout: {'rainbow': true}) : newSession()); // 새 맵은 가지마다 다른 색으로 시작(꾸밈 「맵」에서 끌 수 있다)
     h.beginRootTitle();
     refresh();
     return true;

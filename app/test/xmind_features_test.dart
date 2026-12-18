@@ -7,7 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart' show kPrimaryMouseButton, kSecondaryMouseButton, PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show ValueKey, TextField, FocusManager;
+import 'package:material_ui/material_ui.dart' show ValueKey, FocusManager;
 import 'package:mindmap_core/model.dart' as m;
 import 'package:mindmap_core/mindmap_core.dart' show RangeSel;
 import 'package:woohey_mindmap/app/controller.dart';
@@ -17,7 +17,8 @@ import 'package:woohey_mindmap/file/fake.dart';
 import 'package:woohey_mindmap/input/router.dart' show TouchAct;
 import 'package:woohey_mindmap/map/deco.dart';
 import 'package:woohey_mindmap/map/layout.dart';
-import 'package:woohey_mindmap/map/map_view.dart' show MapView, MapPointer, menuAction;
+import 'package:woohey_mindmap/map/schedule.dart' show isoOf, dayLabel;
+import 'package:woohey_mindmap/map/map_view.dart' show MapView, MapPointer, menuAction, relationGeom;
 import 'package:woohey_mindmap/outline/outline_tree.dart' show OutlineTreePanel;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction, SemanticsAction;
 import 'package:woohey_mindmap/outline/outline_tree.dart' show notePreview;
@@ -35,6 +36,167 @@ Future<AppEnv> openWh(WidgetTester t, m.TDoc d) async {
 }
 
 void main() {
+  // 여러 토픽을 고른 상태의 기능은 고른 토픽 모두에
+  testWidgets('여러 선택: ⌥. 모두 접기·펼치기, ⇧⌘X 할 일·⇧⌘B 경계·꾸밈 패널 색·일정 지우기는 모두에 + 실행 취소 한 단계, 선택은 그대로', (t) async {
+    final e = await openWh(t, m.TDoc(root: m.TNode(title: 'R', children: [
+      m.TNode(title: 'A', children: [m.TNode(title: 'A1')]),
+      m.TNode(title: 'B', children: [m.TNode(title: 'B1')]),
+      m.TNode(title: 'C'),
+    ])));
+    final c = e.c;
+    final s = c.s as WhSession;
+    String id(String title) => s.t.doc.nodes.firstWhere((n) => splitDecoText(n.title).title.trim() == title).id;
+    final abc = [id('A'), id('B'), id('C')];
+    Deco deco(String x) => parseDeco(splitDeco(s.nodeOf(x)!).raw);
+    s.select(id('A'));
+    c.sync(false);
+    c.focusMap();
+    await t.pump();
+    await press(t, LogicalKeyboardKey.keyA, meta: true, alt: true); // 형제 모두
+    expect(c.multiIds, abc.toSet());
+
+    await press(t, LogicalKeyboardKey.period, alt: true);
+    expect([for (final x in abc) s.isFolded(s.nodeOf(x)!)], [true, true, false]); // 하위가 없는 C는 그대로
+    expect(c.multiActive, true);
+    await press(t, LogicalKeyboardKey.period, alt: true);
+    expect([for (final x in abc) s.isFolded(s.nodeOf(x)!)], [false, false, false]);
+
+    await press(t, LogicalKeyboardKey.keyX, meta: true, shift: true);
+    expect([for (final x in abc) s.nodeOf(x)!.checked], [false, false, false]);
+    expect(c.multiIds, abc.toSet());
+    await press(t, LogicalKeyboardKey.keyZ, meta: true); // 한 번에 모두 되돌림
+    expect([for (final x in abc) s.nodeOf(x)!.checked], [null, null, null]);
+
+    await press(t, LogicalKeyboardKey.keyB, meta: true, shift: true);
+    expect([for (final x in abc) deco(x).boundary], ['', '', '']);
+    await press(t, LogicalKeyboardKey.keyB, meta: true, shift: true);
+    expect([for (final x in abc) deco(x).boundary], [null, null, null]);
+
+    // 꾸밈 패널에서 색 하나 = 고른 토픽 모두, 제목 글자는 그대로
+    final tg = c.decoTarget();
+    expect(tg.name, '고른 토픽 3개');
+    c.decoApply(tg, tg.deco.copyWith(fill: () => DecoColor.red), tg.visible);
+    await t.pumpAndSettle();
+    expect([for (final x in abc) deco(x).fill], [DecoColor.red, DecoColor.red, DecoColor.red]);
+    expect([for (final x in abc) splitDeco(s.nodeOf(x)!).visible], ['A', 'B', 'C']);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    expect([for (final x in abc) deco(x).fill], [null, null, null]);
+
+    for (final x in abc) {
+      s.setSchedule(x, '2026-12-20', '2026-12-24');
+    }
+    c.clearSchedule(id('B'));
+    await t.pumpAndSettle();
+    expect([for (final x in abc) s.scheduleOf(x)], [null, null, null]);
+    await close(t, e);
+  }, variant: mac);
+
+  // 전체·형제·자식 한꺼번에 고르기 키
+  testWidgets('⌘A 전체 · ⌥⌘A 형제 · ⇧⌥⌘A 자식 = 여러 노드 선택(루트·접혀 숨은 토픽 빼고), 없으면 이유', (t) async {
+    final e = await openWh(t, m.TDoc(root: m.TNode(title: 'R', children: [
+      m.TNode(title: 'A', children: [m.TNode(title: 'A1'), m.TNode(title: 'A2', children: [m.TNode(title: 'A21')])]),
+      m.TNode(title: 'B'),
+      m.TNode(title: 'C'),
+    ])));
+    final s = e.c.s as WhSession;
+    String id(String title) => s.t.doc.nodes.firstWhere((n) => n.title == title).id;
+    Future<void> pick(String title) async {
+      e.c.clearMulti();
+      s.select(id(title));
+      e.c.sync(false);
+      e.c.focusMap();
+      await t.pump();
+    }
+
+    Future<void> key({bool alt = false, bool shift = false}) async {
+      await press(t, LogicalKeyboardKey.keyA, meta: true, alt: alt, shift: shift);
+      await t.pumpAndSettle();
+    }
+
+    await pick('A1');
+    await key(alt: true);
+    expect(e.c.multiIds, {id('A1'), id('A2')});
+    await pick('A');
+    await key(alt: true, shift: true);
+    expect(e.c.multiIds, {id('A1'), id('A2')});
+    await pick('B');
+    await key();
+    expect(e.c.multiIds, {for (final x in ['A', 'A1', 'A2', 'A21', 'B', 'C']) id(x)});
+    // 접힌 A2의 자식은 고르지 않는다
+    s.toggleFold(id('A2'));
+    e.c.sync(false, true);
+    await pick('B');
+    await key();
+    expect(e.c.multiIds.contains(id('A21')), false);
+    // 루트 형제·잎 자식 = 이유만
+    await pick('R');
+    await key(alt: true);
+    expect([e.c.multiActive, e.c.toastMsg], [false, '루트에는 형제가 없습니다.']);
+    await pick('C');
+    await key(alt: true, shift: true);
+    expect([e.c.multiActive, e.c.toastMsg], [false, '자식 토픽이 없습니다.']);
+    await close(t, e);
+  }, variant: mac);
+
+  // 여러 노드 선택에서 ⌘C·⌘X = 고른 토픽 모두(하위·꾸밈째), 붙이면 같은 모양
+  testWidgets('여러 노드 선택 ⌘C·⌘X: 고른 토픽마다 하위·꾸밈째 복사(선택 유지), 붙이면 그대로, 잘라내기는 실행 취소 1회', (t) async {
+    final e = await openWh(t, m.TDoc(root: m.TNode(title: 'R', children: [
+      m.TNode(title: 'A', style: {'fill': 'red'}, children: [m.TNode(title: 'A1', children: [m.TNode(title: 'A11')])]),
+      m.TNode(title: 'B'),
+      m.TNode(title: 'C', style: {'branch': 'teal'}),
+      m.TNode(title: 'D'),
+    ])));
+    final s = e.c.s as WhSession;
+    final clip = e.c.router.clipboard as MemClipboard;
+    String id(String title) => s.t.doc.nodes.firstWhere((n) => n.title == title).id;
+    s.select(id('A'));
+    e.c.sync(false);
+    e.c.toggleMulti(id('C'));
+    e.c.toggleMulti(id('A1')); // 조상(A)과 함께 고른 토픽은 A 안에 한 번만
+    await t.pump();
+    expect(e.c.multiIds, {id('A'), id('A1'), id('C')});
+    await press(t, LogicalKeyboardKey.keyC, meta: true);
+    await t.pumpAndSettle();
+    expect(e.c.multiIds, {id('A'), id('A1'), id('C')}); // 복사는 선택을 풀지 않는다
+    final text = clip.text!;
+    expect(RegExp(r'A1\b').allMatches(text).length, 1, reason: text);
+    expect([text.contains('A11'), text.contains('fill=red'), text.contains('branch=teal'), text.contains('B')], [true, true, true, false], reason: text);
+    // D에 붙이기: A(꾸밈·하위)와 C가 D의 자식으로
+    e.c.clearMulti();
+    s.select(id('D'));
+    e.c.sync(false);
+    await press(t, LogicalKeyboardKey.keyV, meta: true);
+    await t.pumpAndSettle();
+    final d = s.t.nodeOf(id('D'))!;
+    expect(d.children.map((n) => n.title), ['A', 'C']);
+    expect(d.children[0].style, {'fill': 'red'});
+    expect(d.children[0].children.single.children.single.title, 'A11');
+    expect(d.children[1].style, {'branch': 'teal'});
+    // 잘라내기: B·C 모두 지우고 클립보드에, 실행 취소 한 번에 둘 다 돌아온다
+    s.select(id('B'));
+    e.c.sync(false);
+    e.c.toggleMulti(s.t.doc.root.children[2].id);
+    await t.pump();
+    await press(t, LogicalKeyboardKey.keyX, meta: true);
+    await t.pumpAndSettle();
+    expect(s.t.doc.root.children.map((n) => n.title), ['A', 'D']);
+    expect([clip.text!.contains('B'), clip.text!.contains('C')], [true, true]);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    await t.pumpAndSettle();
+    expect(s.t.doc.root.children.map((n) => n.title), ['A', 'B', 'C', 'D']);
+    // 깊이가 다른 토픽(C·A11)도 문서 순서대로 형제처럼 복사
+    clip.text = null;
+    s.select(s.t.doc.root.children[2].id);
+    e.c.sync(false);
+    e.c.toggleMulti(s.t.doc.root.children[0].children.single.children.single.id);
+    await t.pump();
+    await press(t, LogicalKeyboardKey.keyC, meta: true);
+    await t.pumpAndSettle();
+    expect(clip.text, isNotNull, reason: e.c.toastMsg);
+    expect(clip.text!.indexOf('A11') < clip.text!.indexOf('C'), true, reason: clip.text);
+    await close(t, e);
+  }, variant: mac);
+
   test('가지 색: 꾸밈 주석 branch=…(앱 꼴), .whmind style.branch와 왕복', () {
     final d = parseDeco('<!-- mm: fill=red branch=blue -->');
     expect(d.branch, DecoColor.blue);
@@ -122,13 +284,57 @@ void main() {
     await press(t, LogicalKeyboardKey.arrowDown); // 다
     await press(t, LogicalKeyboardKey.keyX); // 고르는 동안 편집 키는 무시
     expect(e.c.edit.editing, false);
-    await press(t, LogicalKeyboardKey.enter);
-    await t.enterText(find.byType(TextField).last, '참고');
-    await t.tap(find.byKey(const ValueKey('dlg-ok')));
+    await press(t, LogicalKeyboardKey.enter); // 이름은 묻지 않고 바로 잇는다
     await t.pumpAndSettle();
-    final r = s.t.doc.relationships.single;
-    expect([r['from'], r['to'], r['label']], [s.t.tree.children[0].id, s.t.tree.children[2].id, '참고']);
+    expect(find.byKey(const ValueKey('dlg-ok')), findsNothing);
+    var r = s.t.doc.relationships.single;
+    expect([r['from'], r['to'], r['label']], [s.t.tree.children[0].id, s.t.tree.children[2].id, null]);
     expect(e.c.relFrom, isNull);
+    // 선을 더블클릭 → 이름 자리 입력란 → Enter = 반영(실행 취소 한 단계), 다시 더블클릭 후 Esc = 그대로
+    // 처음엔 이름이 없어 이름 상자가 없다 — 토픽에 가리지 않은 선 위 한 점을 더블클릭. 이름이 생기면 이름 상자(토픽 위여도)
+    Offset spot() {
+      final v = e.c.view, lb = v.relationLabelAt(r['id'] as String)!;
+      if ((r['label'] as String?)?.isNotEmpty ?? false) return lb;
+      final g = relationGeom(v.rectOf(r['from'] as String)!, v.rectOf(r['to'] as String)!);
+      final metric = g.path.computeMetrics().first;
+      for (var d = 0.0; d <= metric.length; d += 2) {
+        final at = metric.getTangentForOffset(d)!.position * v.scale + v.pan;
+        if (v.hitTest(at, 1).nodeId == null) return at;
+      }
+      throw StateError('선이 모두 토픽에 가림');
+    }
+
+    Future<void> dbl() async {
+      final at = t.getTopLeft(find.byType(MapView)) + spot();
+      await t.tapAt(at);
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tapAt(at);
+      await t.pumpAndSettle();
+    }
+
+    await dbl();
+    expect(find.byKey(const ValueKey('rel-name')), findsOneWidget);
+    await t.enterText(find.byKey(const ValueKey('rel-name')), '참고');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rel-name')), findsNothing);
+    r = s.t.doc.relationships.single;
+    expect(r['label'], '참고');
+    await dbl();
+    await t.enterText(find.byKey(const ValueKey('rel-name')), '버림');
+    await press(t, LogicalKeyboardKey.escape);
+    expect(find.byKey(const ValueKey('rel-name')), findsNothing);
+    expect(s.t.doc.relationships.single['label'], '참고');
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    expect(s.t.doc.relationships.single['label'], isNull);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true, shift: true);
+    expect(s.t.doc.relationships.single['label'], '참고');
+    // 맵 선택에서 돌아와 토픽 고르기(아래 지우기 경로)
+    e.c.reselect();
+    s.select(s.t.tree.children[2].id);
+    e.c.sync(false);
+    e.c.focusMap();
+    await t.pump();
     // 지우기: 「가」의 꾸밈 시트 목록
     await press(t, LogicalKeyboardKey.arrowUp);
     await press(t, LogicalKeyboardKey.arrowUp);
@@ -308,6 +514,314 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
+  // 관계선 몸통(양 끝 빼고)을 끌어 옮기기
+  testWidgets('관계선 몸통 끌기 = 곡선 가운데 옮김(파일 값 bend, 양 끝은 토픽에), 실행 취소 한 단계, 양 끝 근처는 잡히지 않음', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final ga = s.t.tree.children[0].id, da = s.t.tree.children[2].id;
+    s.t.addRelationship(ga, da);
+    e.c.sync(true, true);
+    await t.pumpAndSettle();
+    final id = s.t.doc.relationships.single['id'] as String;
+    final v = e.c.view, o = t.getTopLeft(find.byType(MapView));
+    // 몸통의 한 점: 토픽에 가리지 않고 양 끝에서 떨어진 곳
+    Offset body() {
+      final g = relationGeom(v.rectOf(ga)!, v.rectOf(da)!, v.relationBendOf(id));
+      final metric = g.path.computeMetrics().first;
+      for (var d = metric.length / 4; d <= metric.length * 3 / 4; d += 2) {
+        final at = metric.getTangentForOffset(d)!.position * v.scale + v.pan;
+        if (v.hitTest(at, 1).nodeId == null) return at;
+      }
+      throw StateError('몸통이 모두 토픽에 가림');
+    }
+
+    final from = body();
+    final g = await t.startGesture(o + from, kind: PointerDeviceKind.mouse, buttons: kPrimaryMouseButton);
+    await g.moveBy(const Offset(10, 0));
+    await t.pump();
+    await g.moveBy(const Offset(30, 0));
+    await t.pump();
+    expect(v.relationBendOf(id).dx, closeTo(40 / v.scale, 0.01)); // 끄는 동안 바로 보인다
+    expect(s.t.doc.relationships.single['bend'], isNull); // 아직 저장 안 함
+    await g.up();
+    await t.pumpAndSettle();
+    final b = s.t.doc.relationships.single['bend'] as Map;
+    expect([(b['x'] as num).toDouble(), b['y']], [closeTo(40 / v.scale, 0.01), 0]);
+    expect(e.c.multiActive, false); // 상자 선택이 아니다
+    expect(e.c.relationSelected, id); // 고르지 않은 선을 끌어도 그 선이 골라진다
+    // 양 끝(시작 토픽 테두리 옆)은 잡히지 않는다
+    final g0 = relationGeom(v.rectOf(ga)!, v.rectOf(da)!, v.relationBendOf(id));
+    expect(v.relationAt(g0.p0 * v.scale + v.pan + const Offset(0, 6), bodyOnly: true), isNull);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    expect(s.t.doc.relationships.single['bend'], isNull);
+    expect(s.t.doc.relationships.single['from'], ga); // 양 끝은 그대로
+    await close(t, e);
+  }, variant: mac);
+
+  // 고른 관계선이 토픽 위를 지날 때 끌면 토픽이 끌렸다
+  testWidgets('고른 관계선의 몸통이 토픽 위를 지나면 그 자리 끌기는 관계선 모양 옮기기(토픽은 그대로)', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final ga = s.t.tree.children[0].id, da = s.t.tree.children[2].id;
+    s.t.addRelationship(ga, da);
+    e.c.sync(true, true);
+    await t.pumpAndSettle();
+    final id = s.t.doc.relationships.single['id'] as String;
+    final v = e.c.view, o = t.getTopLeft(find.byType(MapView));
+    final g0 = relationGeom(v.rectOf(ga)!, v.rectOf(da)!, Offset.zero);
+    final metric = g0.path.computeMetrics().first;
+    Offset? over;
+    for (var d = metric.length / 4; d <= metric.length * 3 / 4 && over == null; d += 2) {
+      final at = metric.getTangentForOffset(d)!.position * v.scale + v.pan;
+      final n = v.hitTest(at, 1).nodeId;
+      if (n != null && n != ga && n != da && v.relationAt(at, bodyOnly: true) == id) over = at;
+    }
+    expect(over, isNotNull, reason: '몸통이 가운데 토픽 위를 지나야 한다');
+    e.c.selectRelation(id);
+    await t.pumpAndSettle();
+    final g = await t.startGesture(o + over!, kind: PointerDeviceKind.mouse, buttons: kPrimaryMouseButton);
+    await g.moveBy(const Offset(10, 0));
+    await t.pump();
+    await g.moveBy(const Offset(30, 0));
+    await t.pump();
+    await g.up();
+    await t.pumpAndSettle();
+    final b = s.t.doc.relationships.single['bend'] as Map;
+    expect((b['x'] as num).toDouble(), closeTo(40 / v.scale, 0.01));
+    expect(s.t.tree.children.map((n) => n.id).toList()[0], ga); // 토픽 순서 그대로
+    expect(s.t.tree.children.length, 3);
+    await close(t, e);
+  }, variant: mac);
+
+  // 관계선도 토픽처럼 고르고 ⌫·Enter·⌘C·⌘X·우클릭 메뉴
+  testWidgets('관계선 고르기: 누르면 선택(토픽 선택 숨김), Enter 이름·⌫ 삭제, 복사·잘라내기는 없음(⌘C·⌘X = 직전 토픽으로), 우클릭 메뉴', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final clip = e.c.router.clipboard as MemClipboard;
+    final ga = s.t.tree.children[0].id, da = s.t.tree.children[2].id;
+    s.select(ga);
+    s.t.addRelationship(ga, da, '참고');
+    e.c.sync(true, true);
+    e.c.focusMap();
+    await t.pumpAndSettle();
+    final id = s.t.doc.relationships.single['id'] as String;
+    s.setRelationBend(id, const Offset(160, 0)); // 가운데 토픽(나)을 비켜 몸통을 옆으로
+    e.c.sync(true, true);
+    await t.pumpAndSettle();
+    final v = e.c.view, o = t.getTopLeft(find.byType(MapView));
+    Offset body() {
+      final g = relationGeom(v.rectOf(ga)!, v.rectOf(da)!, v.relationBendOf(id));
+      final metric = g.path.computeMetrics().first;
+      Offset scr(Offset x) => x * v.scale + v.pan;
+      for (var d = 0.0; d <= metric.length; d += 2) {
+        final at = scr(metric.getTangentForOffset(d)!.position);
+        final ends = (at - scr(g.p0)).distance > 24 && (at - scr(g.p3)).distance > 24; // 양 끝 18px은 끌기·고르기가 몸통이 아니다
+        if (ends && v.hitTest(at, 1).nodeId == null && (at - v.relationLabelAt(id)!).distance > 30) return at;
+      }
+      throw StateError('몸통이 모두 가림');
+    }
+
+    Future<void> pick() async {
+      // 테스트 누름은 시각이 모두 0이라 같은 자리 두 번 = 더블클릭 — 먼 빈 곳을 한 번 눌러 짝을 끊는다
+      await t.tapAt(o + const Offset(4, 4), kind: PointerDeviceKind.mouse);
+      await t.pumpAndSettle();
+      await t.tapAt(o + body(), kind: PointerDeviceKind.mouse);
+      await t.pump(const Duration(milliseconds: 400)); // 다음 누름과 더블클릭으로 짝지어지지 않게
+      await t.pumpAndSettle();
+    }
+
+    await pick();
+    expect([e.c.relationSelected, e.c.mapSelected, e.c.hint.key.name], [id, true, 'relsel']);
+    await press(t, LogicalKeyboardKey.enter);
+    expect(find.byKey(const ValueKey('rel-name')), findsOneWidget);
+    await press(t, LogicalKeyboardKey.escape);
+    expect(find.byKey(const ValueKey('rel-name')), findsNothing);
+    expect(e.c.relationSelected, id);
+    // 복사·잘라내기 없음: ⌘X는 지우지도 클립보드에 넣지도 않고, 다른 키처럼 직전 토픽으로
+    clip.text = null;
+    await press(t, LogicalKeyboardKey.keyX, meta: true);
+    await t.pumpAndSettle();
+    expect([clip.text, s.t.doc.relationships.length, e.c.relationSelected], [null, 1, null]);
+    // 다른 키(방향키) = 직전 토픽 다시 고르기
+    await pick();
+    await press(t, LogicalKeyboardKey.arrowDown);
+    expect([e.c.relationSelected, e.c.mapSelected, s.selection], [null, false, ga]);
+    // 우클릭 메뉴 → 삭제
+    await t.tapAt(o + body(), buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    await t.pumpAndSettle();
+    expect(e.c.relationSelected, id);
+    expect([find.byKey(const ValueKey('ctx-rel-copy')), find.byKey(const ValueKey('ctx-rel-cut'))].every((f) => f.evaluate().isEmpty), true); // 메뉴에도 없음
+    await t.tap(find.byKey(const ValueKey('ctx-rel-delete')));
+    await t.pumpAndSettle();
+    expect(s.t.doc.relationships, isEmpty);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    // ⌫ 삭제
+    await pick();
+    await press(t, LogicalKeyboardKey.backspace);
+    expect(s.t.doc.relationships, isEmpty);
+    expect(s.t.nodeOf(ga), isNotNull); // 토픽은 그대로
+    await close(t, e);
+  }, variant: mac);
+
+  // 마우스로 실행한 기능에 단축키가 있으면 가볍게 알려 주기
+  testWidgets('단축키 안내: 우클릭 메뉴·상단 버튼으로 실행하면 오른쪽 아래에 「기능 — 단축키」, 같은 단축키는 두 번까지, 키가 아닌 안내는 없음', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final ga = s.t.tree.children[0].id;
+    await t.tapAt(t.getTopLeft(find.byType(MapView)) + e.c.view.screenRectOf(ga)!.center, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('ctx-relation')));
+    await t.pumpAndSettle();
+    expect(e.c.relFrom, ga);
+    expect(e.c.keyTipMsg, (what: '관계선 잇기', key: '⌘L'));
+    expect(find.byKey(const ValueKey('key-tip')), findsOneWidget);
+    await t.pump(const Duration(seconds: 4));
+    expect(find.byKey(const ValueKey('key-tip')), findsNothing); // 3초 뒤 사라짐
+    await press(t, LogicalKeyboardKey.escape);
+    await t.tap(find.byKey(const ValueKey('btn-deco')));
+    await t.pumpAndSettle();
+    expect(e.c.keyTipMsg, (what: '꾸밈 패널', key: '⇧⌘K'));
+    e.c.keyTip('꾸밈 패널', '⇧⌘K'); // 두 번째
+    expect(e.c.keyTipMsg, isNotNull);
+    e.c.keyTipMsg = null;
+    e.c.keyTip('꾸밈 패널', '⇧⌘K'); // 세 번째는 띄우지 않는다
+    e.c.keyTip('떼어서 띄우기', '빈 곳에 끌기'); // 키가 아닌 안내
+    expect(e.c.keyTipMsg, isNull);
+    await t.pump(const Duration(seconds: 4));
+    await close(t, e);
+  }, variant: mac);
+
+  // 토픽 일정(날짜만) + 간트
+  testWidgets('일정: 꾸밈 패널 달력으로 시작·종료 → 맵 배지·간트 줄, 거꾸로 고르면 다른 쪽도 그날, 간트 줄 누르면 그 토픽, 실행 취소', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final ga = s.t.tree.children[0].id, da = s.t.tree.children[2].id;
+    s.select(ga);
+    e.c.sync(true);
+    e.c.focusMap();
+    await t.pump();
+    await press(t, LogicalKeyboardKey.keyK, meta: true, shift: true); // 꾸밈 패널
+    // 시작: 달력에서 방향키로 옮겨 Enter
+    await t.tap(find.byKey(const ValueKey('deco-start')));
+    await t.pumpAndSettle();
+    expect(find.text('시작 날짜'), findsOneWidget);
+    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day);
+    await press(t, LogicalKeyboardKey.arrowRight); // 내일
+    await press(t, LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    final d1 = DateTime(today.year, today.month, today.day + 1);
+    expect(s.scheduleOf(ga), (start: isoOf(d1), end: null));
+    // 종료: 시작보다 앞(오늘)을 고르면 시작도 그날로
+    await t.tap(find.byKey(const ValueKey('deco-end')));
+    await t.pumpAndSettle();
+    await press(t, LogicalKeyboardKey.arrowLeft); // 시작(내일)에서 하루 앞 = 오늘
+    await press(t, LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(s.scheduleOf(ga), (start: isoOf(today), end: isoOf(today)));
+    expect(e.c.view.viewOf(ga)?.dates, dayLabel(today)); // 맵 배지(같은 날은 하루)
+    // 간트: 일정 있는 토픽만, 줄 누르면 그 토픽
+    s.setSchedule(da, null, isoOf(DateTime(today.year, today.month, today.day + 5)));
+    e.c.sync(true, true);
+    await t.tap(find.byKey(const ValueKey('btn-gantt')));
+    await t.pumpAndSettle();
+    expect(find.byKey(ValueKey('gantt-row-$ga')), findsOneWidget);
+    expect(find.byKey(ValueKey('gantt-row-$da')), findsOneWidget);
+    expect(find.byKey(ValueKey('gantt-row-${s.t.tree.children[1].id}')), findsNothing);
+    await t.tap(find.byKey(ValueKey('gantt-row-$da')));
+    await t.pumpAndSettle();
+    expect(s.selection, da);
+    // 지우기 · 실행 취소
+    s.select(ga);
+    e.c.sync(true);
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('deco-sched-clear')));
+    await t.pumpAndSettle();
+    expect(s.scheduleOf(ga), isNull);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    expect(s.scheduleOf(ga), (start: isoOf(today), end: isoOf(today)));
+    await close(t, e);
+  }, variant: mac);
+
+  testWidgets('일정 복사·붙여넣기: ⌘C 글의 꾸밈 주석에 start·end가 실리고, 붙이면 날짜째(제목 고치기에도 날짜 유지)', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final clip = e.c.router.clipboard as MemClipboard;
+    final ga = s.t.tree.children[0].id, da = s.t.tree.children[2].id;
+    s.setSchedule(ga, '2026-12-20', '2026-12-31');
+    s.select(ga);
+    e.c.sync(true, true);
+    e.c.focusMap();
+    await t.pump();
+    await press(t, LogicalKeyboardKey.keyC, meta: true);
+    await t.pumpAndSettle();
+    expect(clip.text, contains('start=2026-12-20 end=2026-12-31'));
+    s.select(da);
+    e.c.sync(true);
+    await press(t, LogicalKeyboardKey.keyV, meta: true);
+    await t.pumpAndSettle();
+    final pasted = s.t.nodeOf(da)!.children.single;
+    expect([pasted.title, s.scheduleOf(pasted.id)], ['가', (start: '2026-12-20', end: '2026-12-31')]);
+    // 제목 고치기(F2 → 글자 → Enter)는 날짜를 지우지 않는다
+    s.select(ga);
+    e.c.sync(true);
+    await press(t, LogicalKeyboardKey.f2);
+    await type(t, '가나');
+    await press(t, LogicalKeyboardKey.enter);
+    expect(s.scheduleOf(ga), (start: '2026-12-20', end: '2026-12-31'));
+    await close(t, e);
+  }, variant: mac);
+
+  testWidgets('간트 막대 끌기: 가운데 = 기간째, 끝 = 종료만, 시작 끝은 종료를 넘지 않음, 마름모 = 그 날짜, 각각 실행 취소 한 단계 · 달력 탭', (t) async {
+    final e = await openWh(t, three());
+    final s = e.c.s as WhSession;
+    final ga = s.t.tree.children[0].id, na = s.t.tree.children[1].id;
+    s.setSchedule(ga, '2026-12-10', '2026-12-12');
+    s.setSchedule(na, null, '2026-12-20'); // 마감만
+    e.c.sync(true, true);
+    await t.tap(find.byKey(const ValueKey('btn-gantt')));
+    await t.pumpAndSettle();
+    final bar = find.byKey(ValueKey('gantt-bar-$ga'));
+    final dayW = (t.getSize(bar).width + 2) / 3;
+    Future<void> drag(Finder f, double days) async {
+      final g = await t.startGesture(t.getCenter(f));
+      await g.moveBy(Offset(days * dayW / 2, 0));
+      await t.pump();
+      await g.moveBy(Offset(days * dayW / 2, 0));
+      await t.pump();
+      await g.up();
+      await t.pumpAndSettle();
+    }
+
+    await drag(bar, 2); // 기간째 이틀 뒤로
+    expect(s.scheduleOf(ga), (start: '2026-12-12', end: '2026-12-14'));
+    await drag(find.descendant(of: find.byKey(ValueKey('gantt-bar-$ga')), matching: find.byKey(const ValueKey('gantt-grip-end'))), 3);
+    expect(s.scheduleOf(ga), (start: '2026-12-12', end: '2026-12-17'));
+    await drag(find.descendant(of: find.byKey(ValueKey('gantt-bar-$ga')), matching: find.byKey(const ValueKey('gantt-grip-start'))), 9); // 종료(17일)를 넘지 않음
+    expect(s.scheduleOf(ga), (start: '2026-12-17', end: '2026-12-17'));
+    await drag(find.byKey(ValueKey('gantt-bar-$na')), -1); // 마름모(마감만)
+    expect(s.scheduleOf(na), (start: null, end: '2026-12-19'));
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    expect(s.scheduleOf(na), (start: null, end: '2026-12-20'));
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    expect(s.scheduleOf(ga), (start: '2026-12-12', end: '2026-12-17'));
+    // 달력: 2026년 12월(일정이 있는 달), 기간의 모든 날·마감일에 칩, 누르면 그 토픽
+    await t.tap(find.byKey(const ValueKey('gantt-tab-cal')));
+    await t.pumpAndSettle();
+    expect(find.text('2026년 12월'), findsOneWidget);
+    for (final d in ['12', '15', '17']) {
+      expect(find.byKey(ValueKey('cal-chip-2026-12-$d-$ga')), findsOneWidget, reason: d);
+    }
+    expect(find.byKey(ValueKey('cal-chip-2026-12-18-$ga')), findsNothing);
+    expect(find.byKey(ValueKey('cal-chip-2026-12-20-$na')), findsOneWidget);
+    await t.tap(find.byKey(ValueKey('cal-chip-2026-12-20-$na')));
+    await t.pumpAndSettle();
+    expect(s.selection, na);
+    await t.tap(find.byKey(const ValueKey('cal-next')));
+    await t.pumpAndSettle();
+    expect(find.text('2027년 1월'), findsOneWidget);
+    await close(t, e);
+  }, variant: mac);
+
   testWidgets('⌘L: 선택 노드에서 관계선 잇기 시작 → 방향키·Enter로 끝', (t) async {
     final e = await openWh(t, three());
     final s = e.c.s as WhSession;
@@ -316,8 +830,7 @@ void main() {
     await press(t, LogicalKeyboardKey.keyL, meta: true);
     expect(e.c.relFrom, s.t.tree.children[0].id);
     await press(t, LogicalKeyboardKey.arrowDown); // 나
-    await press(t, LogicalKeyboardKey.enter);
-    await t.tap(find.byKey(const ValueKey('dlg-ok')));
+    await press(t, LogicalKeyboardKey.enter); // 이름은 묻지 않는다
     await t.pumpAndSettle();
     final r = s.t.doc.relationships.single;
     expect([r['from'], r['to']], [s.t.tree.children[0].id, s.t.tree.children[1].id]);
@@ -486,8 +999,6 @@ void main() {
     await t.pumpAndSettle();
     await press(t, LogicalKeyboardKey.keyL, meta: true);
     await t.tapAt(nodeAt(t, e, da));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('dlg-ok')));
     await t.pumpAndSettle();
     final r = s.t.doc.relationships.single;
     expect([r['from'], r['to']], [ga, da]);

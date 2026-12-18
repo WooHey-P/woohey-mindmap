@@ -1,6 +1,7 @@
 // 노드 꾸밈(색·모양·경계·요약): 제목 줄 맨 끝 인라인 주석 `<!-- mm: key=value … -->` 하나에 담는다.
 // 파일이 원본이고 core는 모른다 — 앱이 제목 원문을 (보이는 제목, 주석 원문)으로 나눴다가 확정 때 다시 붙인다.
 import 'package:mindmap_core/mindmap_core.dart';
+import 'package:mindmap_core/model.dart' show isIsoDate;
 
 enum DecoColor { red, orange, yellow, green, teal, blue, purple, gray }
 
@@ -16,10 +17,11 @@ class Deco {
   final String? boundary; // null = 없음, '' = 제목 없는 경계
   final String? summary;
   final bool broken; // 해석 실패(원문은 손대지 않는다)
-  const Deco({this.fill, this.shape = DecoShape.rect, this.branch, this.boundary, this.summary, this.broken = false});
+  final String? start, end; // 일정(YYYY-MM-DD) — 복사·붙여넣기·.md 내보내기에 날짜를 싣는다
+  const Deco({this.fill, this.shape = DecoShape.rect, this.branch, this.boundary, this.summary, this.broken = false, this.start, this.end});
 
   static const none = Deco();
-  bool get isEmpty => fill == null && shape == DecoShape.rect && branch == null && boundary == null && summary == null;
+  bool get isEmpty => fill == null && shape == DecoShape.rect && branch == null && boundary == null && summary == null && start == null && end == null;
 
   Deco copyWith({DecoColor? Function()? fill, DecoShape? shape, DecoColor? Function()? branch, String? Function()? boundary, String? Function()? summary}) => Deco(
         fill: fill != null ? fill() : this.fill,
@@ -27,13 +29,23 @@ class Deco {
         branch: branch != null ? branch() : this.branch,
         boundary: boundary != null ? boundary() : this.boundary,
         summary: summary != null ? summary() : this.summary,
+        start: start,
+        end: end,
       );
 
   @override
   bool operator ==(Object other) =>
-      other is Deco && other.fill == fill && other.shape == shape && other.branch == branch && other.boundary == boundary && other.summary == summary && other.broken == broken;
+      other is Deco &&
+      other.fill == fill &&
+      other.shape == shape &&
+      other.branch == branch &&
+      other.boundary == boundary &&
+      other.summary == summary &&
+      other.broken == broken &&
+      other.start == start &&
+      other.end == end;
   @override
-  int get hashCode => Object.hash(fill, shape, branch, boundary, summary, broken);
+  int get hashCode => Object.hash(fill, shape, branch, boundary, summary, broken, start, end);
 }
 
 /// 꾸밈 주석인가(규칙 1·2): 한 줄, 접두어, 닫힘
@@ -138,7 +150,8 @@ Deco parseDeco(String? raw) {
   if (toks == null) return const Deco(broken: true);
   DecoColor? fill, branch;
   var shape = DecoShape.rect;
-  String? boundary, summary;
+  String? boundary, summary, start, end;
+  String? day(String? v) => v != null && isIsoDate(v) ? v : null;
   // 중복 키는 첫 값
   final seen = <String>{};
   for (final t in toks) {
@@ -154,9 +167,13 @@ Deco parseDeco(String? raw) {
         boundary = t.value ?? '';
       case 'summary':
         summary = t.value;
+      case 'start':
+        start = day(t.value);
+      case 'end':
+        end = day(t.value);
     }
   }
-  return Deco(fill: fill, shape: shape, branch: branch, boundary: boundary, summary: summary);
+  return Deco(fill: fill, shape: shape, branch: branch, boundary: boundary, summary: summary, start: start, end: end);
 }
 
 /// 앱이 쓸 수 있는 꼴인가: 토큰(키·값)이 writeDeco가 같은 꾸밈으로 쓰는 토큰과 정확히 같다(순서 무관).
@@ -185,10 +202,12 @@ String? _tokSrc(String key, Deco d) => switch (key) {
       'branch' => d.branch == null ? null : 'branch=${d.branch!.name}',
       'boundary' => d.boundary == null ? null : (d.boundary!.isEmpty ? 'boundary' : 'boundary=${_q(d.boundary!)}'),
       'summary' => d.summary == null ? null : 'summary=${_q(d.summary!)}',
+      'start' => d.start == null ? null : 'start=${d.start}',
+      'end' => d.end == null ? null : 'end=${d.end}',
       _ => null,
     };
 
-const _keys = ['fill', 'shape', 'branch', 'boundary', 'summary'];
+const _keys = ['fill', 'shape', 'branch', 'boundary', 'summary', 'start', 'end'];
 
 /// 바뀐 키만 다시 쓴 주석 원문. 꾸밈·남은 토큰이 모두 없으면 null(주석 제거).
 /// 손상 주석은 바꿀 수 없다(호출자가 거부) — 그대로 돌려준다

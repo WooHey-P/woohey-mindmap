@@ -59,6 +59,8 @@ String? checkInvariants(TDoc d) {
     if (r['id'] is! String || !kinds.add(r['id'] as String)) return '관계선 id가 비었거나 겹칩니다';
     if (!seen.contains(r['from']) || !seen.contains(r['to']) || r['from'] == r['to']) return '관계선 끝이 맞지 않습니다';
     if (r['label'] != null && r['label'] is! String) return '관계선 이름 형식이 맞지 않습니다';
+    final b = r['bend'];
+    if (b != null && (b is! Map || b['x'] is! num || b['y'] is! num || !(b['x'] as num).isFinite || !(b['y'] as num).isFinite)) return '관계선 모양 형식이 맞지 않습니다';
   }
   for (final f in d.floating) {
     if (f['id'] is! String || !kinds.add(f['id'] as String)) return '떠 있는 토픽 id가 비었거나 겹칩니다';

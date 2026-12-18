@@ -9,7 +9,7 @@ import 'host_platform.dart';
 HostPlatform createHostPlatform() => _IoHostPlatform();
 
 class _IoHostPlatform implements HostPlatform {
-  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/hint');
+  Future<File> _file([String name = 'hint']) async => File('${(await getApplicationSupportDirectory()).path}/$name');
 
   @override
   Future<bool?> loadHint() async {
@@ -28,6 +28,27 @@ class _IoHostPlatform implements HostPlatform {
       final f = await _file();
       await f.parent.create(recursive: true);
       await f.writeAsString(on ? 'on' : 'off');
+    } catch (_) {
+      // 저장 못 해도 이번 화면에는 반영
+    }
+  }
+
+  @override
+  Future<String?> loadKeys() async {
+    try {
+      final f = await _file('keys');
+      return await f.exists() ? await f.readAsString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveKeys(String json) async {
+    try {
+      final f = await _file('keys');
+      await f.parent.create(recursive: true);
+      await f.writeAsString(json);
     } catch (_) {
       // 저장 못 해도 이번 화면에는 반영
     }

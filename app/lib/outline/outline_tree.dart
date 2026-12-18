@@ -14,6 +14,7 @@ import 'package:mindmap_core/mindmap_core.dart' hide Clip, titleLines;
 
 import '../doc/wh_session.dart';
 import '../input/ime_hold.dart';
+import '../input/keymap.dart';
 import '../map/deco.dart' show splitDeco, joinTitle;
 import '../map/map_view.dart' show CheckBoxMark;
 import '../map/title_render.dart' show plainTitle, titleLines;
@@ -316,11 +317,11 @@ class OutlineTree extends ChangeNotifier implements OutlineSurface {
       host.f6();
       return KeyEventResult.handled;
     }
+    if (keymap.hits(Cmd.note, e)) {
+      host.openNote(); // 메모(기본 ⌥Enter — 도움말에서 바꿀 수 있음)
+      return KeyEventResult.handled;
+    }
     if (isEnter(e)) {
-      if (k.isAltPressed && !k.isMetaPressed && !k.isControlPressed && !k.isShiftPressed) {
-        host.openNote();
-        return KeyEventResult.handled;
-      }
       if (noModifiers()) beginNew();
       return KeyEventResult.handled;
     }

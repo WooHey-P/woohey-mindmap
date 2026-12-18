@@ -23,6 +23,7 @@ import 'package:mindmap_core/commands.dart' as cmd;
 import 'package:mindmap_core/mindmap_core.dart' hide Clip;
 
 import '../input/ime_hold.dart';
+import '../input/keymap.dart';
 import '../ui/fonts.dart';
 import '../ui/md_highlight.dart';
 import 'md_commands.dart';
@@ -305,11 +306,11 @@ class OutlineView extends ChangeNotifier implements OutlineSurface {
       host.f6();
       return KeyEventResult.handled;
     }
+    if (keymap.hits(Cmd.note, e)) {
+      host.openNote(); // 메모(기본 ⌥Enter — 도움말에서 바꿀 수 있음)
+      return KeyEventResult.handled;
+    }
     if (isEnter(e)) {
-      if (k.isAltPressed && !k.isMetaPressed && !k.isControlPressed && !k.isShiftPressed) {
-        host.openNote();
-        return KeyEventResult.handled;
-      }
       if (noModifiers()) {
         _run(insertNewlineContinueMarkup(doc, a, h) ?? newlineAndIndent(doc, a, h));
         return KeyEventResult.handled;

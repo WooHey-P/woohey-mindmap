@@ -7,6 +7,8 @@ import 'package:mindmap_core/mindmap_core.dart' hide Clip, Path, Range, titleLin
 import 'package:woohey_mindmap/app/hints.dart';
 import 'package:woohey_mindmap/file/fake.dart';
 import 'package:woohey_mindmap/file/flow.dart';
+import 'package:woohey_mindmap/input/keymap.dart';
+import 'package:woohey_mindmap/ui/help_table.dart' show keyLabel;
 import 'package:woohey_mindmap/map/edit_session.dart';
 import 'package:woohey_mindmap/note/note_panel.dart';
 import 'package:woohey_mindmap/outline/outline_view.dart';
@@ -116,13 +118,115 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
+  // 도움말에서 키를 눌러 찾고, 명령마다 내 키로 바꾸기
+  testWidgets('도움말 키 바꾸기: ✎ 뒤 누른 키로(기기에 저장·바로 작동), 쓰던 키면 맞바꿈, 쓸 수 없는 키는 안내, 키로 찾기, 모두 기본값', (t) async {
+    addTearDown(() => keymap.load(null));
+    final e = await openFixture(t);
+    final c = e.c;
+    Future<void> open() async {
+      await press(t, LogicalKeyboardKey.slash, meta: true);
+      expect(find.text('단축키'), findsOneWidget);
+    }
+
+    Future<void> tapIt(String key) async {
+      await t.ensureVisible(find.byKey(ValueKey(key)));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(ValueKey(key)));
+      await t.pumpAndSettle();
+    }
+
+    await open();
+    // 꾸밈 패널 ⇧⌘K → ⌘K
+    await tapIt('help-edit-deco');
+    expect(find.byKey(const ValueKey('help-recording')), findsOneWidget);
+    await press(t, LogicalKeyboardKey.keyK, meta: true);
+    expect(keymap.of(Cmd.deco), '⌘K');
+    expect(find.byKey(const ValueKey('help-notice')), findsOneWidget);
+    expect(find.byKey(const ValueKey('help-reset-deco')), findsOneWidget);
+    expect(e.platform.keys, contains('"deco":"⌘K"'));
+    expect(keyLabel('꾸밈 ⇧⌘K'), '꾸밈 ⌘K'); // 메뉴·툴팁·힌트의 표기도
+    // 관계선 ⌘L에 레이아웃 키 ⇧⌘L → 서로 맞바꿈
+    await tapIt('help-edit-relation');
+    await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
+    expect(keymap.of(Cmd.relation), '⇧⌘L');
+    expect(keymap.of(Cmd.layout), '⌘L');
+    expect(find.textContaining('맞바꿨습니다'), findsOneWidget);
+    // 쓸 수 없는 키: 혼자 누른 글자·⌘C — 안내만, 받기는 계속, Esc는 받기만 그만(대화상자는 열린 채)
+    await tapIt('help-edit-todo');
+    await press(t, LogicalKeyboardKey.keyK);
+    expect(find.byKey(const ValueKey('help-key-error')), findsOneWidget);
+    await press(t, LogicalKeyboardKey.keyC, meta: true);
+    expect(find.text('브라우저·시스템이 쓰는 키입니다'), findsOneWidget);
+    expect(keymap.of(Cmd.todo), '⇧⌘X');
+    await press(t, LogicalKeyboardKey.escape);
+    expect(find.byKey(const ValueKey('help-recording')), findsNothing);
+    expect(find.text('단축키'), findsOneWidget);
+    // 키로 찾기: ⌘K = 꾸밈 패널 줄만
+    await tapIt('help-hunt');
+    await press(t, LogicalKeyboardKey.keyK, meta: true);
+    expect(find.byKey(const ValueKey('help-row-deco')), findsOneWidget);
+    expect(find.byKey(const ValueKey('help-row-relation')), findsNothing);
+    await tapIt('help-hunt');
+    await press(t, LogicalKeyboardKey.keyJ, meta: true);
+    expect(find.byKey(const ValueKey('help-none')), findsOneWidget);
+    await press(t, LogicalKeyboardKey.escape); // 찾은 키 지우기
+    await press(t, LogicalKeyboardKey.escape); // 닫기
+    expect(find.text('단축키'), findsNothing);
+    // 맵에서 바로 작동: ⌘K = 꾸밈 패널, ⇧⌘K는 이제 아무것도 아님
+    c.focusMap();
+    await t.pumpAndSettle();
+    await press(t, LogicalKeyboardKey.keyK, meta: true);
+    expect(c.decoOpen, true);
+    c.closeDeco();
+    await t.pumpAndSettle();
+    await press(t, LogicalKeyboardKey.keyK, meta: true, shift: true);
+    expect(c.decoOpen, false);
+    // 모두 기본값으로
+    await open();
+    await tapIt('help-reset-all');
+    expect(keymap.customCount, 0);
+    expect(e.platform.keys, '{}');
+    await press(t, LogicalKeyboardKey.escape);
+    await close(t, e);
+  }, variant: mac);
+
   testWidgets('도움말: ⌘/ 열고 ⌘/·Esc로 닫기, 편집 중이면 초안을 확정하지 않고 닫으면 이어 씀, 힌트 바 끄기', (t) async {
     final e = await openFixture(t);
     final c = e.c;
     await press(t, LogicalKeyboardKey.slash, meta: true);
     expect(find.text('단축키'), findsOneWidget);
-    expect(find.text('자주 쓰는 키'), findsOneWidget);
-    expect(focusIn(const ValueKey('help-close')), true);
+    expect(find.text('자주 쓰는 키'), findsNWidgets(2)); // 묶음 칩 + 묶음 제목
+    expect(focusIn(const ValueKey('help-search')), true); // 열면 바로 찾기 칸
+    // 찾기: 이름·덧붙임·키·기호 이름(cmd)으로 좁히고, 없으면 안내, Esc는 먼저 지운다
+    await t.enterText(find.byKey(const ValueKey('help-search')), '관계선');
+    await t.pumpAndSettle();
+    expect(find.text('⌘L'), findsOneWidget);
+    expect(find.text('자주 쓰는 키'), findsOneWidget); // 칩만
+    await t.enterText(find.byKey(const ValueKey('help-search')), 'cmd shift z');
+    await t.pumpAndSettle();
+    expect(find.text('다시 실행'), findsOneWidget);
+    expect(find.text('실행 취소'), findsNothing);
+    await t.enterText(find.byKey(const ValueKey('help-search')), 'fold'); // 영어 이름으로도
+    await t.pumpAndSettle();
+    expect(find.text('접기 · 펼치기'), findsNWidgets(2)); // 맵 ⌥. · 아웃라인 ←→
+    await t.enterText(find.byKey(const ValueKey('help-search')), 'zoom in');
+    await t.pumpAndSettle();
+    expect(find.text('확대'), findsOneWidget);
+    expect(find.text('축소'), findsNothing);
+    await t.enterText(find.byKey(const ValueKey('help-search')), 'zzzz');
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('help-none')), findsOneWidget);
+    await press(t, LogicalKeyboardKey.escape);
+    expect(find.text('단축키'), findsOneWidget); // 지우기만, 아직 열림
+    expect(find.text('자주 쓰는 키'), findsNWidgets(2));
+    // 묶음 칩: 그 묶음만
+    await t.tap(find.byKey(const ValueKey('help-group-꾸미기')));
+    await t.pumpAndSettle();
+    expect(find.text('자식 추가'), findsNothing);
+    expect(find.text('경계 켜기 · 끄기'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('help-group-all')));
+    await t.pumpAndSettle();
+    expect(find.text('자식 추가'), findsOneWidget);
     await press(t, LogicalKeyboardKey.slash, meta: true);
     expect(find.text('단축키'), findsNothing);
     expect(c.edit.focusNode.hasFocus, true);
@@ -193,10 +297,17 @@ void main() {
     final e = await openFixture(t);
     final c = e.c;
     final text = c.s!.text;
+    // 상단 구조 버튼 = 맵 선택 + 꾸밈 패널(구조 썸네일)에서 고르기, 한 번 더 누르면 닫힘
     await t.tap(find.byKey(const ValueKey('btn-layout')));
     await t.pumpAndSettle();
+    expect([c.decoOpen, c.mapSelected], [true, true]);
+    await t.tap(find.byKey(const ValueKey('map-layout-left')));
+    await t.pumpAndSettle();
     expect(c.layoutName, '왼쪽 트리');
-    expect(find.bySemanticsLabel('레이아웃 전환, 현재 왼쪽 트리'), findsOneWidget);
+    expect(find.bySemanticsLabel('구조 고르기, 현재 왼쪽 트리'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('btn-layout')));
+    await t.pumpAndSettle();
+    expect(c.decoOpen, false);
     expect(c.view.layout!.nodes.values.where((p) => p.parent != null).every((p) => p.left), true);
     expect(c.s!.text, text);
     await press(t, LogicalKeyboardKey.keyL, meta: true, shift: true);
@@ -256,7 +367,8 @@ void main() {
     expect(c.helpButton.hasFocus, true);
     await webEnter(); // 도움말 열기
     expect(find.text('단축키'), findsOneWidget);
-    await webEnter(); // 시작 포커스 「닫기」
+    await press(t, LogicalKeyboardKey.tab, shift: true); // 시작 포커스는 찾기 칸 — 앞 버튼 「닫기」로
+    await webEnter();
     expect(find.text('단축키'), findsNothing);
     c.fileButton.requestFocus();
     await t.pump();

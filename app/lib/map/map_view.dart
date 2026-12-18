@@ -15,6 +15,7 @@ import 'package:mindmap_core/model.dart' as model show nodeOffset;
 import '../doc/wh_session.dart';
 import '../ui/fonts.dart';
 import 'deco.dart';
+import 'schedule.dart';
 import 'edges.dart';
 import 'layout.dart';
 import 'map_style.dart';
@@ -142,7 +143,10 @@ EdgeInsets _padOf(NodeKind k) => switch (k) {
   NodeKind.main => const EdgeInsets.symmetric(horizontal: 25, vertical: 8),
   NodeKind.sub => const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
 };
-double _radiusOf(NodeKind k) => k == NodeKind.root ? 10 : 7;
+/// 상자의 그 쪽 변 가운데
+Offset _edge(Rect x, Dir d) => switch (d) { Dir.right => x.centerRight, Dir.left => x.centerLeft, Dir.down => x.bottomCenter, Dir.up => x.topCenter };
+
+double _radiusOf(NodeKind k) => k == NodeKind.root ? 14 : 9;
 // CSS bolder: 400 → 700, 600·700 → 900
 FontWeight _bolder(FontWeight w) => w.value >= 600 ? FontWeight.w900 : FontWeight.w700;
 
@@ -160,13 +164,14 @@ class NodeView {
   final Deco deco;
   NodeThumb? thumb; // 메모의 첫 로컬 그림 썸네일(투영 때 채운다)
   String? note; // 맵 설정 「메모 모두 보기」: 제목 아래에 보일 메모 글(투영 때 채운다)
+  String? dates; // 일정 배지 글(.whmind 토픽 일정 — 투영 때 채운다)
   double noteWidth = 0;
   late final Size natural; // 측정 크기(편집 입력란 예약 전)
   late final double textWidth;
   NodeView(this.id, this.kind, this.pending, this.runs, this.checked, this.memo, this.fold, this.expander, this.folded, [this.deco = Deco.none]);
 
   /// 화면 읽기 문구(그린 글자 — 체크 상자는 말로)
-  late final String label = '${checked == null ? '' : checked! ? '완료한 할 일, ' : '할 일, '}${span().toPlainText().substring(checked == null ? 0 : 1)}${note == null ? '' : ', 메모 $note'}';
+  late final String label = '${checked == null ? '' : checked! ? '완료한 할 일, ' : '할 일, '}${span().toPlainText().substring(checked == null ? 0 : 1)}${note == null ? '' : ', 메모 $note'}${dates == null ? '' : ', 일정 $dates'}';
 
   /// 메모 글(제목 아래, 최대 6줄). 색은 배지와 같은 전경 규칙(채우기·루트 위에서도 읽히게)
   TextSpan noteSpan([MapColors? c]) => TextSpan(
@@ -380,6 +385,9 @@ class MapController {
   /// 배치·변환이 바뀌면(입력란·+ 버튼 위치 갱신용)
   Listenable get geometry => Listenable.merge([_nodes, _view]);
 
+  /// 배율·이동이 바뀔 때(상단 바 배율 표시)
+  Listenable get transform => _view;
+
   /// 선택 표시가 바뀌면(sync마다)
   Listenable get marks => _marks;
 
@@ -523,6 +531,10 @@ class MapController {
         v = NodeView(p.id, kind, false, runs, n.checked, n.notes.isNotEmpty, folded ? count(n) - 1 : 0,
             depth > 0 && n.children.isNotEmpty, folded, _shaped(parseDeco(splitDeco(n).raw), depth, floatIdx));
         if (_style.showNotes && n.notes.isNotEmpty) v.note = noteLines(s.noteOf(n));
+        if (s is WhSession) {
+          final sc = s.scheduleOf(p.id);
+          if (sc != null) v.dates = scheduleLabel(sc.start, sc.end);
+        }
       }
       final img = n == null || images == null ? null : firstLocalImage(n);
       if (img != null) v.thumb = images!.get(img);
@@ -723,7 +735,7 @@ class MapController {
   // 제목·배지 크기(캐시). 같은 글자·종류·체크·메모·접힘 수면 같은 크기
   void _measure(NodeView v, MNode? n) {
     final th = v.thumb;
-    final key = '${v.kind.index}|${v.deco.shape.index}|$mapMono|${v.note}|${v.pending}|${n?.virtual}|${n?.title}|${v.checked}|${v.memo}|${v.fold}|${th?.state.index}|${th?.size}'; // 모양: 둥근은 여백이 다르다
+    final key = '${v.kind.index}|${v.deco.shape.index}|$mapMono|${v.note}|${v.pending}|${n?.virtual}|${n?.title}|${v.checked}|${v.memo}|${v.fold}|${v.dates}|${th?.state.index}|${th?.size}'; // 모양: 둥근은 여백이 다르다
     final hit = _sizeCache[key];
     if (hit != null) {
       v.natural = hit.$1;
@@ -737,6 +749,7 @@ class MapController {
     var h = tp.height;
     if (v.memo) w += 6 + _painter(_memoSpan(null, v), double.infinity).width.ceilToDouble();
     if (v.fold > 0) w += 6 + 12 + 2 + _painter(_foldSpan(null, v), double.infinity).width.ceilToDouble();
+    if (v.dates != null) w += 6 + 10 + _painter(_dateSpan(null, v), double.infinity).width.ceilToDouble(); // 왼쪽 띄움 + 칩 안쪽 여백(그리기와 같은 값)
     h = math.max(h, v.fontSize * lineHeight);
     var size = Size(w.ceilToDouble() + 1 + v.padding.horizontal + 2, h.ceilToDouble() + v.padding.vertical + 2); // +1: 글자 폭 반올림 여유
     if (v.pending) size = Size(math.max(80, size.width), size.height);
@@ -1014,10 +1027,10 @@ class MapController {
       final d = parentOf[dragId];
       var i = before ? pp.$2 : pp.$2 + 1;
       if (d != null && d.$1 == pp.$1 && d.$2 < i) i--; // 같은 부모 안에서 뒤로: 빼낸 뒤 기준
-      final mark = horiz
-          ? Rect.fromLTWH(low ? p.rect.left - 5 : p.rect.right + 3, p.rect.top, 2.5, p.rect.height)
-          : Rect.fromLTWH(p.rect.left, low ? p.rect.top - 5 : p.rect.bottom + 3, p.rect.width, 2.5);
-      return (parent: pp.$1, index: i, mark: mark, child: false, near: p.id, before: before, slot: null, link: null, left: null);
+      // 토픽 안에서 고른 앞뒤도 근접 붙이기와 같은 막대(같은 자리는 늘 같은 모양·위치로)
+      final slot = _sibSlot(m, p, pp.$1, horiz ? (low ? Dir.left : Dir.right) : (low ? Dir.up : Dir.down), banned);
+      final par = m.nodes[pp.$1];
+      return (parent: pp.$1, index: i, mark: slot, child: false, near: p.id, before: before, slot: slot, link: par == null ? null : _edge(par.rect, _towards(par.rect, slot)), left: null);
     }
     // 끄는 노드·하위·임시 노드 본문 위면 근접 탐색도 하지 않는다(자기 하위 위에서 이웃으로 새지 않게)
     for (final p in m.nodes.values) {
@@ -1074,8 +1087,7 @@ class MapController {
     final dChild = beyond(kidDir);
     final dNext = beyond(sib), dPrev = beyond(opposite(sib));
     final dSib = math.max(dNext, dPrev);
-    Rect bar(Offset c, Dir axis) => axis == Dir.left || axis == Dir.right ? Rect.fromCenter(center: c, width: 8, height: math.max(20, r.height)) : Rect.fromCenter(center: c, width: 56, height: 8);
-    Offset edge(Rect x, Dir d) => switch (d) { Dir.right => x.centerRight, Dir.left => x.centerLeft, Dir.down => x.bottomCenter, Dir.up => x.topCenter };
+    const edge = _edge;
     if (dChild > 0 && (pp == null || dChild > dSib)) { // 같으면 형제(같은 축 배치에서 마지막 잎 바로 아래 = 형제)
       // N의 자식: 자식 쪽으로 한 칸 떨어진 자리에 막대, N에서 잇는 선
       final c = edge(r, kidDir) + switch (kidDir) { Dir.right => const Offset(36, 0), Dir.left => const Offset(-36, 0), Dir.down => const Offset(0, 28), Dir.up => const Offset(0, -28) };
@@ -1101,11 +1113,34 @@ class MapController {
     }
     if (pp == null || dSib <= 0) return null; // 부모 쪽이거나 형제가 없는 루트
     final next = dNext >= dPrev; // 포인터가 다음 형제 쪽
-    final side = next ? sib : opposite(sib);
-    final c = edge(r, side) + switch (side) { Dir.right => const Offset(8, 0), Dir.left => const Offset(-8, 0), Dir.down => const Offset(0, 6), Dir.up => const Offset(0, -6) };
-    final slot = bar(c, side);
+    final slot = _sibSlot(m, n, pp.$1, next ? sib : opposite(sib), banned);
     final par = m.nodes[pp.$1];
     return (parent: pp.$1, index: next ? pp.$2 + 1 : pp.$2, mark: slot, child: false, near: n.id, before: !next, slot: slot, link: par == null ? null : edge(par.rect, _towards(par.rect, slot)), left: null);
+  }
+
+  /// 형제 자리 막대(맵 좌표): [side] 쪽 이웃 형제가 있으면 둘 사이 가운데 — 「A 뒤」와 「B 앞」은 같은 자리라 같은 곳에 그린다.
+  /// 끝이면 토픽에서 한 칸. 이웃이 반대편 가지·딴 줄(자유 배치)이면 끝처럼
+  Rect _sibSlot(MapLayout m, Placed n, String parent, Dir side, Set<String> banned) {
+    final r = n.rect;
+    final across = side == Dir.left || side == Dir.right;
+    final sibs = [for (final k in m.nodes[parent]?.children ?? const <String>[]) if (!banned.contains(k) && k != pendingId && !m.detached.contains(k)) k];
+    final i = sibs.indexOf(n.id);
+    Placed? nb;
+    for (final j in [i - 1, i + 1]) {
+      final q = i < 0 || j < 0 || j >= sibs.length ? null : m.nodes[sibs[j]];
+      if (q == null || q.left != n.left) continue;
+      final o = q.rect;
+      final beyond = switch (side) { Dir.right => o.left >= r.right - 1, Dir.left => o.right <= r.left + 1, Dir.down => o.top >= r.bottom - 1, Dir.up => o.bottom <= r.top + 1 };
+      final lined = across ? o.top < r.bottom && o.bottom > r.top : o.left < r.right && o.right > r.left;
+      if (beyond && lined) nb = q;
+    }
+    final o = nb?.rect;
+    final c = o == null
+        ? _edge(r, side) + switch (side) { Dir.right => const Offset(8, 0), Dir.left => const Offset(-8, 0), Dir.down => const Offset(0, 6), Dir.up => const Offset(0, -6) }
+        : across
+        ? Offset((math.max(r.left, o.left) + math.min(r.right, o.right)) / 2, (r.center.dy + o.center.dy) / 2)
+        : Offset((r.center.dx + o.center.dx) / 2, (math.max(r.top, o.top) + math.min(r.bottom, o.bottom)) / 2);
+    return across ? Rect.fromCenter(center: c, width: 8, height: math.max(20, o == null ? r.height : math.min(r.height, o.height))) : Rect.fromCenter(center: c, width: 56, height: 8);
   }
 
   Dir _towards(Rect from, Rect to) {
@@ -1115,6 +1150,62 @@ class MapController {
 
   /// 화면(위젯) 좌표 → 맵 좌표(루트 가운데가 원점)
   Offset toMap(Offset local) => (local - _pan) / _scale;
+
+  /// 화면(위젯) 좌표 아래 관계선 id — 이름 자리 둘레나 선에서 화면 8px 안(위에 그린 것부터). 접혀 숨은 끝의 선은 없음.
+  /// labelOnly = 토픽 위: 토픽 위에 그려지는 이름 상자만(이름 없는 선·선 몸통은 토픽에 양보)
+  /// bodyOnly = 끌기 시작: 양 끝(토픽과 이은 부분) 화면 18px 안은 빼고 몸통만
+  String? relationAt(Offset local, {bool labelOnly = false, bool bodyOnly = false}) {
+    final m = _layout;
+    if (m == null) return null;
+    final pt = toMap(local), tol = 8 / _scale; // 점선이 가늘어 화면 8px까지
+    for (final r in _relsShown.reversed) {
+      final a = m.nodes[r.from]?.rect, b = m.nodes[r.to]?.rect;
+      if (a == null || b == null) continue;
+      final g = relationGeom(a, b, r.bend);
+      if (bodyOnly && ((pt - g.p0).distance < 18 / _scale || (pt - g.p3).distance < 18 / _scale)) continue;
+      if ((!labelOnly || (r.label ?? '').isNotEmpty) && (g.label - pt).distance <= 14 / _scale) return r.id;
+      if (labelOnly) continue;
+      for (final metric in g.path.computeMetrics()) {
+        for (var d = 0.0; d <= metric.length; d += 3) {
+          if ((metric.getTangentForOffset(d)!.position - pt).distance <= tol) return r.id;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 관계선 이름 자리(화면 좌표). 그 선이 지금 보이지 않으면 null
+  Offset? relationLabelAt(String id) {
+    final m = _layout;
+    final r = _relsShown.where((x) => x.id == id).firstOrNull;
+    final a = r == null ? null : m?.nodes[r.from]?.rect, b = r == null ? null : m?.nodes[r.to]?.rect;
+    if (a == null || b == null) return null;
+    return relationGeom(a, b, r!.bend).label * _scale + _pan;
+  }
+
+  /// 관계선의 지금 옮긴 거리(끄는 중이면 그 값)
+  Offset relationBendOf(String id) => _relsShown.where((x) => x.id == id).firstOrNull?.bend ?? Offset.zero;
+
+  // 고른 관계선(굵은 실선 + 가운데 손잡이)
+  String? _relSelId;
+  void setRelationSelected(String? id) {
+    if (_relSelId == id) return;
+    _relSelId = id;
+    _nodes.fire();
+  }
+
+  // 끄는 중인 관계선 몸통(그리기만 — 놓으면 명령으로 저장)
+  final _relLive = <String, Offset>{};
+  List<WhRelation> get _relsShown => _relLive.isEmpty ? _rels : [for (final r in _rels) _relLive.containsKey(r.id) ? WhRelation(r.id, r.from, r.to, r.label, _relLive[r.id]!) : r];
+
+  void _dragRel(String id, Offset? bend) {
+    if (bend == null) {
+      if (_relLive.remove(id) == null) return;
+    } else {
+      _relLive[id] = bend;
+    }
+    _nodes.fire();
+  }
 
   MapPointer hitTest(Offset local, int buttons) {
     final m = _layout;
@@ -1191,10 +1282,14 @@ class MapView extends StatefulWidget {
   /// 떠 있는 토픽을 끌어 옮긴 뒤 새 위치(맵 좌표, 왼쪽 위)
   final void Function(String id, Offset at)? onFloatMoved;
 
+  /// 관계선 몸통을 끌어 놓음(옮긴 거리, 맵 좌표) · 지금 끌 수 있는가
+  final void Function(String id, Offset bend)? onRelationBend;
+  final bool Function()? relationAllowed;
+
   /// 떠 있는 토픽 누르기·끌기를 지금 받을 수 있나(조합·편집·대화상자 중이면 시작부터 거부)
   final bool Function()? floatAllowed;
   const MapView(
-      {super.key, required this.controller, this.onPointerDown, this.onPointerUp, this.onClick, this.onDoubleClick, this.onLongPress, this.onContext, this.dragAllowed, this.onDropNode, this.dragGroup, this.onDetach, this.marqueeAllowed, this.onMarquee, this.onFloatMoved, this.floatAllowed, this.onFreeMove});
+      {super.key, required this.controller, this.onPointerDown, this.onPointerUp, this.onClick, this.onDoubleClick, this.onLongPress, this.onContext, this.dragAllowed, this.onDropNode, this.dragGroup, this.onDetach, this.marqueeAllowed, this.onMarquee, this.onFloatMoved, this.floatAllowed, this.onFreeMove, this.onRelationBend, this.relationAllowed});
 
   @override
   State<MapView> createState() => _MapViewState();
@@ -1219,6 +1314,20 @@ class _MapViewState extends State<MapView> {
     if (id != null) c._dragFree(id, null);
   }
 
+  // 관계선 몸통 끌기
+  String? _rel;
+  int? _relPointer;
+  Offset _relFrom = Offset.zero;
+  (DocSession, int)? _relRev;
+
+  void _cancelRel() {
+    final id = _rel;
+    _rel = null;
+    _relPointer = null;
+    _relRev = null;
+    if (id != null) c._dragRel(id, null);
+  }
+
   void _cancelFloat() {
     final id = _float;
     _float = null;
@@ -1232,6 +1341,7 @@ class _MapViewState extends State<MapView> {
   Offset? _downAt;
   MapPointer? _down;
   bool _moved = false;
+  bool _relOver = false; // 이번 누름이 토픽 위를 지나는 고른 관계선 몸통
   ({String? id, String? exp, Duration t, Offset at})? _lastClick; // 확장 버튼 클릭과 빈 곳 클릭은 짝이 아니다
   final _touches = <int, Offset>{};
   double _pzScale = 1;
@@ -1271,9 +1381,10 @@ class _MapViewState extends State<MapView> {
   int? _swallowUp; // Esc로 끌기를 취소한 그 포인터의 뗌은 무시
 
   bool _cancelDrag() {
-    final dragging = (_dragNode != null && _drag.value != null) || (_float != null && _moved) || (_freeNode != null && _moved);
+    final dragging = (_dragNode != null && _drag.value != null) || (_float != null && _moved) || (_freeNode != null && _moved) || (_rel != null && _moved);
     if (!dragging) return false;
-    _swallowUp = _dragPointer ?? _floatPointer ?? _freePointer;
+    _swallowUp = _dragPointer ?? _floatPointer ?? _freePointer ?? _relPointer;
+    _cancelRel();
     _lastClick = null; // 취소 전 클릭과 다음 클릭이 더블클릭으로 짝지어지지 않게
     _endDrag();
     _cancelFloat();
@@ -1353,12 +1464,16 @@ class _MapViewState extends State<MapView> {
         _endDrag(); // 두 손가락: 끌던 노드는 놓지 않는다
         _cancelFloat(); // 두 손가락(확대) — 끌던 토픽은 제자리로
         _cancelFree();
+        _cancelRel();
         _panPointer = null;
         _press?.cancel();
         return;
       }
     }
-    final p = c.hitTest(e.localPosition, e.buttons);
+    var p = c.hitTest(e.localPosition, e.buttons);
+    // 고른 관계선의 몸통이 토픽 위를 지나면 그 자리 누름은 관계선 몫(끌면 모양 옮기기 — 토픽 끌기 대신). 뗄 때도 같은 빈 곳으로 본다
+    _relOver = p.nodeId != null && c._relSelId != null && (e.buttons & kSecondaryMouseButton) == 0 && c.relationAt(e.localPosition, bodyOnly: true) == c._relSelId;
+    if (_relOver) p = MapPointer(buttons: e.buttons, position: p.position);
     if (e.kind == PointerDeviceKind.mouse && (e.buttons & kSecondaryMouseButton) != 0 && widget.onContext != null) {
       _lastClick = null;
       _ctx = (pointer: e.pointer, at: e.localPosition, p: p, global: e.position); // 메뉴는 떼는 순간(끌었으면 화면 이동 — 떠 있는 토픽 위도 같다)
@@ -1411,6 +1526,19 @@ class _MapViewState extends State<MapView> {
       _grab = e.localPosition - (c.screenRectOf(p.nodeId!)?.topLeft ?? e.localPosition);
       _dragPointer = e.pointer;
     }
+    // 관계선 몸통(양 끝 빼고): 끌면 곡선 모양 옮기기 — 상자 선택·화면 이동 대신(누르기만 하면 보통 클릭·더블클릭)
+    _rel = null;
+    if (allow && primary && p.nodeId == null && p.expander == null && widget.onRelationBend != null && (widget.relationAllowed?.call() ?? false)) {
+      final rid = c.relationAt(e.localPosition, bodyOnly: true);
+      if (rid != null) {
+        _rel = rid;
+        _relPointer = e.pointer;
+        _relFrom = c.relationBendOf(rid);
+        _relRev = (c._s, c._s.rev);
+        _panPointer = null;
+        return;
+      }
+    }
     // 빈 곳: 마우스 왼쪽은 상자 선택(받을 수 있으면), 터치는 화면 이동
     final marquee = allow && p.nodeId == null && p.expander == null && e.kind == PointerDeviceKind.mouse && primary && (widget.marqueeAllowed?.call() ?? false);
     if (marquee) {
@@ -1447,6 +1575,16 @@ class _MapViewState extends State<MapView> {
         final t = c.dropTarget(e.localPosition, {fl});
         _drag.value = t == null ? null : (at: e.localPosition, title: '', target: t);
       }
+      return;
+    }
+    final rl = _rel;
+    if (rl != null && e.pointer == _relPointer) {
+      final rev = _relRev;
+      if (rev == null || !identical(rev.$1, c._s) || rev.$1.rev != rev.$2) {
+        _cancelRel(); // 끄는 사이 문서가 바뀌었다(실행 취소·전환)
+        return;
+      }
+      if (_moved && _downAt != null) c._dragRel(rl, _relFrom + (e.localPosition - _downAt!) / c._scale);
       return;
     }
     final fr = _freeNode;
@@ -1510,6 +1648,23 @@ class _MapViewState extends State<MapView> {
         widget.onMarquee?.call(c.nodesIn(r), add: _mqAdd, done: true);
         return;
       }
+    }
+    final rl = _rel;
+    if (rl != null && e.pointer == _relPointer) {
+      final to = c._relLive[rl], rev = _relRev;
+      final same = rev != null && identical(rev.$1, c._s) && rev.$1.rev == rev.$2;
+      _rel = null;
+      _relPointer = null;
+      _relRev = null;
+      if (_moved && to != null) {
+        _down = null;
+        _panPointer = null;
+        _lastClick = null;
+        if (same) widget.onRelationBend?.call(rl, to); // 저장(명령) 뒤 다시 그리면 같은 모양
+        c._dragRel(rl, null);
+        return;
+      }
+      c._dragRel(rl, null); // 움직이지 않음: 보통 클릭(더블클릭 = 이름 고치기)으로
     }
     final fr = _freeNode;
     if (fr != null && e.pointer == _freePointer) {
@@ -1583,7 +1738,8 @@ class _MapViewState extends State<MapView> {
     _down = null;
     _panPointer = null;
     if (p == null) return;
-    final up = c.hitTest(e.localPosition, p.buttons);
+    var up = c.hitTest(e.localPosition, p.buttons);
+    if (_relOver) up = MapPointer(buttons: up.buttons, position: up.position);
     widget.onPointerUp?.call(up);
     if (_moved || _longFired) {
       _lastClick = null; // 끌기·길게 누르기 뒤 클릭은 더블클릭 짝이 아니다
@@ -1601,7 +1757,7 @@ class _MapViewState extends State<MapView> {
     }
     final last = _lastClick;
     // 같은 노드(빈 곳이면 가까운 자리)를 짧은 간격에 두 번
-    if (last != null && last.id == up.nodeId && last.exp == up.expander && e.timeStamp - last.t < kDoubleTapTimeout && (e.localPosition - last.at).distance < kDoubleTapSlop) {
+    if (last != null && (last.id == up.nodeId || _relOver) && last.exp == up.expander && e.timeStamp - last.t < kDoubleTapTimeout && (e.localPosition - last.at).distance < kDoubleTapSlop) {
       _lastClick = null;
       widget.onDoubleClick?.call(up);
     } else {
@@ -1620,6 +1776,7 @@ class _MapViewState extends State<MapView> {
     }
     if (e.pointer == _dragPointer) _endDrag();
     if (e.pointer == _floatPointer) _cancelFloat();
+    if (e.pointer == _relPointer) _cancelRel();
     if (e.pointer == _freePointer) _cancelFree();
     _touches.remove(e.pointer);
     _press?.cancel();
@@ -1810,7 +1967,7 @@ class _NodeLayer extends StatelessWidget {
       }
       // 관계선은 노드 위(이름이 노드에 가리지 않게) — 누르기는 통과
       if (c._rels.isNotEmpty) {
-        kids.add(IgnorePointer(child: CustomPaint(size: c._box.size, painter: _RelPainter(m, c._box, c._rels, colors, c._style.relationColor ? edgeColors : const {}))));
+        kids.add(IgnorePointer(child: CustomPaint(size: c._box.size, painter: _RelPainter(m, c._box, c._relsShown, colors, c._style.relationColor ? edgeColors : const {}, c._relSelId))));
       }
       return Stack(clipBehavior: Clip.none, children: kids);
     },
@@ -1864,6 +2021,20 @@ class NodeBox extends StatelessWidget {
         ]),
       ),
       if (v.memo) _badge(_memoSpan(c, v), v),
+      if (v.dates != null)
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: SizedBox(
+            height: v.fontSize * lineHeight,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: v.badgeColor(c, c.muted).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(4)),
+                child: RichText(text: _dateSpan(c, v), textScaler: TextScaler.noScaling),
+              ),
+            ),
+          ),
+        ),
       if (v.fold > 0)
         Padding(
           padding: const EdgeInsets.only(left: 6),
@@ -1899,6 +2070,8 @@ class NodeBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: radius,
+        // 루트만 살짝 띄운다(노드마다 그림자를 그리면 큰 맵에서 무거움)
+        boxShadow: root && !plain && !v.pending ? [BoxShadow(color: c.isDark ? const Color(0x66000000) : const Color(0x26000000), offset: const Offset(0, 4), blurRadius: 14)] : null,
         border: v.pending
             ? null
             : plain
@@ -1946,6 +2119,10 @@ class NodeBox extends StatelessWidget {
 TextSpan _memoSpan(MapColors? c, NodeView v) => TextSpan(
   text: '≡',
   style: TextStyle(fontFamily: uiFontFamily, fontFamilyFallback: uiFontFallback, fontSize: 12, fontWeight: FontWeight.w400, color: c == null ? null : v.badgeColor(c, c.faint)),
+);
+TextSpan _dateSpan(MapColors? c, NodeView v) => TextSpan(
+  text: v.dates,
+  style: TextStyle(fontFamily: uiFontFamily, fontFamilyFallback: uiFontFallback, fontSize: 11, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()], color: c == null ? null : v.badgeColor(c, c.muted)),
 );
 TextSpan _foldSpan(MapColors? c, NodeView v) => TextSpan(
   text: '+${v.fold}',
@@ -2317,13 +2494,32 @@ class _DecoPainter extends CustomPainter {
 }
 
 /// 관계선: 두 노드 가장자리를 잇는 점선 곡선 + 끝 화살표 + 가운데 이름
+/// 관계선 모양(맵 좌표): 두 상자 사이 휜 곡선, 화살표 방향 점(c2), 이름 자리(곡선 가운데). 그리기·더블클릭 판정이 같은 값을 쓴다
+/// [moved] = 사용자가 끌어 옮긴 곡선 가운데(기본 자리에서의 거리) — 두 조절점을 moved / 0.75씩 옮기면 가운데가 정확히 moved만큼 간다.
+/// 양 끝은 옮긴 쪽(조절점)을 향해 상자 테두리에서 나간다
+({Path path, Offset p0, Offset p3, Offset c2, Offset label}) relationGeom(Rect a, Rect b, [Offset moved = Offset.zero]) {
+  final q0 = _RelPainter._edge(a, b.center), q3 = _RelPainter._edge(b, a.center);
+  final mid = (q0 + q3) / 2;
+  final n = Offset(-(q3 - q0).dy, (q3 - q0).dx);
+  final bend = n / math.max(1, n.distance) * math.min(60, (q3 - q0).distance / 4);
+  final shift = moved / 0.75;
+  final k1 = q0 + (mid - q0) / 2 + bend + shift, k2 = q3 + (mid - q3) / 2 + bend + shift;
+  final p0 = moved == Offset.zero ? q0 : _RelPainter._edge(a, k1), p3 = moved == Offset.zero ? q3 : _RelPainter._edge(b, k2);
+  final c1 = k1, c2 = k2;
+  final path = Path()
+    ..moveTo(p0.dx, p0.dy)
+    ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p3.dx, p3.dy);
+  return (path: path, p0: p0, p3: p3, c2: c2, label: (p0 + p3) / 8 + (c1 + c2) * 3 / 8); // 3차 곡선 t=0.5
+}
+
 class _RelPainter extends CustomPainter {
   final MapLayout m;
   final Rect box;
   final List<WhRelation> rels;
   final MapColors c;
   final Map<String, Color> tint; // 맵 설정 「관계선 = 시작 토픽 색」: 시작 노드 유효 가지 색(없으면 강조색)
-  _RelPainter(this.m, this.box, this.rels, this.c, this.tint);
+  final String? selected;
+  _RelPainter(this.m, this.box, this.rels, this.c, this.tint, [this.selected]);
 
   // 사각형 가운데에서 to 쪽으로 나가는 선이 테두리와 만나는 점
   static Offset _edge(Rect r, Offset to) {
@@ -2343,17 +2539,18 @@ class _RelPainter extends CustomPainter {
       line.color = col;
       final a = m.nodes[r.from]?.rect, b = m.nodes[r.to]?.rect;
       if (a == null || b == null) continue; // 접혀 숨은 끝은 그리지 않는다
-      final p0 = _edge(a, b.center), p3 = _edge(b, a.center);
-      final mid = (p0 + p3) / 2;
-      final n = Offset(-(p3 - p0).dy, (p3 - p0).dx);
-      final bend = n / math.max(1, n.distance) * math.min(60, (p3 - p0).distance / 4);
-      final c1 = p0 + (mid - p0) / 2 + bend, c2 = p3 + (mid - p3) / 2 + bend;
-      final path = Path()
-        ..moveTo(p0.dx, p0.dy)
-        ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p3.dx, p3.dy);
-      for (final metric in path.computeMetrics()) {
-        for (var d = 0.0; d < metric.length; d += 10) {
-          canvas.drawPath(metric.extractPath(d, math.min(d + 6, metric.length)), line);
+      final g = relationGeom(a, b, r.bend);
+      final path = g.path, p3 = g.p3, c2 = g.c2;
+      final sel = r.id == selected;
+      if (sel) {
+        // 고름: 옅은 띠 + 실선(토픽 선택 링처럼 눈에 띄게)
+        canvas.drawPath(path, Paint()..style = PaintingStyle.stroke..strokeWidth = 8..strokeCap = StrokeCap.round..color = col.withValues(alpha: 0.22));
+        canvas.drawPath(path, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = col);
+      } else {
+        for (final metric in path.computeMetrics()) {
+          for (var d = 0.0; d < metric.length; d += 10) {
+            canvas.drawPath(metric.extractPath(d, math.min(d + 6, metric.length)), line);
+          }
         }
       }
       // 화살표: 끝 방향(c2 → p3)
@@ -2369,19 +2566,24 @@ class _RelPainter extends CustomPainter {
           Paint()..color = col);
       final label = r.label;
       if (label != null && label.isNotEmpty) {
-        final at = (p0 + p3) / 2 + bend * 0.75;
+        final at = g.label;
         final tp = TextPainter(text: relationSpan(label, c), textDirection: TextDirection.ltr, textScaler: TextScaler.noScaling, maxLines: 1, ellipsis: '…')
           ..layout(maxWidth: 200);
         final rr = Rect.fromCenter(center: at, width: tp.width + 10, height: tp.height + 4);
         canvas.drawRRect(RRect.fromRectAndRadius(rr, const Radius.circular(4)), Paint()..color = c.bg);
         tp.paint(canvas, rr.topLeft + const Offset(5, 2));
         tp.dispose();
+        if (sel) canvas.drawRRect(RRect.fromRectAndRadius(rr.inflate(1.5), const Radius.circular(5)), Paint()..style = PaintingStyle.stroke..strokeWidth = 1.5..color = col);
+      } else if (sel) {
+        // 이름 없는 고른 선: 가운데 손잡이(끌어 모양 옮기기)
+        canvas.drawCircle(g.label, 5, Paint()..color = c.bg);
+        canvas.drawCircle(g.label, 5, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = col);
       }
     }
   }
 
   @override
-  bool shouldRepaint(_RelPainter old) => old.m != m || old.box != box || old.rels != rels || old.c != c || !_sameColors(old.tint, tint);
+  bool shouldRepaint(_RelPainter old) => old.m != m || old.box != box || old.rels != rels || old.c != c || old.selected != selected || !_sameColors(old.tint, tint);
 }
 
 Rect _grow(Rect r, double dx, double dy) => Rect.fromLTRB(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy);

@@ -23,6 +23,7 @@ import '../file/assets.dart' show ImageInput;
 import '../map/edit_session.dart';
 import '../map/map_view.dart';
 import '../map/title_render.dart';
+import 'keymap.dart';
 import 'web_events_stub.dart' if (dart.library.js_interop) 'web_events_web.dart' as web;
 
 /// 수정 키 = 맥·iOS는 ⌘, 그 밖은 Ctrl. 웹에서도 defaultTargetPlatform은 브라우저가 알려 준 OS(navigator.platform·userAgent)다
@@ -43,6 +44,7 @@ abstract interface class RouterHost {
   void toggleLayout();
   void help();
   void decorate(); // ⇧⌘K 꾸밈 패널
+  void toggleGantt(); // 일정 패널
   void toggleBoundary(); // ⇧⌘B 경계 켜기·끄기(범위면 범위 경계)
   void relationKey(); // ⌘L 관계선 잇기 시작
   void insertImage(ImageInput image); // 그림 붙여넣기·그림 넣기
@@ -121,8 +123,27 @@ abstract interface class RouterHost {
   bool get multiActive;
   bool inMulti(String id);
   void clearMulti();
+  void foldMulti(); // 여러 선택 모두 접기·펼치기
   void deleteMulti();
   Set<String> get multiIds;
+
+  /// ⌘A 전체 · ⌥⌘A 형제 · ⇧⌥⌘A 자식을 여러 노드 선택으로
+  void selectScope(PickScope k);
+
+  /// 관계선 더블클릭: 그 자리에서 이름 고치기
+  void editRelation(String id);
+
+  /// 마우스로 실행한 기능의 단축키 안내(기능 이름, 단축키)
+  void keyTip(String what, String key);
+
+  /// 관계선 선택(맵 선택의 한 갈래): 고른 관계선 · 고르기(null = 놓기) · 지우기
+  String? get relationSelected;
+  void selectRelation(String? id);
+  void deleteRelation(String id);
+
+  /// 관계선 몸통 끌기: 놓으면 저장(실행 취소 한 단계) · 지금 끌 수 있는가
+  void relationBend(String id, Offset bend);
+  bool relationAllowed();
 
   /// 상자 선택을 시작해도 되나(.whmind, 입력·조합·대화상자·잇기 중이 아님) · 상자가 바뀜(done = 놓음)
   bool marqueeAllowed();
@@ -176,15 +197,11 @@ final _modifiers = {
   LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight, //
   LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight,
 };
+/// 한꺼번에 고르기 범위: 전체(루트 빼고) · 지금 토픽과 그 형제 · 지금 토픽의 자식
+enum PickScope { all, siblings, children }
+
 bool _isModifier(LogicalKeyboardKey k) => _modifiers.contains(k);
 
-/// ⌘와 함께면 선택 토픽과 상관없는 전역 키(맵 선택 상태에서도 그대로 작동)
-bool _mapGlobal(LogicalKeyboardKey k) => {
-      LogicalKeyboardKey.keyZ, LogicalKeyboardKey.keyS, LogicalKeyboardKey.keyO, LogicalKeyboardKey.slash, LogicalKeyboardKey.backslash, //
-      LogicalKeyboardKey.equal, LogicalKeyboardKey.minus, LogicalKeyboardKey.digit0,
-    }.contains(k) ||
-    k == LogicalKeyboardKey.add || k == LogicalKeyboardKey.numpadAdd || k == LogicalKeyboardKey.numpadSubtract || k == LogicalKeyboardKey.numpad0 ||
-    ((k == LogicalKeyboardKey.keyL || k == LogicalKeyboardKey.keyK) && HardwareKeyboard.instance.isShiftPressed);
 bool _isEnter(LogicalKeyboardKey k) => k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
 
 class InputRouter {
@@ -219,12 +236,15 @@ class InputRouter {
   HardwareKeyboard get _kb => HardwareKeyboard.instance;
   bool get _mod => apple ? _kb.isMetaPressed : _kb.isControlPressed;
 
-  /// ⌘S·⌘O(⇧ 포함): 어디서든(제목 입력·아웃라인·메모 안에서도) 전역 키로 간다
-  bool _isFileKey(KeyEvent e) =>
-      _mod && !_kb.isAltPressed && (e.logicalKey == LogicalKeyboardKey.keyS || e.logicalKey == LogicalKeyboardKey.keyO);
-  /// ⌥⌘0(Ctrl+Alt+0): 물리 키로 — macOS 웹은 ⌥를 누르면 논리 키가 「º」가 된다
-  bool _isTidyKey(KeyEvent e) => _mod && _kb.isAltPressed && (e.physicalKey == PhysicalKeyboardKey.digit0 || e.physicalKey == PhysicalKeyboardKey.numpad0);
-  bool _isHelpKey(KeyEvent e) => _mod && !_kb.isAltPressed && e.logicalKey == LogicalKeyboardKey.slash;
+  /// 이 키가 부르는 바꿀 수 있는 명령(keymap — 도움말에서 바꾼 키)
+  Cmd? _cmd(KeyEvent e, [Iterable<Cmd>? among]) => keymap.match(e, apple: apple, among: among);
+  static const _fileCmds = {Cmd.save, Cmd.saveAs, Cmd.open};
+
+  /// 저장·다른 이름으로 저장·열기: 어디서든(제목 입력·아웃라인·메모 안에서도) 전역 키로 간다
+  bool _isFileKey(KeyEvent e) => _cmd(e, _fileCmds) != null;
+  /// 정렬(⌥⌘0): keymap이 자리(물리 키)로도 본다 — macOS 웹은 ⌥를 누르면 논리 키가 「º」가 된다
+  bool _isTidyKey(KeyEvent e) => keymap.hits(Cmd.tidy, e, apple: apple);
+  bool _isHelpKey(KeyEvent e) => keymap.hits(Cmd.help, e, apple: apple);
 
   /// 맵이 키 입력 대상이고 제목 편집 중이 아닌가
   bool _mapActive() => mapFocus.hasFocus && !h.edit.editing && !h.mapSelected; // 맵 선택(숨은 토픽)에는 클립보드·지연 잘라내기를 걸지 않는다
@@ -279,7 +299,19 @@ class InputRouter {
     // 맵 선택 상태: 토픽에 작동하는 키는 직전 토픽을 다시 고르기만(그 키 동작은 하지 않는다).
     // 실행 취소·저장·확대·도움말·아웃라인·레이아웃·꾸밈 패널 같은 전역 키는 그대로
     if (h.mapSelected && !_isModifier(e.logicalKey)) {
-      if (_mod && _mapGlobal(e.logicalKey)) return KeyEventResult.ignored;
+      // 관계선을 골랐으면: ⌫·Delete 삭제, Enter·F2 이름. 붙일 자리가 정해지지 않아 복사·잘라내기는 없다. 그 밖의 키는 아래 규칙(직전 토픽으로)
+      final rel = h.relationSelected, k = e.logicalKey;
+      if (rel != null) {
+        if (k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace) {
+          if (e is! KeyRepeatEvent) h.deleteRelation(rel);
+          return KeyEventResult.handled;
+        }
+        if (!_mod && (_isEnter(k) || k == LogicalKeyboardKey.f2)) {
+          if (e is! KeyRepeatEvent) h.editRelation(rel);
+          return KeyEventResult.handled;
+        }
+      }
+      if (_cmd(e, Cmd.mapWide) != null) return KeyEventResult.ignored;
       h.reselect();
       return KeyEventResult.handled;
     }
@@ -293,6 +325,7 @@ class InputRouter {
     final mod = _mod, alt = _kb.isAltPressed, shift = _kb.isShiftPressed;
     final key = e.logicalKey;
     final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
+    final c = _cmd(e, const {Cmd.selectAll, Cmd.selectSiblings, Cmd.selectChildren, Cmd.insertParent, Cmd.note, Cmd.fold});
     // ⇧F10·메뉴 키 = 선택 토픽 메뉴(우클릭과 같다 — 떼어서 띄우기·맵에 붙이기의 키보드 경로). 여러 선택이면 여러 선택 메뉴(풀기 전에)
     if (key == LogicalKeyboardKey.contextMenu || (key == LogicalKeyboardKey.f10 && shift && !mod && !alt)) {
       final ids = h.multiIds;
@@ -301,12 +334,30 @@ class InputRouter {
       if (at != null && e is KeyDownEvent) h.contextMenu(MapPointer(nodeId: id, buttons: 0, position: h.view.screenRectOf(id)!.center), at);
       return done;
     }
-    // 상자 선택: ⌫·Delete = 모두 지우기, Esc = 풀기, 그 밖의 키는 풀고 지금 노드에(복사·꾸밈 등은 한 노드 — 여러 노드 미지원)
+    // ⌘A 전체 · ⌥⌘A 형제 · ⇧⌥⌘A 자식(⇧⌘A는 브라우저 탭 검색이라 쓰지 않는다)
+    final scope = switch (c) { Cmd.selectAll => PickScope.all, Cmd.selectSiblings => PickScope.siblings, Cmd.selectChildren => PickScope.children, _ => null };
+    if (scope != null) {
+      if (e is! KeyRepeatEvent) h.selectScope(scope);
+      return done;
+    }
+    // 상자 선택: ⌫·Delete = 모두 지우기, ⌘C·⌘X = 모두 복사·잘라내기(선택 유지), Esc = 풀기, 그 밖의 키는 풀고 지금 노드에(꾸밈 등은 한 노드)
     if (h.multiActive && !_isModifier(key)) {
       if (key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace) {
         if (e is! KeyRepeatEvent) h.deleteMulti();
         return done;
       }
+      if (mod && !alt && !shift && (key == LogicalKeyboardKey.keyC || key == LogicalKeyboardKey.keyX)) {
+        if (e is KeyRepeatEvent) return done;
+        key == LogicalKeyboardKey.keyC ? _copy() : _cutMulti();
+        return done;
+      }
+      // 고른 토픽 모두에: 접기, 전역 키(할 일·경계·꾸밈 패널·실행 취소·확대…)는 선택을 둔 채로 앱 루트가 받는다
+      final all = _cmd(e);
+      if (all == Cmd.fold) {
+        if (e is! KeyRepeatEvent) h.foldMulti();
+        return done;
+      }
+      if (all != null && Cmd.global.contains(all)) return KeyEventResult.ignored;
       h.clearMulti();
       if (key == LogicalKeyboardKey.escape) return done;
     }
@@ -342,12 +393,23 @@ class InputRouter {
       h.sync(true);
       return done;
     }
+    if (c == Cmd.insertParent) {
+      h.mark('add');
+      h.edit.beginPending(PendingHow.parent); // ⌘Enter 부모 삽입(XMind)
+      return done;
+    }
+    if (c == Cmd.note) {
+      h.openNote(); // ⌥Enter 메모
+      return done;
+    }
+    // ⌥. 접기·펼치기(맥에서 ⌥.는 '≥' 글자라 keymap이 자리로도 본다)
+    if (c == Cmd.fold) {
+      if (!s.toggleFold(s.selection)) return done;
+      h.sync(true, true);
+      return done;
+    }
     if (mod && !alt) {
-      if (_isEnter(key)) {
-        h.mark('add');
-        h.edit.beginPending(PendingHow.parent); // ⌘Enter 부모 삽입(XMind)
-        return done;
-      }
+      if (_isEnter(key)) return done;
       if (key == LogicalKeyboardKey.keyC) {
         _copy();
         return done;
@@ -374,10 +436,6 @@ class InputRouter {
     }
     if (_isEnter(key)) {
       final meta = _kb.isMetaPressed, ctrl = _kb.isControlPressed;
-      if (alt && !meta && !ctrl && !shift) {
-        h.openNote();
-        return done;
-      } // ⌥Enter 메모
       if (alt || meta || ctrl) return done;
       h.mark('add');
       h.edit.beginPending(shift ? PendingHow.before : PendingHow.after);
@@ -401,12 +459,6 @@ class InputRouter {
         return done;
       }
       h.toTopBar(TopBarEdge.first);
-      return done;
-    }
-    // ⌥. 접기·펼치기(맥에서 ⌥.는 '≥' 글자라 물리 키로 본다)
-    if (alt && e.physicalKey == PhysicalKeyboardKey.period) {
-      if (!s.toggleFold(s.selection)) return done;
-      h.sync(true, true);
       return done;
     }
     // 글자: 가상 루트(파일명)는 제목을 쓸 수 없다
@@ -450,48 +502,53 @@ class InputRouter {
   KeyEventResult onGlobalKey(KeyEvent e) {
     if (e is KeyUpEvent) return KeyEventResult.ignored;
     final edit = h.edit;
-    final key = e.logicalKey;
     if (_isFileKey(e)) {
       // 기본 동작(브라우저 페이지 저장·열기)은 늘 막는다
       if (e is KeyRepeatEvent || h.modalOpen() || edit.composing || h.busy()) return KeyEventResult.handled;
-      if (key == LogicalKeyboardKey.keyO) {
+      final f = _cmd(e, _fileCmds);
+      if (f == Cmd.open) {
         h.openFile();
       } else if (h.session() != null) {
-        _kb.isShiftPressed ? h.saveAs() : h.save();
+        f == Cmd.saveAs ? h.saveAs() : h.save();
       }
       return KeyEventResult.handled;
     }
     final s = h.session();
     if (s == null || h.modalOpen()) return KeyEventResult.ignored;
     if (edit.editing || edit.composing || h.busy()) return KeyEventResult.ignored;
-    if (!_mod || _kb.isAltPressed) return KeyEventResult.ignored;
-    final slash = key == LogicalKeyboardKey.slash, backslash = key == LogicalKeyboardKey.backslash;
-    // 아웃라인·메모 안: ⌘Z는 그 편집기가, 그 밖 전역 키는 ⌘\·⌘/만
-    if (h.inPanel() && !(slash || backslash)) return KeyEventResult.ignored;
-    if (backslash) {
-      h.toggleOutline();
-    } else if (key == LogicalKeyboardKey.keyZ) {
-      final redo = _kb.isShiftPressed;
-      h.mark(redo ? 'redo' : 'undo');
-      if (redo ? cmd.redo(s) : cmd.undo(s)) h.sync(true);
-    } else if (key == LogicalKeyboardKey.keyL) {
-      _kb.isShiftPressed ? h.toggleLayout() : h.relationKey();
-    } else if (key == LogicalKeyboardKey.keyB && _kb.isShiftPressed) {
-      h.toggleBoundary();
-    } else if (key == LogicalKeyboardKey.keyX && _kb.isShiftPressed) {
-      h.toggleCheck();
-    } else if (key == LogicalKeyboardKey.keyK && _kb.isShiftPressed) {
-      h.decorate();
-    } else if (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add || key == LogicalKeyboardKey.numpadAdd) {
-      h.view.zoom(0.1);
-    } else if (key == LogicalKeyboardKey.minus || key == LogicalKeyboardKey.numpadSubtract) {
-      h.view.zoom(-0.1);
-    } else if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) {
-      h.view.fit();
-    } else if (slash) {
-      h.help();
-    } else {
-      return KeyEventResult.ignored;
+    final c = _cmd(e, Cmd.global);
+    if (c == null) return KeyEventResult.ignored;
+    // 아웃라인·메모 안: 실행 취소는 그 편집기가, 그 밖 전역 키는 아웃라인·도움말만
+    if (h.inPanel() && c != Cmd.outline && c != Cmd.help) return KeyEventResult.ignored;
+    switch (c) {
+      case Cmd.outline:
+        h.toggleOutline();
+      case Cmd.undo || Cmd.redo:
+        final redo = c == Cmd.redo;
+        h.mark(redo ? 'redo' : 'undo');
+        if (redo ? cmd.redo(s) : cmd.undo(s)) h.sync(true);
+      case Cmd.layout:
+        h.toggleLayout();
+      case Cmd.relation:
+        h.relationKey();
+      case Cmd.boundary:
+        h.toggleBoundary();
+      case Cmd.todo:
+        h.toggleCheck();
+      case Cmd.deco:
+        h.decorate();
+      case Cmd.gantt:
+        h.toggleGantt();
+      case Cmd.zoomIn:
+        h.view.zoom(0.1);
+      case Cmd.zoomOut:
+        h.view.zoom(-0.1);
+      case Cmd.fit:
+        h.view.fit();
+      case Cmd.help:
+        h.help();
+      case Cmd.save || Cmd.saveAs || Cmd.open || Cmd.note || Cmd.insertParent || Cmd.fold || Cmd.selectAll || Cmd.selectSiblings || Cmd.selectChildren || Cmd.tidy:
+        return KeyEventResult.ignored; // 위(파일 키)·맵 키가 받는다
     }
     return KeyEventResult.handled;
   }
@@ -562,7 +619,14 @@ class InputRouter {
   void onClick(MapPointer p) {
     // 빈 배경 클릭(끌지 않음) = 토픽 선택 풀기(맵 선택). 터치 탭도 같다
     if (p.nodeId == null && p.expander == null && p.check == null && h.session() != null && !h.edit.composing && !h.busy() && !h.modalOpen()) {
-      h.selectMap();
+      // 관계선 위면 그 관계선 고르기(토픽처럼), 아니면 맵 선택
+      final rel = (p.buttons & kPrimaryButton) != 0 || p.buttons == 0 ? h.view.relationAt(p.position) : null;
+      if (rel != null) {
+        h.selectRelation(rel);
+      } else {
+        h.selectMap();
+        h.selectRelation(null);
+      }
     }
     if (p.nodeId != null && p.check == null && !_mod && !_toggleGesture) h.clearMulti(); // 상자 선택 안의 노드를 끌지 않고 누르기만 하면 그 노드 하나로(⌘클릭은 넣고 빼기)
     final edit = h.edit;
@@ -601,6 +665,9 @@ class InputRouter {
     if (_mod || _toggleGesture) return; // ⌘클릭 두 번은 넣고 빼기(편집·떠 있는 토픽 아님)
     if (!h.decoRelease()) return; // 꾸밈 패널 글자를 반영할 수 없으면 다른 노드 편집을 시작하지 않는다
     final id = p.nodeId;
+    // 관계선 위 더블클릭: 그 선 이름을 그 자리에서(대화상자 없이). 토픽 위면 위에 그려진 이름 상자만
+    final rel = p.expander == null && (p.buttons & kPrimaryButton) != 0 ? h.view.relationAt(p.position, labelOnly: id != null) : null;
+    if (rel != null) return h.editRelation(rel);
     if (id == null) {
       // 빈 곳(확장 버튼 밖) 주 버튼 더블클릭: 떠 있는 토픽
       if (p.expander == null && (p.buttons & kPrimaryButton) != 0) h.floatAt(p.position);
@@ -711,18 +778,63 @@ class InputRouter {
     final edit = h.edit;
     if (edit.editing && !edit.finish(FinishHow.blur)) return;
     edit.beginPending(how);
+    switch (how) {
+      case PendingHow.child:
+        h.keyTip('자식 추가', 'Tab');
+      case PendingHow.after:
+        h.keyTip('형제 추가', 'Enter');
+      case PendingHow.before:
+        h.keyTip('위 형제 추가', '⇧Enter');
+      case PendingHow.parent:
+        h.keyTip('부모 삽입', '⌘Enter');
+    }
   }
 
   // ---------- 클립보드: 맵 선택 상태에서만. 편집 중이면 입력란 기본 ----------
   String? _copyText() {
     final s = _s;
     if (s is WhSession && !s.exact) return null; // 원문 좌표가 없는 투영: 복사·잘라내기 거부(지우지 않는다)
+    if (h.multiActive) return _multiText(s);
     final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
     try {
       return range != null ? cmd.copyRange(s, range) : cmd.copy(s, s.selection);
     } catch (_) {
       return null;
     }
+  }
+
+  /// 여러 선택: 골라진 토픽마다 하위·메모·꾸밈째 원문(조상과 함께 골라진 것은 조상 안에), 문서 순서로 잇는다.
+  /// 다시 읽어 최상위 개수가 다르면(깊이가 섞여 계층이 바뀌는 경우) null — 다른 모양으로 붙지 않게
+  String? _multiText(DocSession s) {
+    final ids = h.multiIds;
+    final tops = <String>[];
+    void walk(MNode n) {
+      final id = s.idOf(n);
+      if (id != null && ids.contains(id)) return tops.add(id);
+      n.children.forEach(walk);
+    }
+
+    walk(s.tree);
+    final out = StringBuffer();
+    for (final id in tops) {
+      final t = cmd.copy(s, id);
+      if (t == null) return null;
+      out.write(t);
+    }
+    final text = out.toString();
+    final back = readClip(text);
+    return back is ClipNodes && back.nodes.length == tops.length ? text : null;
+  }
+
+  /// 여러 선택 잘라내기: 클립보드에 넣은 뒤 선택이 그대로면 모두 지운다(실행 취소 1회)
+  void _cutMulti() {
+    if (!_mapActive() || h.busy()) return;
+    final t = _copyText();
+    if (t == null) return h.toast(_copyFailed);
+    final s = _s, rev = s.rev, ids = h.multiIds;
+    clipboard.write(t).then((_) {
+      if (h.session() == s && s.rev == rev && setEquals(h.multiIds, ids) && _mapActive() && !h.busy() && !h.modalOpen()) h.deleteMulti();
+    }, onError: (Object _) => h.toast(_copyFailed));
   }
 
   /// 선택(범위면 범위째)을 클립보드에
@@ -801,6 +913,10 @@ class InputRouter {
       return true;
     }
     if (!cut) return true;
+    if (h.multiActive) {
+      h.deleteMulti(); // 브라우저 메뉴 잘라내기도 여러 선택째
+      return true;
+    }
     final s = _s;
     final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
     h.mark('delete');
