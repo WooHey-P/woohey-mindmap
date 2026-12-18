@@ -5,182 +5,238 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-ko="woohey-mindmap — 키보드로 펼치는 마인드맵" data-en="woohey-mindmap — A keyboard-first mind map">woohey-mindmap — 키보드로 펼치는 마인드맵</title>
 <meta name="description" content="단축키로 가지를 뻗고, 구조·꾸밈·그림까지 .whmind 파일 하나에 저장합니다. 마크다운은 가져오고 내보낼 수 있습니다. 무료 · 오픈소스(MIT).">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f1a">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="home.css">
 <script>document.documentElement.classList.add('js')</script>
 <script src="main.js" defer></script>
+<script src="home.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main"><span lang="ko">본문으로 건너뛰기</span><span lang="en">Skip to content</span></a>
 
-<header class="wrap nav">
+<header class="nav">
   <a class="brand" href="./" aria-label="woohey-mindmap">
     <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 11c4 0 4-7 9-7M6 11h9M6 11c4 0 4 7 9 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="5" cy="11" r="3" fill="var(--color-accent)"/><circle cx="17" cy="4" r="2.2" fill="currentColor"/><circle cx="17" cy="11" r="2.2" fill="currentColor"/><circle cx="17" cy="18" r="2.2" fill="currentColor"/></svg>
-    woohey-mindmap
+    <span class="brand__name">woohey-mindmap</span>
   </a>
+  <nav class="nav__links" aria-label="Sections">
+    <a href="#s-structure"><span lang="ko">구조</span><span lang="en">Structures</span></a>
+    <a href="#s-file"><span lang="ko">내 기기</span><span lang="en">Local</span></a>
+    <a href="#download"><span lang="ko">내려받기</span><span lang="en">Download</span></a>
+  </nav>
   <div class="nav__end">
     <div class="langs" role="group" aria-label="Language">
       <button type="button" data-set="ko" aria-pressed="true" aria-label="KO 한국어">KO</button>
       <button type="button" data-set="en" aria-pressed="false" aria-label="EN English">EN</button>
     </div>
-    <a class="gh" href="https://github.com/WooHey-P/woohey-mindmap">GitHub<span aria-hidden="true"> ↗</span></a>
+    <a class="gh" href="https://github.com/WooHey-P/woohey-mindmap">GitHub</a>
   </div>
 </header>
 
 <main id="main">
-  <!-- 2 · 첫 화면 -->
-  <section class="wrap hero">
-    <h1><span lang="ko">키보드로 펼치는 마인드맵</span><span lang="en">A keyboard-first mind map</span></h1>
-    <p class="hero__sub">
-      <span lang="ko">단축키로 가지를 뻗고, 구조·꾸밈·그림까지 <code>.whmind</code> 파일 하나에 저장합니다. 마크다운(<code>.md</code>)은 가져오고 내보낼 수 있습니다.</span>
-      <span lang="en">Grow branches from the keyboard and save structure, styling and images in a single <code>.whmind</code> file. Markdown (<code>.md</code>) can be imported and exported.</span>
-    </p>
+  <!-- The story: one live map, sticky on the right, re-laid out by each step on the left -->
+  <div class="story" id="story">
 
-    <div class="cta">
-      <a class="btn btn--primary" id="cta-main" href="#download"><span lang="ko">내려받기</span><span lang="en">Download</span></a>
-      <a class="btn btn--ghost" id="cta-web" href="app/" hidden><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
-      <a id="cta-all" href="#download" hidden><span lang="ko">모든 플랫폼 보기</span><span lang="en">See all platforms</span></a>
-    </div>
-    <p class="cta__meta" id="cta-meta">
-      <span lang="ko">무료 · 오픈소스(MIT) · v0.1.2</span>
-      <span lang="en">Free · Open source (MIT) · v0.1.2 · Korean-only interface</span>
-    </p>
-
-    <p class="diagram__caption" id="dia-cap">
-      <span lang="ko">아웃라인과 맵 어느 쪽을 고쳐도 다른 쪽이 따라 바뀝니다.</span>
-      <span lang="en">Edit the outline or the map, and the other follows.</span>
-    </p>
-    <!-- the diagram: one file, two views -->
-    <figure class="diagram" aria-labelledby="dia-cap">
-      <div class="pane">
-        <div class="pane__label"><b>trip.whmind</b><span lang="ko">아웃라인</span><span lang="en">outline</span></div>
-<pre class="src" lang="ko"><span data-l class="h">여행 준비</span><span data-l class="h is-sel">  짐</span><span data-l>    여권</span><span data-l class="h">  일정</span><span data-l>    교토</span></pre>
-<pre class="src" lang="en"><span data-l class="h">Trip plan</span><span data-l class="h is-sel">  Packing</span><span data-l>    Passport</span><span data-l class="h">  Schedule</span><span data-l>    Kyoto</span></pre>
+    <div class="stage" id="stage" data-step="hero">
+      <div class="board" id="board" data-theme="night" data-shape="rect">
+        <div class="board__bar">
+          <span class="board__file"><span class="board__dot" aria-hidden="true"></span><b id="file-name">trip.whmind</b></span>
+          <span class="board__struct" id="struct-name" aria-live="polite"></span>
+        </div>
+        <div class="board__view" id="view">
+          <div class="world" id="world">
+            <svg class="edges" id="edges" aria-hidden="true"></svg>
+            <div class="nodes" id="nodes" role="tree" aria-labelledby="board-label"></div>
+            <input class="editor" id="editor" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="board-help" enterkeyhint="done">
+          </div>
+          <div class="pack" id="pack" aria-hidden="true">
+            <div class="pack__file"><b id="pack-name">trip.whmind</b><span class="pack__kind">zip</span></div>
+            <ul class="pack__list">
+              <li><code>mimetype</code></li>
+              <li><code>manifest.json</code></li>
+              <li><code>content.json</code><span id="pack-count"></span></li>
+              <li><code>resources/</code><span lang="ko">그림</span><span lang="en">images</span></li>
+            </ul>
+          </div>
+        </div>
+        <label class="outline" id="outline-wrap" hidden>
+          <span class="outline__label"><b id="outline-name">trip.whmind</b> · <span lang="ko">아웃라인</span><span lang="en">outline</span></span>
+          <textarea id="outline" spellcheck="false" rows="10"></textarea>
+        </label>
+        <div class="hud" aria-hidden="true">
+          <kbd data-k="Tab">Tab</kbd><kbd data-k="Enter">Enter</kbd><kbd data-k="Space">Space</kbd><kbd data-k="Arrow">←↑↓→</kbd><kbd data-k="Delete">⌫</kbd><kbd data-k="Escape">Esc</kbd>
+        </div>
+        <div class="touchbar" role="toolbar" aria-label="Map tools">
+          <button type="button" data-act="child"><span lang="ko">+ 자식</span><span lang="en">+ Child</span></button>
+          <button type="button" data-act="sibling"><span lang="ko">+ 형제</span><span lang="en">+ Sibling</span></button>
+          <button type="button" data-act="edit"><span lang="ko">고치기</span><span lang="en">Edit</span></button>
+          <button type="button" data-act="delete"><span lang="ko">지우기</span><span lang="en">Delete</span></button>
+        </div>
+        <p class="sr" id="board-label"><span lang="ko">체험용 마인드맵</span><span lang="en">Try-it mind map</span></p>
+        <p class="sr" id="board-help"><span lang="ko">방향키나 Enter를 누르면 체험이 시작됩니다. Tab 자식 추가, Enter 형제 추가, 방향키 이동, Space 고치기, Delete 지우기, Esc 나가기.</span><span lang="en">Press an arrow key or Enter to start. Tab adds a child, Enter a sibling, arrows move, Space edits, Delete removes, Esc leaves.</span></p>
+        <p class="sr" id="announce" aria-live="polite"></p>
       </div>
-      <div class="joint" aria-hidden="true"><span lang="ko">같은 맵</span><span lang="en">same map</span></div>
-      <div class="pane map">
-        <div class="pane__label"><b lang="ko">맵</b><b lang="en">Map</b></div>
-        <svg viewBox="0 0 440 180" role="img" aria-labelledby="map-title">
-          <title id="map-title" data-ko="마인드맵 예시: 여행 준비 아래에 짐(여권)과 일정(교토)" data-en="Example map: Trip plan, with Packing (Passport) and Schedule (Kyoto)">마인드맵 예시: 여행 준비 아래에 짐(여권)과 일정(교토)</title>
-          <path class="edge" d="M122 90C149 90 149 41 176 41M122 90C149 90 149 139 176 139M268 41H330M268 139H330"/>
-          <g class="node node--root"><rect x="10" y="70" width="112" height="40" rx="9"/><text x="66" y="90" lang="ko">여행 준비</text><text x="66" y="90" lang="en">Trip plan</text></g>
-          <g class="node node--sel"><rect x="176" y="24" width="92" height="34" rx="8"/><text x="222" y="41" lang="ko">짐</text><text x="222" y="41" lang="en">Packing</text></g>
-          <g class="node"><rect x="176" y="122" width="92" height="34" rx="8"/><text x="222" y="139" lang="ko">일정</text><text x="222" y="139" lang="en">Schedule</text></g>
-          <g class="node"><rect x="330" y="26" width="100" height="30" rx="7"/><text x="380" y="41" lang="ko">여권</text><text x="380" y="41" lang="en">Passport</text></g>
-          <g class="node"><rect x="330" y="124" width="100" height="30" rx="7"/><text x="380" y="139" lang="ko">교토</text><text x="380" y="139" lang="en">Kyoto</text></g>
-        </svg>
-      </div>
-    </figure>
-  </section>
-
-  <!-- 3 · 로컬 우선 -->
-  <section class="wrap sec split" aria-labelledby="local-h">
-    <div class="split__head">
-    <h2 id="local-h"><span class="md" aria-hidden="true">## </span><span lang="ko">문서는 내 기기에 남습니다</span><span lang="en">Your documents stay on your device</span></h2>
-    <p class="foot-note">
-      <span lang="ko"><code>.whmind</code> 파일을 열고 저장합니다. 마크다운(UTF-8)은 가져오기·내보내기로 씁니다. 웹 버전은 앱 파일과 일부 글꼴을 인터넷에서 받습니다.</span>
-      <span lang="en">Opens and saves <code>.whmind</code> files; Markdown (UTF-8) is imported and exported. The web version loads the app and some fonts from the internet.</span>
-    </p>
+      <figure class="stage__fallback">
+        <img src="img/desktop-map-outline.webp" width="1600" height="1041" data-alt-ko="macOS 앱에서 교토 여행 맵을 아웃라인과 함께 연 화면" data-alt-en="The macOS app with a Kyoto trip map and its outline" alt="macOS 앱에서 교토 여행 맵을 아웃라인과 함께 연 화면">
+      </figure>
     </div>
-    <ul class="points">
-      <li>
-        <h3><span lang="ko">계정 없이 씁니다</span><span lang="en">No account required</span></h3>
-        <p><span lang="ko">앱이 기기에 있는 파일을 직접 열고 저장합니다. 문서 내용은 어디에도 올리지 않으며, 웹 버전도 마찬가지입니다.</span><span lang="en">The app opens and saves files directly on your device. Your documents are never uploaded, including from the web version.</span></p>
-      </li>
-      <li>
-        <h3><span lang="ko">파일 하나에 저장합니다</span><span lang="en">One file per map</span></h3>
-        <p><span lang="ko">구조·꾸밈·그림·메모가 <code>.whmind</code> 파일 하나에 담깁니다. 파일로 연 맵은 손을 멈추고 3초 뒤 자동 저장합니다.</span><span lang="en">Structure, styling, images and notes live in one <code>.whmind</code> file. Maps opened from a file auto-save three seconds after you stop.</span></p>
-      </li>
-      <li>
-        <h3><span lang="ko">마크다운 가져오기·내보내기</span><span lang="en">Markdown import and export</span></h3>
-        <p><span lang="ko"><code>.md</code> 파일을 열면 새 맵으로 가져오고 원본은 그대로 둡니다. 맵은 언제든 <code>.md</code>로 내보낼 수 있습니다.</span><span lang="en">Opening a <code>.md</code> file imports it as a new map and leaves the original untouched. Any map can be exported to <code>.md</code>.</span></p>
-      </li>
-    </ul>
-  </section>
 
-  <!-- 4 · 기능 -->
-  <section class="wrap sec" aria-labelledby="feat-h">
-    <h2 id="feat-h"><span class="md" aria-hidden="true">## </span><span lang="ko">키보드로 가지를 뻗어 갑니다</span><span lang="en">Built for the keyboard</span></h2>
-    <figure class="shot-wide">
-      <img src="img/desktop-map-outline.png" width="1177" height="848" loading="lazy"
-           data-alt-ko="데스크톱에서 맵과 아웃라인을 함께 연 화면" data-alt-en="Map and outline side by side on desktop" alt="데스크톱에서 맵과 아웃라인을 함께 연 화면">
-      <figcaption><span lang="ko">macOS · 맵과 아웃라인 · 다크 모드</span><span lang="en">macOS · map and outline · dark mode</span></figcaption>
-    </figure>
-    <div class="feat-wrap">
-      <ul class="feats">
-        <li class="feat feat--lead"><div class="keys" aria-hidden="true"><kbd>Tab</kbd><kbd>Enter</kbd><kbd>⌘Enter</kbd></div><h3><span lang="ko">단축키</span><span lang="en">Keyboard shortcuts</span></h3>
-          <p><span lang="ko"><kbd>Tab</kbd>으로 자식, <kbd>Enter</kbd>로 아래 형제를 만들고, <kbd>⌘Enter</kbd>로 위에 부모를 끼워 넣습니다(Windows·Android는 <kbd>Ctrl</kbd>). 전체 단축키는 앱에서 <kbd>⌘/</kbd>(<kbd>Ctrl /</kbd>)로 볼 수 있습니다.</span><span lang="en"><kbd>Tab</kbd> adds a child, <kbd>Enter</kbd> a sibling below, <kbd>⌘Enter</kbd> a new parent (<kbd>Ctrl</kbd> on Windows/Android). <kbd>⌘/</kbd> (<kbd>Ctrl /</kbd>) shows them all.</span></p></li>
-        <li class="feat"><h3><span lang="ko">아웃라인 ↔ 맵</span><span lang="en">Outline ↔ map</span></h3>
-          <p><span lang="ko">아웃라인과 맵 어느 쪽을 고쳐도 다른 쪽에 반영되고, 실행 취소 기록도 하나로 이어집니다.</span><span lang="en">The outline and the map stay in sync both ways and share one undo history.</span></p></li>
-        <li class="feat"><h3><span lang="ko">구조 11가지</span><span lang="en">11 structures</span></h3>
-          <p><span lang="ko">마인드맵·논리흐름도·브레이스·조직도·트리·타임라인·피시본·트리 테이블·행렬·격자를 고르고, 선 모양과 토픽 모양을 바꿉니다.</span><span lang="en">Mind map, logic chart, brace, org chart, tree, timeline, fishbone, tree table, matrix and grid, with line and topic shapes.</span></p></li>
-        <li class="feat"><h3><span lang="ko">꾸밈과 그림</span><span lang="en">Styling and images</span></h3>
-          <p><span lang="ko">토픽 모양·색·가지 색, 맵 색 테마·배경·글꼴을 고르고, 그림을 붙여 넣습니다.</span><span lang="en">Topic shapes, colors and branch colors, map themes, backgrounds and fonts, and pasted images.</span></p></li>
-        <li class="feat"><h3><span lang="ko">관계선·경계·요약</span><span lang="en">Relationships, boundaries, summaries</span></h3>
-          <p><span lang="ko">떨어진 토픽을 관계선으로 잇고, 가지를 경계로 묶고, 형제 몇 개를 요약으로 모읍니다. 떠 있는 토픽과 자유 배치도 씁니다.</span><span lang="en">Link distant topics, group a branch with a boundary, summarize a run of siblings, and use floating topics and free layout.</span></p></li>
-        <li class="feat"><h3><span lang="ko">메모</span><span lang="en">Notes</span></h3>
-          <p><span lang="ko">노드마다 본문을 덧붙여 적을 수 있습니다.</span><span lang="en">Write body text under any node.</span></p></li>
-        <li class="feat"><h3><span lang="ko">붙여넣기</span><span lang="en">Paste</span></h3>
-          <p><span lang="ko">마크다운이나 XMind에서 복사한 들여쓰기 텍스트를 붙여 넣으면 그대로 가지가 됩니다.</span><span lang="en">Pasted Markdown, or indented text copied from XMind, becomes branches.</span></p></li>
-        <li class="feat"><h3><span lang="ko">안전한 저장</span><span lang="en">Safe saving</span></h3>
-          <p><span lang="ko">저장하기 전에 다른 프로그램이 파일을 바꿨는지 확인하고, 아직 저장하지 않은 작업은 이 기기에 백업해 둡니다.</span><span lang="en">Before saving, the app checks whether another program changed the file, and keeps unsaved work backed up on this device.</span></p></li>
-        <li class="feat"><h3><span lang="ko">한글 입력·터치</span><span lang="en">Korean input and touch</span></h3>
-          <p><span lang="ko">글자를 조합하는 동안에는 단축키가 끼어들지 않고, 휴대폰에서는 하단 도구줄로 편집합니다.</span><span lang="en">Shortcuts stay out of the way while you compose Korean characters, and phones get a bottom toolbar.</span></p></li>
+    <!-- 1 · hero -->
+    <section class="step step--hero" data-step="hero" aria-labelledby="hero-h">
+      <h1 id="hero-h"><span lang="ko">Tab을 누르면<br>생각이 자랍니다</span><span lang="en">Press Tab.<br>Watch it grow.</span></h1>
+      <p class="lede">
+        <span lang="ko">키보드로 펼치는 마인드맵. 구조·꾸밈·그림까지 <code>.whmind</code> 파일 하나에 저장하고, 마크다운은 가져오고 내보냅니다.</span>
+        <span lang="en">A keyboard-first mind map. Structure, styling and images live in one <code>.whmind</code> file; Markdown comes in and goes out.</span>
+      </p>
+      <div class="cta">
+        <a class="btn btn--primary" id="cta-main" href="#download"><span lang="ko">내려받기</span><span lang="en">Download</span></a>
+        <a class="btn btn--ghost" id="cta-web" href="app/" hidden><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
+        <a class="link" id="cta-all" href="#download" hidden><span lang="ko">모든 플랫폼 보기</span><span lang="en">See all platforms</span></a>
+      </div>
+      <p class="meta" id="cta-meta">
+        <span lang="ko">무료 · 오픈소스(MIT) · v0.1.2</span>
+        <span lang="en">Free · Open source (MIT) · v0.1.2 · Korean-only interface</span>
+      </p>
+      <p class="try js-only" id="try">
+        <span lang="ko">이 맵은 진짜로 움직입니다. 토픽을 누르고 <kbd>Tab</kbd> <kbd>Enter</kbd>로 가지를 뻗어 보세요(휴대폰은 맵 아래 버튼). 아래로 내리면 내가 만든 맵이 그대로 따라옵니다.</span>
+        <span lang="en">This map is live. Click a topic and grow branches with <kbd>Tab</kbd> and <kbd>Enter</kbd> (buttons under the map on phones). Scroll down and your map comes along.</span>
+      </p>
+    </section>
+
+    <!-- 2 · structures -->
+    <section class="step" data-step="structure" id="s-structure" aria-labelledby="st-h">
+      <h2 id="st-h"><span lang="ko">같은 생각, 구조 11가지</span><span lang="en">One map, 11 structures</span></h2>
+      <p><span lang="ko">가지를 다시 그릴 필요 없이 배치만 바꿉니다. 아래 버튼을 누르면 방금 만든 맵이 그 구조로 다시 놓입니다.</span><span lang="en">Change the layout, not the content. Pick one below and the map you just made rearranges itself.</span></p>
+      <div class="chips" role="group" aria-label="Structure" id="chips-struct">
+        <button type="button" data-struct="radial">양쪽 방사형</button>
+        <button type="button" data-struct="right">오른쪽 트리</button>
+        <button type="button" data-struct="left">왼쪽 트리</button>
+        <button type="button" data-struct="down">아래로 조직도</button>
+        <button type="button" data-struct="up">위로 조직도</button>
+        <button type="button" data-struct="indent">트리 구조도</button>
+        <button type="button" data-struct="timeline">타임라인</button>
+        <button type="button" data-struct="fishbone">피시본</button>
+      </div>
+      <p class="aside"><span lang="ko">트리 테이블·행렬·격자 세 가지는 앱에서 볼 수 있습니다. 구조 이름은 앱 화면 그대로입니다.</span><span lang="en">Tree table, matrix and grid are in the app. Structure names are shown as they appear in the (Korean) app.</span></p>
+    </section>
+
+    <!-- 3 · outline -->
+    <section class="step" data-step="outline" aria-labelledby="ol-h">
+      <h2 id="ol-h"><span lang="ko">아웃라인으로 써도 맵이 됩니다</span><span lang="en">Write an outline, get a map</span></h2>
+      <p><span lang="ko">아웃라인과 맵 어느 쪽을 고쳐도 다른 쪽이 따라 바뀌고, 실행 취소 기록도 하나로 이어집니다.</span><span lang="en">Edit the outline or the map and the other follows, with one shared undo history.</span></p>
+      <p class="aside js-only"><span lang="ko">맵 아래 아웃라인 칸에 줄을 더해 보세요. 앞에 스페이스 두 칸이 가지 한 단계입니다.</span><span lang="en">Add a line in the outline under the map. Two leading spaces make one level.</span></p>
+    </section>
+
+    <!-- 4 · styling -->
+    <section class="step" data-step="style" aria-labelledby="sy-h">
+      <h2 id="sy-h"><span lang="ko">꾸밈은 고르기만</span><span lang="en">Styling is a pick, not a project</span></h2>
+      <p><span lang="ko">색 테마·토픽 모양·선 모양·무지개 가지. 앱에 있는 값을 그대로 옮겨 왔습니다. 그림을 붙여 넣고 관계선·경계·요약을 더하는 것은 앱에서.</span><span lang="en">Color themes, topic shapes, line shapes, rainbow branches — the app's own values. Pasted images, relationships, boundaries and summaries are in the app.</span></p>
+      <div class="pickers">
+        <div class="chips" role="group" aria-label="Color theme" id="chips-theme">
+          <button type="button" data-theme="night"><i class="sw" data-sw="night"></i>밤</button>
+          <button type="button" data-theme="paper"><i class="sw" data-sw="paper"></i>종이</button>
+          <button type="button" data-theme="ocean"><i class="sw" data-sw="ocean"></i>바다</button>
+          <button type="button" data-theme="forest"><i class="sw" data-sw="forest"></i>숲</button>
+          <button type="button" data-theme="sunset"><i class="sw" data-sw="sunset"></i>노을</button>
+        </div>
+        <div class="chips" role="group" aria-label="Topic shape" id="chips-shape">
+          <button type="button" data-shape="rect">상자</button>
+          <button type="button" data-shape="pill">둥근</button>
+          <button type="button" data-shape="plain">밑줄</button>
+        </div>
+        <div class="chips" role="group" aria-label="Line shape" id="chips-conn">
+          <button type="button" data-conn="curve">곡선</button>
+          <button type="button" data-conn="elbow">꺾은 선</button>
+          <button type="button" data-conn="straight">직선</button>
+          <button type="button" data-rainbow aria-pressed="false">무지개 가지</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 · local file -->
+    <section class="step" data-step="file" id="s-file" aria-labelledby="fl-h">
+      <h2 id="fl-h"><span lang="ko">문서는 내 기기에 남습니다</span><span lang="en">Your documents stay on your device</span></h2>
+      <ul class="facts">
+        <li><b><span lang="ko">계정이 없습니다</span><span lang="en">No account</span></b><span lang="ko">앱이 기기의 파일을 직접 열고 저장합니다. 문서 내용은 어디에도 올리지 않고, 웹 버전도 같습니다.</span><span lang="en">The app opens and saves files on your device. Documents are never uploaded, the web version included.</span></li>
+        <li><b><span lang="ko">파일 하나</span><span lang="en">One file</span></b><span lang="ko"><code>.whmind</code>는 zip 꾸러미입니다. 트리는 <code>content.json</code>, 그림은 <code>resources/</code>에. 파일로 연 맵은 손을 멈추고 3초 뒤 저절로 저장합니다.</span><span lang="en"><code>.whmind</code> is a zip package: the tree in <code>content.json</code>, images in <code>resources/</code>. Maps opened from a file auto-save three seconds after you stop.</span></li>
+        <li><b><span lang="ko">마크다운으로 오가기</span><span lang="en">Markdown in and out</span></b><span lang="ko"><code>.md</code>를 열면 새 맵으로 가져오고 원본은 그대로 둡니다. 맵은 언제든 <code>.md</code>로 내보냅니다.</span><span lang="en">Opening a <code>.md</code> imports it as a new map and leaves the original alone. Any map exports to <code>.md</code>.</span></li>
       </ul>
-      <div class="phones">
-        <figure>
-          <img src="img/android-range.png" width="448" height="1000" loading="lazy"
-               data-alt-ko="Android에서 형제 노드 여러 개를 범위로 고른 화면" data-alt-en="Selecting a range of siblings on Android" alt="Android에서 형제 노드 여러 개를 범위로 고른 화면">
-          <figcaption>Android</figcaption>
-        </figure>
-        <figure>
-          <img src="img/ios-toolbar.png" width="460" height="1000" loading="lazy"
-               data-alt-ko="iPhone 하단 도구줄 화면" data-alt-en="Bottom toolbar on iPhone" alt="iPhone 하단 도구줄 화면">
-          <figcaption><span lang="ko">iPhone · iOS는 준비 중</span><span lang="en">iPhone · iOS app planned</span></figcaption>
-        </figure>
+      <div class="export js-only">
+        <div class="export__head">
+          <span><span lang="ko">지금 만든 맵을 <code>.md</code>로</span><span lang="en">Your map as <code>.md</code></span></span>
+          <button type="button" class="btn btn--ghost btn--sm" id="export"><span lang="ko">.md 파일로 받기</span><span lang="en">Save as .md</span></button>
+        </div>
+        <pre class="export__md" id="md" tabindex="0" aria-label="Markdown"></pre>
+        <p class="aside"><span lang="ko">이 파일은 이 브라우저 안에서 만들어집니다. 이 사이트는 방문 분석 스크립트를 쓰지 않습니다.</span><span lang="en">The file is made inside this browser. This site uses no analytics scripts.</span></p>
       </div>
+      <p class="aside"><span lang="ko">웹 버전은 앱 파일과 일부 글꼴을 인터넷에서 받습니다.</span><span lang="en">The web version loads the app and some fonts from the internet.</span></p>
+    </section>
+  </div>
+
+  <!-- More, as a spec sheet -->
+  <section class="wrap more" aria-labelledby="more-h">
+    <h2 id="more-h"><span lang="ko">손에 붙는 것들</span><span lang="en">The small things</span></h2>
+    <dl class="spec">
+      <div><dt><kbd>⌘Enter</kbd></dt><dd><span lang="ko">선택한 토픽 위에 부모를 끼워 넣습니다. Windows·Android는 <kbd>Ctrl</kbd>. 전체 단축키는 <kbd>⌘/</kbd>.</span><span lang="en">Insert a parent above the selected topic. <kbd>Ctrl</kbd> on Windows/Android. <kbd>⌘/</kbd> lists every shortcut.</span></dd></div>
+      <div><dt><span lang="ko">한글 입력</span><span lang="en">Korean input</span></dt><dd><span lang="ko">글자를 조합하는 동안에는 단축키가 끼어들지 않습니다.</span><span lang="en">Shortcuts stay out of the way while Korean characters are composing.</span></dd></div>
+      <div><dt><span lang="ko">관계선·경계·요약</span><span lang="en">Links, boundaries, summaries</span></dt><dd><span lang="ko">떨어진 토픽을 잇고, 가지를 묶고, 형제 몇 개를 요약으로 모읍니다. 떠 있는 토픽과 자유 배치도.</span><span lang="en">Link distant topics, group a branch, summarize a run of siblings. Floating topics and free layout too.</span></dd></div>
+      <div><dt><span lang="ko">메모</span><span lang="en">Notes</span></dt><dd><span lang="ko">토픽마다 본문을 덧붙입니다.</span><span lang="en">Body text under any topic.</span></dd></div>
+      <div><dt><span lang="ko">붙여넣기</span><span lang="en">Paste</span></dt><dd><span lang="ko">마크다운이나 XMind에서 복사한 들여쓰기 글이 그대로 가지가 됩니다.</span><span lang="en">Indented text from Markdown or XMind becomes branches.</span></dd></div>
+      <div><dt><span lang="ko">끌어다 붙이기</span><span lang="en">Drag to attach</span></dt><dd><span lang="ko">토픽을 다른 토픽 근처로 끌면 붙을 자리를 미리 보여 줍니다.</span><span lang="en">Drag a topic near another and the drop spot shows first.</span></dd></div>
+      <div><dt><span lang="ko">안전한 저장</span><span lang="en">Safe saving</span></dt><dd><span lang="ko">저장하기 전에 다른 프로그램이 파일을 바꿨는지 보고, 아직 저장하지 않은 작업은 이 기기에 백업합니다.</span><span lang="en">Checks whether another program changed the file before saving, and backs up unsaved work on this device.</span></dd></div>
+      <div><dt><span lang="ko">터치</span><span lang="en">Touch</span></dt><dd><span lang="ko">휴대폰에서는 하단 도구줄로 편집합니다.</span><span lang="en">Phones get a bottom toolbar.</span></dd></div>
+    </dl>
+  </section>
+
+  <!-- Real screenshots -->
+  <section class="wrap shots" aria-labelledby="shots-h">
+    <h2 id="shots-h"><span lang="ko">실제 앱 화면</span><span lang="en">The real app</span></h2>
+    <p class="aside shots__note"><span lang="ko">0.1.2 앱에서 찍었습니다. 같은 <code>.whmind</code> 파일을 Mac과 Android에서 연 화면입니다.</span><span lang="en">Captured in 0.1.2: one <code>.whmind</code> file opened on a Mac and on Android.</span></p>
+    <div class="shots__grid">
+      <figure class="shots__main">
+        <img src="img/desktop-map-outline.webp" width="1600" height="1041" loading="lazy" data-alt-ko="macOS 앱에서 교토 여행 맵을 아웃라인과 함께 연 화면. 무지개 가지, 그림이 든 토픽, 경계, 요약, 관계선, 할 일 체크가 보인다" data-alt-en="The macOS app with a Kyoto trip map and its outline: rainbow branches, an image topic, a boundary, a summary, a relationship and checkboxes" alt="macOS 앱에서 교토 여행 맵을 아웃라인과 함께 연 화면. 무지개 가지, 그림이 든 토픽, 경계, 요약, 관계선, 할 일 체크가 보인다">
+        <figcaption><span lang="ko">macOS · 맵과 아웃라인 · 그림·경계·요약·관계선</span><span lang="en">macOS · map and outline · image, boundary, summary, relationship</span></figcaption>
+      </figure>
+      <figure class="shots__phone">
+        <img src="img/android-tree.webp" width="502" height="1120" loading="lazy" data-alt-ko="Android 앱에서 같은 맵을 트리 구조도로 본 화면과 하단 도구줄" data-alt-en="The same map as a tree on Android, with the bottom toolbar" alt="Android 앱에서 같은 맵을 트리 구조도로 본 화면과 하단 도구줄">
+        <figcaption><span lang="ko">Android · 트리 구조도 · 하단 도구줄</span><span lang="en">Android · tree structure · bottom toolbar</span></figcaption>
+      </figure>
+      <figure class="shots__main">
+        <img src="img/desktop-structures.webp" width="1600" height="1041" loading="lazy" data-alt-ko="macOS 앱의 꾸밈 패널. 구조 11가지와 선 모양을 그림으로 고른다" data-alt-en="The styling panel in the macOS app: 11 structures and line shapes as thumbnails" alt="macOS 앱의 꾸밈 패널. 구조 11가지와 선 모양을 그림으로 고른다">
+        <figcaption><span lang="ko">macOS · 꾸밈 — 구조 11가지·선 모양</span><span lang="en">macOS · styling — 11 structures and line shapes</span></figcaption>
+      </figure>
     </div>
   </section>
 
-  <!-- 5 · 내려받기 -->
-  <section class="band" id="download" aria-labelledby="dl-h">
-   <div class="wrap">
-    <h2 id="dl-h"><span class="md" aria-hidden="true">## </span><span lang="ko">내려받기</span><span lang="en">Download</span></h2>
+  <!-- Download -->
+  <section class="wrap dl-sec" id="download" aria-labelledby="dl-h">
+    <h2 id="dl-h"><span lang="ko">내려받기</span><span lang="en">Download</span></h2>
     <div class="dl">
-      <div class="dl__row">
-        <div class="dl__name">macOS</div>
-        <div class="dl__req"><span lang="ko">macOS 12 이상 · Apple Silicon·Intel. Apple 공증을 받은 앱입니다(<a href="#help-mac">설치 방법</a>).</span><span lang="en">macOS 12 or later · Apple Silicon and Intel. Notarized by Apple (<a href="#help-mac">how to install</a>).</span></div>
+      <div class="dl__card">
+        <h3>macOS</h3>
+        <p><span lang="ko">macOS 12 이상 · Apple Silicon·Intel. Apple 공증을 받은 앱입니다(<a href="#help-mac">설치 방법</a>).</span><span lang="en">macOS 12 or later · Apple Silicon and Intel. Notarized by Apple (<a href="#help-mac">how to install</a>).</span></p>
         <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-macos.zip"><span lang="ko">ZIP 내려받기</span><span lang="en">Download ZIP</span></a>
       </div>
-      <div class="dl__row">
-        <div class="dl__name">Android</div>
-        <div class="dl__req"><span lang="ko">Android 7.0 이상. 내려받은 APK의 설치를 허용해야 합니다(<a href="#help-android">설치 방법</a>).</span><span lang="en">Android 7.0 or later. You need to allow the install (<a href="#help-android">how to install</a>).</span></div>
+      <div class="dl__card">
+        <h3>Android</h3>
+        <p><span lang="ko">Android 7.0 이상. 내려받은 APK의 설치를 허용해야 합니다(<a href="#help-android">설치 방법</a>).</span><span lang="en">Android 7.0 or later. You need to allow the install (<a href="#help-android">how to install</a>).</span></p>
         <a class="btn btn--ghost" href="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/woohey-mindmap-android.apk"><span lang="ko">APK 내려받기</span><span lang="en">Download APK</span></a>
       </div>
-      <div class="dl__row">
-        <div class="dl__name"><span lang="ko">웹</span><span lang="en">Web</span></div>
-        <div class="dl__req"><span lang="ko">설치 없이 씁니다. 데스크톱 Chrome·Edge에서 동작을 확인했습니다. 파일을 직접 열 수 없는 브라우저에서는 안내 화면이 뜹니다.</span><span lang="en">No install. Tested on desktop Chrome and Edge. Browsers without direct file access show a notice.</span><strong class="dl__warn" id="web-warn" hidden><span lang="ko">이 브라우저에서는 파일을 열 수 없습니다.</span><span lang="en">This browser can’t open local files.</span></strong></div>
+      <div class="dl__card">
+        <h3><span lang="ko">웹</span><span lang="en">Web</span></h3>
+        <p><span lang="ko">설치 없이 씁니다. 데스크톱 Chrome·Edge에서 동작을 확인했습니다. 파일을 직접 열 수 없는 브라우저에서는 안내 화면이 뜹니다.</span><span lang="en">No install. Tested on desktop Chrome and Edge. Browsers without direct file access show a notice.</span><strong class="dl__warn" id="web-warn" hidden><span lang="ko">이 브라우저에서는 파일을 열 수 없습니다.</span><span lang="en">This browser can’t open local files.</span></strong></p>
         <a class="btn btn--ghost" href="app/"><span lang="ko">브라우저에서 바로 열기</span><span lang="en">Open in your browser</span></a>
       </div>
-      <div class="dl__row">
-        <div class="dl__name">Windows</div>
-        <div class="dl__req"><span lang="ko">준비되기 전까지는 웹 버전을 쓸 수 있습니다.</span><span lang="en">You can use the web version in the meantime.</span></div>
-        <span class="dl__status"><span lang="ko">준비 중</span><span lang="en">Planned</span></span>
-      </div>
-      <div class="dl__row">
-        <div class="dl__name">iOS · iPadOS</div>
-        <div class="dl__req"></div>
+      <div class="dl__card dl__card--later">
+        <h3>Windows · iOS · iPadOS</h3>
+        <p><span lang="ko">준비 중입니다. Windows에서는 그동안 웹 버전을 쓸 수 있습니다.</span><span lang="en">Planned. On Windows, use the web version in the meantime.</span></p>
         <span class="dl__status"><span lang="ko">준비 중</span><span lang="en">Planned</span></span>
       </div>
     </div>
-    <p class="dl__ver"><span lang="ko">v0.1.2 · </span><span lang="en">v0.1.2 · </span><a href="https://github.com/WooHey-P/woohey-mindmap/releases/latest"><span lang="ko">릴리스 노트</span><span lang="en">Release notes</span></a></p>
-   </div>
-  </section>
+    <p class="dl__ver">v0.1.2 · <a href="https://github.com/WooHey-P/woohey-mindmap/releases/latest"><span lang="ko">릴리스 노트</span><span lang="en">Release notes</span></a></p>
 
-  <!-- 6 · 설치 도움말 -->
-  <section class="wrap sec sec--tight" aria-labelledby="help-h">
-    <h2 id="help-h"><span class="md" aria-hidden="true">## </span><span lang="ko">설치 도움말</span><span lang="en">Install help</span></h2>
     <div class="help">
       <details id="help-mac">
         <summary><span lang="ko">macOS에 설치하기</span><span lang="en">Installing on macOS</span></summary>
@@ -193,7 +249,7 @@
             <li>Unzip the download and move the app to <strong>Applications</strong>.</li>
             <li>Open it. When macOS asks about an app downloaded from the internet, click <strong>Open</strong>.</li>
           </ol>
-          <p class="help__note"><span lang="ko">Apple 공증을 받은 앱이라 따로 허용할 필요가 없습니다. 회사·학교가 관리하는 Mac에서는 설치가 막혀 있을 수 있습니다.</span><span lang="en">The app is notarized by Apple, so no extra approval is needed. Macs managed by a company or school may still block it.</span></p>
+          <p class="aside"><span lang="ko">Apple 공증을 받은 앱이라 따로 허용할 필요가 없습니다. 회사·학교가 관리하는 Mac에서는 설치가 막혀 있을 수 있습니다.</span><span lang="en">The app is notarized by Apple, so no extra approval is needed. Macs managed by a company or school may still block it.</span></p>
         </div>
       </details>
       <details id="help-android">
@@ -216,28 +272,26 @@
         <div class="body"><p><span lang="ko">데스크톱 Chrome·Edge에서 확인했습니다. 파일을 직접 열고 저장하는 기능이 없는 브라우저(예: Safari·Firefox)에서는 앱이 안내 화면을 띄웁니다.</span><span lang="en">Tested on desktop Chrome and Edge. Browsers without direct file access (such as Safari and Firefox) show a notice instead.</span></p></div>
       </details>
       <details>
-        <summary><span lang="ko">앱은 파일을 어떻게 다루나요</span><span lang="en">How does the app handle my file?</span></summary>
+        <summary><span lang="ko">마크다운 파일은 어떻게 다루나요</span><span lang="en">How are Markdown files handled?</span></summary>
         <div class="body">
           <ul lang="ko">
-            <li>UTF-8 파일만 엽니다. 줄바꿈에 CR만 쓰는 파일은 열지 않습니다.</li>
-            <li>LF와 CRLF가 섞인 파일은 열 때 확인을 받고, 저장할 때 더 많이 쓰인 쪽 하나로 맞춥니다.</li>
-            <li>맵에서 편집하면 바뀌는 범위와 편집 후 구조를 확인하고, 다른 곳까지 바뀌면 적용하지 않습니다. 아웃라인에 직접 입력하는 것은 일반 텍스트 편집이라 이 확인을 거치지 않습니다.</li>
+            <li>UTF-8 파일만 가져옵니다. 가져온 맵은 새 <code>.whmind</code>로 저장하고, 원본 <code>.md</code>는 바꾸지 않습니다.</li>
+            <li>내보낼 때 그림은 같은 폴더의 <code>assets/</code>에 함께 씁니다. 관계선은 마크다운에 담기지 않고, 떠 있는 토픽은 루트의 가지로 들어갑니다.</li>
           </ul>
           <ul lang="en">
-            <li>Only UTF-8 files open. Files with lone CR line endings are refused.</li>
-            <li>If a file mixes LF and CRLF, the app asks when you open it and saves it with whichever is more common.</li>
-            <li>Map edits are checked for the changed range and the resulting structure, and refused if anything else would change. Typing in the outline is plain text editing and skips this check.</li>
+            <li>Only UTF-8 files import. The imported map saves as a new <code>.whmind</code>; the original <code>.md</code> is left unchanged.</li>
+            <li>On export, images go to <code>assets/</code> in the same folder. Relationships aren’t carried into Markdown, and floating topics become branches of the root.</li>
           </ul>
         </div>
       </details>
     </div>
   </section>
 
-  <!-- 7 · 오픈소스 -->
-  <section class="wrap sec sec--tight" aria-labelledby="oss-h">
-    <h2 id="oss-h"><span class="md" aria-hidden="true">## </span><span lang="ko">오픈소스</span><span lang="en">Open source</span></h2>
-    <p class="sec__lead"><span lang="ko">MIT 라이선스로 공개합니다. Flutter로 만들었고, 마크다운 파서는 micromark·mdast를 Dart로 옮긴 것입니다.</span><span lang="en">Released under the MIT license. Built with Flutter; the Markdown parser is a Dart port of micromark and mdast.</span></p>
-    <div class="oss">
+  <!-- Open source -->
+  <section class="wrap oss" aria-labelledby="oss-h">
+    <h2 id="oss-h"><span lang="ko">오픈소스</span><span lang="en">Open source</span></h2>
+    <p><span lang="ko">MIT 라이선스. Flutter로 만들었고, 마크다운 파서는 micromark·mdast를 Dart로 옮긴 것입니다.</span><span lang="en">MIT licensed. Built with Flutter; the Markdown parser is a Dart port of micromark and mdast.</span></p>
+    <div class="oss__links">
       <a href="https://github.com/WooHey-P/woohey-mindmap"><span lang="ko">소스 코드</span><span lang="en">Source code</span></a>
       <a href="https://github.com/WooHey-P/woohey-mindmap#build"><span lang="ko">소스에서 빌드</span><span lang="en">Build from source</span></a>
       <a href="https://github.com/WooHey-P/woohey-mindmap/blob/main/THIRD_PARTY_NOTICES.md"><span lang="ko">오픈소스 라이선스 고지</span><span lang="en">Third-party notices</span></a>
@@ -245,13 +299,15 @@
   </section>
 </main>
 
-<!-- 8 · 바닥글 -->
-<footer class="wrap foot">
-  <span>© 2026 WooHey-P</span>
-  <a href="https://github.com/WooHey-P/woohey-mindmap">GitHub</a>
-  <a href="https://github.com/WooHey-P/woohey-mindmap/blob/main/LICENSE">MIT License</a>
-  <a href="privacy"><span lang="ko">개인정보 처리방침</span><span lang="en">Privacy</span></a>
-  <span><span lang="ko">이 사이트는 방문 분석 스크립트를 쓰지 않습니다.</span><span lang="en">This site uses no analytics scripts.</span></span>
+<footer class="foot">
+  <p class="foot__line"><span lang="ko">생각은 가지로, 가지는 내 파일로.</span><span lang="en">Thoughts into branches. Branches into your own file.</span></p>
+  <div class="foot__links">
+    <span>© 2026 WooHey-P</span>
+    <a href="https://github.com/WooHey-P/woohey-mindmap">GitHub</a>
+    <a href="https://github.com/WooHey-P/woohey-mindmap/blob/main/LICENSE">MIT License</a>
+    <a href="privacy"><span lang="ko">개인정보 처리방침</span><span lang="en">Privacy</span></a>
+    <span><span lang="ko">방문 분석 스크립트 없음</span><span lang="en">No analytics scripts</span></span>
+  </div>
 </footer>
 </body>
 </html>
