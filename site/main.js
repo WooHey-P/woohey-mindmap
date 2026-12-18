@@ -60,7 +60,7 @@
       meta.innerHTML = both('iOS·iPadOS 앱 준비 중 · ', 'iOS and iPadOS apps planned · ') + tail;
       break;
     case 'mac':
-      main.href = REL + 'woohey-mindmap-macos.zip';
+      main.href = REL + 'woohey-mindmap-macos.dmg';
       main.innerHTML = both('macOS용 내려받기', 'Download for macOS');
       meta.innerHTML = both('macOS 12 이상 · Apple Silicon·Intel · ', 'macOS 12 or later · Apple Silicon and Intel · ') + tail;
       webBtn.hidden = !web;

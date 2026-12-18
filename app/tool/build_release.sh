@@ -1,9 +1,11 @@
 #!/bin/sh
 # Builds the release files attached to a GitHub release, with fixed names:
-#   build/release/woohey-mindmap-macos.zip     (universal: Apple Silicon + Intel, Developer ID, notarized)
+#   build/release/woohey-mindmap-macos.dmg     (universal: Apple Silicon + Intel, Developer ID app, notarized dmg)
 #   build/release/woohey-mindmap-android.apk   (signed with the upload key, see android/app/build.gradle.kts)
 # Run from app/ on macOS: WOOHEY_MINDMAP_TEAM=<Apple team ID> sh tool/build_release.sh
 # Notarization goes through Xcode: sign in to the team's Apple account in Xcode > Settings > Accounts.
+# The dmg is notarized with notarytool; store an App Store Connect API key once:
+#   xcrun notarytool store-credentials woohey-mindmap --key <AuthKey.p8> --key-id <id> --issuer <issuer>
 set -eu
 cd "$(dirname "$0")/.."
 flutter() { if command -v fvm >/dev/null 2>&1; then fvm flutter "$@"; else command flutter "$@"; fi; }
@@ -58,7 +60,12 @@ archs=$(lipo -archs "$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Inf
 case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "not universal: $archs" >&2; exit 1 ;; esac
 stage=$(mktemp -d)
 ditto "$app" "$stage/woohey-mindmap.app"
-ditto -c -k --keepParent "$stage/woohey-mindmap.app" "$out/woohey-mindmap-macos.zip"
+ln -s /Applications "$stage/Applications"   # drag-to-install window
+# shortcut: the dmg itself is unsigned (no local Developer ID cert, signing is cloud-only); it is notarized + stapled and Gatekeeper accepts the app inside. Sign it if a local cert is added.
+hdiutil create -quiet -volname woohey-mindmap -srcfolder "$stage" -format UDZO -ov "$out/woohey-mindmap-macos.dmg"
 rm -rf "$stage"
-echo "macos zip ($archs, notarized)"
+xcrun notarytool submit "$out/woohey-mindmap-macos.dmg" --keychain-profile woohey-mindmap --wait | tee "$notary/dmg.log"
+grep -q 'status: Accepted' "$notary/dmg.log" || { echo "dmg notarization failed" >&2; exit 1; }
+xcrun stapler staple "$out/woohey-mindmap-macos.dmg"
+echo "macos dmg ($archs, notarized)"
 ls -l "$out"
