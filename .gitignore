@@ -4,3 +4,6 @@
 *.iml
 /build/
 .wrangler/
+
+# 내부 기획·조사 문서 — 로컬 전용, 공개 금지
+/docs/
