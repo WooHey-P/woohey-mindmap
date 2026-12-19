@@ -26,6 +26,7 @@ class AppButton extends StatefulWidget {
   final double height;
   final double fontSize;
   final EdgeInsets padding;
+  final bool pill; // 소개 페이지 .btn처럼 알약(첫 화면 시작 버튼)
   const AppButton({
     super.key,
     required this.child,
@@ -40,6 +41,7 @@ class AppButton extends StatefulWidget {
     this.height = 30,
     this.fontSize = 13,
     this.padding = const EdgeInsets.symmetric(horizontal: 10),
+    this.pill = false,
   });
 
   @override
@@ -65,7 +67,7 @@ class _AppButtonState extends State<AppButton> {
       height: w.style == BtnStyle.ghost && w.height == 30 ? 26 : w.height,
       width: w.icon ? w.height : null,
       padding: w.icon ? EdgeInsets.zero : w.padding,
-      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(w.style == BtnStyle.flat ? 8 : 6)),
+      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(w.pill ? 999 : 8)),
       child: Center(
         widthFactor: 1,
         child: DefaultTextStyle.merge(
@@ -84,7 +86,7 @@ class _AppButtonState extends State<AppButton> {
           right: -4.5,
           bottom: -4.5,
           child: IgnorePointer(
-            child: DecoratedBox(decoration: BoxDecoration(border: Border.all(color: c.focus, width: 2.5), borderRadius: BorderRadius.circular(10))),
+            child: DecoratedBox(decoration: BoxDecoration(border: Border.all(color: c.focus, width: 2.5), borderRadius: BorderRadius.circular(w.pill ? 999 : 12))),
           ),
         ),
     ]);
@@ -122,8 +124,9 @@ class Kbd extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
         color: c.surface2,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: c.controlLine.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line),
+        boxShadow: [BoxShadow(color: c.line, offset: const Offset(0, 1))], // 아래 테두리 2px(소개 페이지 kbd)
       ),
       child: Text(text, style: TextStyle(fontFamily: monoFamily, fontFamilyFallback: monoFallback, fontSize: 11, color: c.text, height: 1.3)),
     );

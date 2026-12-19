@@ -480,7 +480,7 @@ class _TopBar extends StatelessWidget {
           height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: col.surface,
+            color: col.bg,
             border: Border(bottom: BorderSide(color: col.line)),
           ),
           child: bar(

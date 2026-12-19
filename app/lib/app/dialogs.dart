@@ -42,16 +42,16 @@ class _Frame extends StatelessWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: (size.width - 32).clamp(0, maxWidth), maxHeight: math.min(size.height - 48, maxHeight)),
-          child: Material(
-            color: c.surface,
-            elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: c.controlLine)),
-            shadowColor: Colors.black26,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: const [BoxShadow(color: Color(0x0f000000), offset: Offset(0, 1), blurRadius: 2), BoxShadow(color: Color(0x14000000), offset: Offset(0, 6), blurRadius: 20)],
-              ),
+          // 그림자는 Material 바깥(안쪽에 두면 그림자가 대화상자 바탕 위를 덮어 회색으로 보인다)
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: const [BoxShadow(color: Color(0x0f000000), offset: Offset(0, 1), blurRadius: 2), BoxShadow(color: Color(0x14000000), offset: Offset(0, 6), blurRadius: 20)],
+            ),
+            child: Material(
+              color: c.surface,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: c.controlLine)),
               child: Padding(padding: const EdgeInsets.fromLTRB(20, 18, 20, 16), child: child),
             ),
           ),

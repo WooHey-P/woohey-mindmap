@@ -27,19 +27,21 @@ class AppColors {
     required this.focus,
   });
 
+  // 소개 페이지(site/home.css)와 같은 체계: 남색 밤 바탕 + 남색 강조색 하나. 다크 = home.css 토큰 그대로(OKLCH → sRGB),
+  // 라이트 = 같은 색상(264°)으로 밝힌 판. 대비는 test/palette_test.dart
   static const light = AppColors(
-    bg: Color(0xfff6f5f2), surface: Color(0xffffffff), surface2: Color(0xfff0efeb), line: Color(0xffdedcd6), //
-    controlLine: Color(0xff898c93), text: Color(0xff1f2328), muted: Color(0xff5e636b), faint: Color(0xff62676f),
-    accent: Color(0xff2458d6), accentWeak: Color(0xffe6edfc), accentText: Color(0xffffffff),
-    warn: Color(0xffa14d00), warnWeak: Color(0xfffff1e0), danger: Color(0xffb42318), dangerWeak: Color(0xfffde8e6),
-    ok: Color(0xff1d7a43), focus: Color(0xff2458d6),
+    bg: Color(0xfff2f5fb), surface: Color(0xfffcfdff), surface2: Color(0xffe7ebf3), line: Color(0xffd2d8e2), //
+    controlLine: Color(0xff7d8699), text: Color(0xff0f1624), muted: Color(0xff3f4858), faint: Color(0xff525b6c),
+    accent: Color(0xff2456d3), accentWeak: Color(0xffdae8ff), accentText: Color(0xfffcfdff),
+    warn: Color(0xff9d5300), warnWeak: Color(0xfffcefdc), danger: Color(0xffb42318), dangerWeak: Color(0xfffde8e6),
+    ok: Color(0xff1d7a43), focus: Color(0xff2456d3),
   );
   static const dark = AppColors(
-    bg: Color(0xff15171a), surface: Color(0xff1d2024), surface2: Color(0xff24282d), line: Color(0xff33383e), //
-    controlLine: Color(0xff6e747c), text: Color(0xffe7e9ec), muted: Color(0xffa8adb4), faint: Color(0xff9aa0a8),
-    accent: Color(0xff7ea6ff), accentWeak: Color(0xff1f2d4d), accentText: Color(0xff0d1526),
-    warn: Color(0xfff0a85a), warnWeak: Color(0xff3a2a17), danger: Color(0xffff8a7a), dangerWeak: Color(0xff3d1f1b),
-    ok: Color(0xff6fd49a), focus: Color(0xff7ea6ff),
+    bg: Color(0xff060a13), surface: Color(0xff0d131e), surface2: Color(0xff161d2b), line: Color(0xff262e3d), //
+    controlLine: Color(0xff626b7e), text: Color(0xfff0f2f6), muted: Color(0xffbec4d0), faint: Color(0xff9198a6),
+    accent: Color(0xff6e9bfb), accentWeak: Color(0xff17274b), accentText: Color(0xff060a13),
+    warn: Color(0xfff3ae58), warnWeak: Color(0xff33260f), danger: Color(0xffff8a7a), dangerWeak: Color(0xff3d1f1b),
+    ok: Color(0xff6fd49a), focus: Color(0xff8db6ff),
   );
 
   static AppColors of(BuildContext context) => switch (Theme.of(context).brightness) {

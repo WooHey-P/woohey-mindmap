@@ -77,17 +77,18 @@ class MapColors {
         focus: focus,
         isDark: isDark,
       );
+  // 다크 = 소개 페이지 맵 보드와 같은 「밤」 테마 색(map_style.dart MapTheme.night), 라이트 = 같은 남색의 밝은 판
   static const light = MapColors(
-    bg: Color(0xfff6f5f2), surface: Color(0xffffffff), surface2: Color(0xfff0efeb), line: Color(0xffdedcd6),
-    controlLine: Color(0xff898c93), text: Color(0xff1f2328), muted: Color(0xff5e636b), faint: Color(0xff62676f),
-    accent: Color(0xff2458d6), accentWeak: Color(0xffe6edfc), branch: Color(0xff767b83), node: Color(0xffffffff),
-    root: Color(0xff1f2328), rootText: Color(0xffffffff), focus: Color(0xff2458d6), //
+    bg: Color(0xfff0f4fa), surface: Color(0xfffcfdff), surface2: Color(0xffe7ebf3), line: Color(0xffd2d8e2),
+    controlLine: Color(0xff7d8699), text: Color(0xff0f1624), muted: Color(0xff3f4858), faint: Color(0xff525b6c),
+    accent: Color(0xff2456d3), accentWeak: Color(0xffdae8ff), branch: Color(0xff707b90), node: Color(0xfffcfdff),
+    root: Color(0xff101e3b), rootText: Color(0xfffcfdff), focus: Color(0xff2456d3), //
   );
   static const dark = MapColors(
-    bg: Color(0xff15171a), surface: Color(0xff1d2024), surface2: Color(0xff24282d), line: Color(0xff33383e),
-    controlLine: Color(0xff6e747c), text: Color(0xffe7e9ec), muted: Color(0xffa8adb4), faint: Color(0xff9aa0a8),
-    accent: Color(0xff7ea6ff), accentWeak: Color(0xff1f2d4d), branch: Color(0xff848a92), node: Color(0xff24282d),
-    root: Color(0xffe7e9ec), rootText: Color(0xff15171a), focus: Color(0xff7ea6ff), isDark: true, //
+    bg: Color(0xff0f1420), surface: Color(0xff0d131e), surface2: Color(0xff161d2b), line: Color(0xff2a3447),
+    controlLine: Color(0xff626b7e), text: Color(0xffe7ecf5), muted: Color(0xffbec4d0), faint: Color(0xff9198a6),
+    accent: Color(0xff6e9bfb), accentWeak: Color(0xff17274b), branch: Color(0xff7d8aa3), node: Color(0xff1a2232),
+    root: Color(0xffdfe6f3), rootText: Color(0xff0f1420), focus: Color(0xff8db6ff), isDark: true, //
   );
   static MapColors of(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? dark : light;
 
@@ -146,7 +147,7 @@ EdgeInsets _padOf(NodeKind k) => switch (k) {
 /// 상자의 그 쪽 변 가운데
 Offset _edge(Rect x, Dir d) => switch (d) { Dir.right => x.centerRight, Dir.left => x.centerLeft, Dir.down => x.bottomCenter, Dir.up => x.topCenter };
 
-double _radiusOf(NodeKind k) => k == NodeKind.root ? 14 : 9;
+double _radiusOf(NodeKind k) => k == NodeKind.root ? 10 : 7; // 소개 페이지 .node(7)·.node--root(10)
 // CSS bolder: 400 → 700, 600·700 → 900
 FontWeight _bolder(FontWeight w) => w.value >= 600 ? FontWeight.w900 : FontWeight.w700;
 
@@ -2070,8 +2071,6 @@ class NodeBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: radius,
-        // 루트만 살짝 띄운다(노드마다 그림자를 그리면 큰 맵에서 무거움)
-        boxShadow: root && !plain && !v.pending ? [BoxShadow(color: c.isDark ? const Color(0x66000000) : const Color(0x26000000), offset: const Offset(0, 4), blurRadius: 14)] : null,
         border: v.pending
             ? null
             : plain
