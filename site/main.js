@@ -47,7 +47,7 @@
   const webBtn = document.getElementById('cta-web');
   const all = document.getElementById('cta-all') || {};   // only on the home page
   const meta = document.getElementById('cta-meta');
-  const tail = both('무료 · 오픈소스(MIT) · v0.1.5', 'Free · Open source (MIT) · v0.1.5 · Korean-only interface');
+  const tail = both('무료 · 오픈소스(MIT) · v0.1.6', 'Free · Open source (MIT) · v0.1.6 · Korean-only interface');
 
   switch (kind) {
     case 'android':
