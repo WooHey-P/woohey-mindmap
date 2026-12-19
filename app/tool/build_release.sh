@@ -48,11 +48,14 @@ notarize() {
   xcrun notarytool submit "$1" $notary_auth --wait | tee "$notary/$(basename "$1").log"
   grep -q 'status: Accepted' "$notary/$(basename "$1").log" || { echo "notarization failed: $1" >&2; exit 1; }
 }
-flutter build macos --release
+flutter build macos --release   # also generates the ephemeral Flutter files the archive needs
 notary=build/notary
 rm -rf "$notary" && mkdir -p "$notary"
+# Ship the archive build, not flutter's: flutter's binary keeps plugin source paths (~/.pub-cache) in it.
+xcodebuild archive -quiet -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release \
+  -archivePath "$notary/app.xcarchive" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
 app="$notary/woohey-mindmap.app"
-ditto build/macos/Build/Products/Release/woohey_mindmap.app "$app"
+ditto "$notary"/app.xcarchive/Products/Applications/*.app "$app"
 # Plugin resource bundles hold no code but keep a development signature; drop it, the app seal covers them.
 rm -rf "$app"/Contents/Resources/*.bundle/Contents/_CodeSignature
 for f in "$app"/Contents/Frameworks/*.framework; do
