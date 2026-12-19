@@ -1,4 +1,4 @@
-// 맵 움직임: 배치가 바뀌면 지금 보이는 자리에서 새 자리로 미끄러진다(소개 페이지 체험 맵과 같은 시간·곡선).
+// 맵 움직임: 배치가 바뀌면 지금 보이는 자리에서 새 자리로 미끄러진다(소개 페이지 체험 맵과 같은 곡선).
 // 순수 계산만 둔다(위젯 없이 테스트) — 시계·그리기는 map_view.dart MapController.
 import 'dart:ui' show Offset, Rect, lerpDouble;
 
@@ -6,8 +6,8 @@ import 'package:flutter/animation.dart' show Curves;
 
 import 'layout.dart';
 
-/// 배치·화면 이동(소개 페이지 --dur-slow, home.js render)
-const motionMove = Duration(milliseconds: 520);
+/// 배치·화면 이동(소개 페이지 --dur-mid) — 편집은 연달아 하니 구경용 --dur-slow(520ms)보다 짧게
+const motionMove = Duration(milliseconds: 320);
 
 /// 색·모양 바꾸기(소개 페이지 --dur-mid)
 const motionStyle = Duration(milliseconds: 320);
