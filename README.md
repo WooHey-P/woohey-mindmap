@@ -3,13 +3,13 @@
 A keyboard-first mind map. Maps are saved as a single `.whmind` file — images and styling
 included — and Markdown (`.md`) can be imported and exported.
 
-[한국어](README.ko.md)
+[한국어](README.ko.md) · **[Download](https://woohey-mindmap.woohey-p.com/download)** · [Website](https://woohey-mindmap.woohey-p.com)
 
-![Map and outline on desktop](docs/screenshots/desktop-map-outline.png)
+![Map and outline on macOS](site/img/desktop-map-outline.webp)
 
 <p>
-  <img src="docs/screenshots/ios-toolbar.png" width="260" alt="iPhone toolbar">
-  <img src="docs/screenshots/android-range.png" width="260" alt="Android range selection">
+  <img src="site/img/desktop-structures.webp" width="520" alt="Styling panel with 11 structures on macOS">
+  <img src="site/img/android-tree.webp" width="200" alt="Tree structure and bottom toolbar on Android">
 </p>
 
 > The user interface is currently Korean only.
@@ -17,17 +17,23 @@ included — and Markdown (`.md`) can be imported and exported.
 ## Features
 
 - **One file per map** — `.whmind` is a zip package holding the tree (JSON) and images.
-- **11 structures** — mind map, logic chart, brace, org chart, tree, timeline, fishbone, tree table,
-  matrix and grid, with line and topic shapes.
+- **11 structures** — right and left tree, two-sided radial, downward and upward org chart, indented
+  tree, timeline, fishbone, tree table, matrix and grid, with line and topic shapes.
 - **Styling and images** — topic shape, colors and branch colors, map themes, backgrounds and fonts,
   pasted images (`⇧⌘K` style panel).
 - **Relationships, boundaries and summaries** — link distant topics (`⌘L`), group a branch (`⇧⌘B`),
-  summarize a run of siblings, floating topics, free layout with tidy.
+  summarize a run of siblings, floating topics, free layout with tidy. Drag a topic near another to
+  attach it, with a preview of where it lands.
+- **Schedule** — start and end dates on topics, shown as a Gantt chart or calendar (`⇧⌘G`).
+- **Multi-select** — fold, to-do, boundary, styling and schedule apply to every selected topic, undone
+  in one step.
 - **Markdown import and export** — opening a `.md` file imports it as a new map and leaves the original
-  untouched; any map can be exported to `.md`.
+  untouched; any map can be exported to `.md` (images go to `assets/`; relationships are not exported,
+  floating topics become branches of the root).
 - **Keyboard editing** — `Tab` child, `Enter` sibling, `⌘Enter` insert parent, `⌥↑↓` reorder,
   `⌥←→` outdent/indent, `Space`/`F2` edit title, `⌥.` fold, `⇧↑↓` select a range of siblings,
-  `⌘C`/`⌘X`/`⌘V` subtrees, `⌘Z`/`⇧⌘Z` undo/redo. `⌘/` shows all shortcuts (`Ctrl` on Windows/Android).
+  `⌘C`/`⌘X`/`⌘V` subtrees, `⌘Z`/`⇧⌘Z` undo/redo. `⌘/` shows all shortcuts — search them in Korean or English, find by key, and
+  rebind keys (saved on the device). `Ctrl` on Windows/Android.
 - **Outline panel** kept in sync with the map both ways, sharing one undo history.
 - **Notes** for the body text under a node (`⌥Enter`).
 - **Paste** Markdown or XMind-style indented text as subtrees.
@@ -38,13 +44,16 @@ included — and Markdown (`.md`) can be imported and exported.
 
 ## Platforms
 
+Get the current release (v0.1.4) from the [download page](https://woohey-mindmap.woohey-p.com/download)
+or [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest).
+
 | Platform | Status |
 |---|---|
-| Web (desktop Chrome / Edge) | Tested. Needs the File System Access API; other browsers show a notice. |
-| macOS | Tested |
-| iOS / iPadOS | Tested on the simulator |
-| Android | Tested on the emulator |
-| Windows | Builds are not verified yet |
+| macOS 12+ | `.dmg`, notarized by Apple. Apple Silicon and Intel. |
+| Android 7.0+ | `.apk` |
+| Web (desktop Chrome / Edge) | No install. Needs the File System Access API; other browsers show a notice. |
+| iOS / iPadOS | Planned |
+| Windows | Planned — use the web version for now |
 
 ## Build
 

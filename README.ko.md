@@ -3,25 +3,27 @@
 키보드로 펼치는 마인드맵입니다. 맵은 그림·꾸밈까지 `.whmind` 파일 하나에 저장되고,
 마크다운(`.md`)은 가져오기·내보내기로 씁니다.
 
-[English](README.md)
+[English](README.md) · **[다운로드](https://woohey-mindmap.woohey-p.com/download)** · [소개 페이지](https://woohey-mindmap.woohey-p.com)
 
-![데스크톱의 맵과 아웃라인](docs/screenshots/desktop-map-outline.png)
+![macOS의 맵과 아웃라인](site/img/desktop-map-outline.webp)
 
 <p>
-  <img src="docs/screenshots/ios-toolbar.png" width="260" alt="iPhone 도구줄">
-  <img src="docs/screenshots/android-range.png" width="260" alt="Android 범위 선택">
+  <img src="site/img/desktop-structures.webp" width="520" alt="macOS 꾸밈 패널의 구조 11가지">
+  <img src="site/img/android-tree.webp" width="200" alt="Android 트리 구조도와 하단 도구줄">
 </p>
 
 ## 기능
 
 - **파일 하나에 저장** — `.whmind`는 트리(JSON)와 그림을 담은 zip 패키지입니다.
-- **구조 11가지** — 마인드맵·논리흐름도·브레이스·조직도·트리·타임라인·피시본·트리 테이블·행렬·격자, 선 모양·토픽 모양.
+- **구조 11가지** — 오른쪽·왼쪽 트리, 양쪽 방사형, 아래로·위로 조직도, 트리 구조도, 타임라인, 피시본, 트리 테이블, 행렬, 격자. 선 모양·토픽 모양.
 - **꾸밈과 그림** — 토픽 모양·색·가지 색, 맵 색 테마·배경·글꼴, 그림 붙여넣기(`⇧⌘K` 꾸밈 패널).
-- **관계선·경계·요약** — 떨어진 토픽 잇기(`⌘L`), 가지 묶기(`⇧⌘B`), 형제 묶음 요약, 떠 있는 토픽, 자유 배치와 정렬.
-- **마크다운 가져오기·내보내기** — `.md`를 열면 새 맵으로 가져오고 원본은 그대로 둡니다. 맵은 `.md`로 내보낼 수 있습니다.
+- **관계선·경계·요약** — 떨어진 토픽 잇기(`⌘L`), 가지 묶기(`⇧⌘B`), 형제 묶음 요약, 떠 있는 토픽, 자유 배치와 정렬. 토픽을 다른 토픽 근처로 끌면 붙을 자리를 미리 보여 줍니다.
+- **일정** — 토픽에 시작·종료 날짜, 간트·달력으로 보기(`⇧⌘G`).
+- **여러 선택** — 접기·할 일·경계·꾸밈·일정을 고른 토픽 모두에, 실행 취소 한 번에.
+- **마크다운 가져오기·내보내기** — `.md`를 열면 새 맵으로 가져오고 원본은 그대로 둡니다. 맵은 `.md`로 내보낼 수 있습니다(그림은 `assets/`로, 관계선은 빠지고 떠 있는 토픽은 루트의 가지로).
 - **키보드 편집** — `Tab` 자식, `Enter` 형제, `⌘Enter` 부모 삽입, `⌥↑↓` 순서, `⌥←→` 내어쓰기·들여쓰기,
   `Space`·`F2` 제목 편집, `⌥.` 접기, `⇧↑↓` 형제 범위 선택, `⌘C`·`⌘X`·`⌘V` 하위 트리, `⌘Z`·`⇧⌘Z`
-  실행 취소·다시 실행. `⌘/`로 전체 단축키를 봅니다(Windows·Android는 `Ctrl`).
+  실행 취소·다시 실행. `⌘/`로 전체 단축키를 보고 한글·영어로 찾기, 키로 찾기, 키 바꾸기(기기에 저장)를 합니다(Windows·Android는 `Ctrl`).
 - **아웃라인 패널** — 맵과 양방향으로 맞춰지며 실행 취소 이력을 함께 씁니다.
 - **메모** — 노드 아래 본문(`⌥Enter`).
 - **붙여넣기** — 마크다운이나 XMind식 들여쓰기 글을 하위 트리로.
@@ -31,13 +33,16 @@
 
 ## 플랫폼
 
+현재 버전(v0.1.4)은 [다운로드 페이지](https://woohey-mindmap.woohey-p.com/download)나
+[GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest)에서 받습니다.
+
 | 플랫폼 | 상태 |
 |---|---|
-| 웹(데스크톱 Chrome·Edge) | 확인함. File System Access API가 필요하며 다른 브라우저는 안내를 띄웁니다. |
-| macOS | 확인함 |
-| iOS·iPadOS | 시뮬레이터에서 확인 |
-| Android | 에뮬레이터에서 확인 |
-| Windows | 빌드 미확인 |
+| macOS 12 이상 | `.dmg`, Apple 공증. Apple Silicon·Intel. |
+| Android 7.0 이상 | `.apk` |
+| 웹(데스크톱 Chrome·Edge) | 설치 없음. File System Access API가 필요하며 다른 브라우저는 안내를 띄웁니다. |
+| iOS·iPadOS | 준비 중 |
+| Windows | 준비 중 — 그동안 웹 버전을 씁니다 |
 
 ## 빌드
 
