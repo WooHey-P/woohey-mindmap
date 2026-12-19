@@ -3,8 +3,8 @@
 #   build/release/woohey-mindmap-macos.dmg     (universal: Apple Silicon + Intel, Developer ID app, notarized dmg)
 #   build/release/woohey-mindmap-android.apk   (signed with the upload key, see android/app/build.gradle.kts)
 # Run from app/ on macOS: WOOHEY_MINDMAP_TEAM=<Apple team ID> sh tool/build_release.sh
-# Notarization goes through Xcode: sign in to the team's Apple account in Xcode > Settings > Accounts.
-# The dmg is notarized with notarytool; store an App Store Connect API key once:
+# Needs a Developer ID Application identity (with its private key) in the keychain; no Xcode account,
+# so it also works with the screen locked. Notarization uses an App Store Connect API key, stored once:
 #   xcrun notarytool store-credentials woohey-mindmap --key <AuthKey.p8> --key-id <id> --issuer <issuer>
 set -eu
 cd "$(dirname "$0")/.."
@@ -31,30 +31,29 @@ got=$("$apksigner" verify --print-certs "$out/woohey-mindmap-android.apk" | sed 
 [ -n "$want" ] && [ "$want" = "$got" ] || { echo "APK is not signed with the upload key ($got)" >&2; exit 1; }
 echo "apk signed with upload key $got"
 
-# --- macOS: archive, export with Developer ID (Xcode uploads it for notarization), notarized copy ---
+# --- macOS: Developer ID signature from the keychain, app and dmg notarized with notarytool ---
 team="${WOOHEY_MINDMAP_TEAM:?set WOOHEY_MINDMAP_TEAM to the Apple team ID}"
-flutter build macos --release   # also generates the ephemeral Flutter files the archive needs
+signer=$(security find-identity -v -p codesigning | sed -n "s/.*) \([0-9A-F]*\) \"Developer ID Application: .* ($team)\"/\1/p" | head -1)
+[ -n "$signer" ] || { echo "no Developer ID Application identity for team $team in the keychain" >&2; exit 1; }
+notarize() {
+  xcrun notarytool submit "$1" --keychain-profile woohey-mindmap --wait | tee "$notary/$(basename "$1").log"
+  grep -q 'status: Accepted' "$notary/$(basename "$1").log" || { echo "notarization failed: $1" >&2; exit 1; }
+}
+flutter build macos --release
 notary=build/notary
 rm -rf "$notary" && mkdir -p "$notary"
-xcodebuild archive -quiet -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release \
-  -archivePath "$notary/app.xcarchive" -allowProvisioningUpdates \
-  DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development"
-printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-  '<plist version="1.0"><dict>' \
-  '<key>method</key><string>developer-id</string>' \
-  '<key>destination</key><string>upload</string>' \
-  '<key>signingStyle</key><string>automatic</string>' \
-  "<key>teamID</key><string>$team</string>" \
-  '</dict></plist>' > "$notary/ExportOptions.plist"
-xcodebuild -exportArchive -archivePath "$notary/app.xcarchive" -exportOptionsPlist "$notary/ExportOptions.plist" \
-  -exportPath "$notary/upload" -allowProvisioningUpdates
-tries=0
-until xcodebuild -exportNotarizedApp -archivePath "$notary/app.xcarchive" -exportPath "$notary/notarized" >/dev/null 2>&1; do
-  tries=$((tries + 1)); [ "$tries" -lt 60 ] || { echo "notarization did not finish in 30 minutes" >&2; exit 1; }
-  rm -rf "$notary/notarized"; sleep 30
+app="$notary/woohey-mindmap.app"
+ditto build/macos/Build/Products/Release/woohey_mindmap.app "$app"
+# Plugin resource bundles hold no code but keep a development signature; drop it, the app seal covers them.
+rm -rf "$app"/Contents/Resources/*.bundle/Contents/_CodeSignature
+for f in "$app"/Contents/Frameworks/*.framework; do
+  codesign --force --timestamp --options runtime -s "$signer" "$f"
 done
-app=$(ls -d "$notary"/notarized/*.app | head -1)
+codesign --force --timestamp --options runtime --entitlements macos/Runner/Release.entitlements -s "$signer" "$app"
+codesign --verify --deep --strict "$app"
+ditto -c -k --keepParent "$app" "$notary/app.zip"
+notarize "$notary/app.zip"
+xcrun stapler staple "$app"
 spctl -a -t exec "$app"   # Gatekeeper must accept it as a notarized Developer ID app
 archs=$(lipo -archs "$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)")
 case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "not universal: $archs" >&2; exit 1 ;; esac
@@ -63,12 +62,8 @@ ditto "$app" "$stage/woohey-mindmap.app"
 ln -s /Applications "$stage/Applications"   # drag-to-install window
 hdiutil create -quiet -volname woohey-mindmap -srcfolder "$stage" -format UDZO -ov "$out/woohey-mindmap-macos.dmg"
 rm -rf "$stage"
-# The app is signed in the cloud by Xcode; the dmg needs a local Developer ID Application identity in the keychain.
-signer=$(security find-identity -v -p codesigning | sed -n "s/.*) \([0-9A-F]*\) \"Developer ID Application: .* ($team)\"/\1/p" | head -1)
-[ -n "$signer" ] || { echo "no Developer ID Application identity for team $team in the keychain" >&2; exit 1; }
 codesign -s "$signer" --timestamp "$out/woohey-mindmap-macos.dmg"
-xcrun notarytool submit "$out/woohey-mindmap-macos.dmg" --keychain-profile woohey-mindmap --wait | tee "$notary/dmg.log"
-grep -q 'status: Accepted' "$notary/dmg.log" || { echo "dmg notarization failed" >&2; exit 1; }
+notarize "$out/woohey-mindmap-macos.dmg"
 xcrun stapler staple "$out/woohey-mindmap-macos.dmg"
 echo "macos dmg ($archs, notarized)"
 ls -l "$out"
