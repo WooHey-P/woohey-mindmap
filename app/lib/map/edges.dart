@@ -43,6 +43,10 @@ Path bracketPath(Rect b, Tip tip, [double? at]) {
 /// 브레이스는 부모마다 bracePaths로 그리고, 여기서는 직선(괄호를 못 그리는 짧은 묶음)
 Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double containerH) {
   final p = pp.rect, r = c.rect;
+  // 가지: 루트에서 나가는 선은 곡선, 그 아래는 꺾은 선(가로 나무형만 모서리를 둥글게 — 아래 switch)
+  if (kind == Connector.branch && (c.route != null || c.free || c.indent || m.down)) {
+    return edgePath(m, pp, c, pp.parent == null ? Connector.curve : Connector.elbow, containerH);
+  }
   final path = Path();
   // 새 배치: 배치가 계산한 꺾은 점(축·등뼈·뼈·뼈 → 자식 — 늘 직선)
   final route = c.route;
@@ -77,7 +81,7 @@ Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double container
             ..lineTo(e.dx, m)
             ..lineTo(e.dx, e.dy);
         }
-      case Connector.curve:
+      case Connector.curve || Connector.branch:
         final m = (horiz ? (s.dx + e.dx) : (s.dy + e.dy)) / 2;
         if (horiz) {
           path.cubicTo(m, s.dy, m, e.dy, e.dx, e.dy);
@@ -96,7 +100,7 @@ Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double container
         path
           ..lineTo(s.dx, e.dy)
           ..lineTo(e.dx, e.dy);
-      case Connector.curve:
+      case Connector.curve || Connector.branch:
         path.quadraticBezierTo(s.dx, e.dy, e.dx, e.dy);
       case Connector.straight:
         path.lineTo(e.dx, e.dy);
@@ -115,7 +119,7 @@ Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double container
           ..lineTo(p.center.dx, mid)
           ..lineTo(r.center.dx, mid)
           ..lineTo(r.center.dx, cy);
-      case Connector.curve:
+      case Connector.curve || Connector.branch:
         final my = (py + cy) / 2;
         path
           ..moveTo(p.center.dx, py)
@@ -129,6 +133,20 @@ Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double container
   }
   final lhs = c.left;
   switch (kind) {
+    case Connector.branch:
+      if (pp.parent == null) return edgePath(m, pp, c, Connector.curve, containerH);
+      // 부모 옆 → 형제가 함께 쓰는 세로 줄기 → 자식 옆. 모서리 반지름은 꺾는 길이의 절반까지
+      final px = lhs ? p.left : p.right, cx = lhs ? r.right : r.left;
+      final mx = (px + cx) / 2, py = p.center.dy, cy = r.center.dy;
+      final sx = lhs ? -1.0 : 1.0, sy = cy >= py ? 1.0 : -1.0;
+      final k = math.min(8.0, math.min((mx - px).abs(), (cy - py).abs() / 2));
+      path
+        ..moveTo(px, py)
+        ..lineTo(mx - sx * k, py)
+        ..quadraticBezierTo(mx, py, mx, py + sy * k)
+        ..lineTo(mx, cy - sy * k)
+        ..quadraticBezierTo(mx, cy, mx + sx * k, cy)
+        ..lineTo(cx, cy);
     case Connector.curve:
       if (pp.parent == null) {
         var d = p.left + p.width / 2;

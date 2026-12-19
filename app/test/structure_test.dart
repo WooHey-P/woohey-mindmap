@@ -1,7 +1,7 @@
 // 구조 갤러리: 왼쪽 트리·위로 조직도·선 모양·토픽 모양·「맵」 패널 갤러리
 import 'dart:convert';
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show Tooltip, ValueKey;
@@ -36,6 +36,24 @@ m.TDoc doc() => m.TDoc(root: m.TNode(title: 'R', children: [
     ]));
 
 void main() {
+  testWidgets('확장 버튼은 선이 나가는 자리: 가지(가로 기본)는 하위 토픽도 옆 가운데, 곡선은 아래 끝 바깥', (t) async {
+    final e = await openWh(t, m.TDoc(root: m.TNode(title: 'R', children: [
+      m.TNode(title: 'A', children: [m.TNode(title: 'B', children: [m.TNode(title: 'B1')])]),
+    ])));
+    final s = e.c.s as WhSession;
+    final v = e.c.view;
+    final b = v.rectOf(s.t.doc.nodes.firstWhere((n) => n.title == 'B').id)!;
+    String? at(Offset map) => v.hitTest(map * v.scale + v.pan, kPrimaryMouseButton).expander;
+    final bid = s.t.doc.nodes.firstWhere((n) => n.title == 'B').id;
+    expect(v.connector, Connector.branch);
+    expect(at(Offset(b.right + 1, b.center.dy)), bid, reason: '가지: 오른쪽 가운데');
+    expect(at(Offset(b.right + 16, b.bottom + 6)), isNull, reason: '가지: 아래 끝 바깥에는 없음');
+    e.c.setConnector(Connector.curve);
+    await t.pumpAndSettle();
+    expect(at(Offset(b.right + 16, b.bottom + 6)), bid, reason: '곡선: 아래 끝 바깥');
+    await close(t, e);
+  }, variant: mac);
+
   testWidgets('「맵」 패널 갤러리: 구조·선 모양·토픽 모양을 누르면 파일 값(이름으로 저장, 실행 취소 한 단계씩), 저장 후 다시 열어도 그대로', (t) async {
     final e = await openWh(t, doc());
     final s = e.c.s as WhSession;
@@ -93,7 +111,7 @@ void main() {
     expect(s.t.doc.layout['connector'], 'elbow');
     e.c.setLayout(MapStructure.right);
     await t.pumpAndSettle();
-    expect(e.c.view.connector, Connector.elbow); // 오른쪽 트리 기본(곡선)으로 바뀌지 않음
+    expect(e.c.view.connector, Connector.elbow); // 오른쪽 트리 기본(가지)으로 바뀌지 않음
     await close(t, e);
   }, variant: mac);
 

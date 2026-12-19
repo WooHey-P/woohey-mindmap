@@ -34,8 +34,9 @@ enum MapStructure {
   static MapStructure? byName(Object? n) => values.where((v) => v.name == n).firstOrNull;
 }
 
-/// 연결선 모양(layout.connector). 없으면 구조 기본(가로 = 곡선, 세로 = 꺾은 선 — 지금 그림)
+/// 연결선 모양(layout.connector). 없으면 구조 기본(가로 = 가지, 세로 = 꺾은 선)
 enum Connector {
+  branch('가지'), // 루트 → 주제는 곡선, 그 아래는 모서리가 둥근 꺾은 선
   curve('곡선'),
   elbow('꺾은 선'),
   straight('직선'),
@@ -46,7 +47,7 @@ enum Connector {
   static Connector? byName(Object? n) => values.where((v) => v.name == n).firstOrNull;
 }
 
-Connector defaultConnector(MapStructure s) => s.vertical || s.spatial ? Connector.elbow : Connector.curve;
+Connector defaultConnector(MapStructure s) => s.vertical || s.spatial ? Connector.elbow : Connector.branch;
 
 /// 방향(새 배치): 자식 쪽·다음 형제 쪽
 enum Dir { right, left, down, up }

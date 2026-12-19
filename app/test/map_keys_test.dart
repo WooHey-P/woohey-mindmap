@@ -13,6 +13,8 @@ import 'package:woohey_mindmap/input/router.dart';
 import 'package:woohey_mindmap/map/edit_session.dart';
 import 'package:woohey_mindmap/map/map_stage.dart';
 import 'package:woohey_mindmap/map/map_view.dart';
+import 'package:woohey_mindmap/map/layout.dart' show MapStructure;
+import 'package:woohey_mindmap/map/motion.dart';
 import 'package:woohey_mindmap/map/title_render.dart';
 import 'package:woohey_mindmap/input/keymap.dart';
 import 'package:woohey_mindmap/ui/help_table.dart';
@@ -99,7 +101,7 @@ class TestHost implements EditHost, RouterHost {
   @override
   void floatMoved(String id, Offset at) {}
   @override
-  void freeMove(String id, Offset off) {}
+  void freeMove(Map<String, Offset> offs) {}
   @override
   bool freeNudge(NavKey k) => false;
   @override
@@ -345,6 +347,100 @@ Future<void> type(WidgetTester t, String text) async {
 String squash(String s) => s.replaceAll(RegExp(r'\n{2,}'), '\n');
 
 void main() {
+  testWidgets('움직임: 새 노드는 부모에서 자라 나오고, 삭제한 노드는 줄어들며 사라지고, 확대는 미끄러지며, 끝나면 새 배치 그대로', (t) async {
+    mapMotion = true;
+    addTearDown(() => mapMotion = false);
+    final h = await pumpMap(t);
+    await select(t, h, '제주');
+    await t.pump(motionMove);
+    final parent = h.view.rectOf(h.s.selection)!;
+    await press(t, LogicalKeyboardKey.tab);
+    expect(h.view.moving, true);
+    final target = h.view.rectOf(pendingId)!;
+    expect(h.view.shownRectOf(pendingId)!.center, parent.center); // 첫 장면은 부모 가운데
+    expect(h.view.has(pendingId), true); // 탐색·편집은 도착할 자리로
+    await t.pump(motionMove ~/ 2);
+    final mid = h.view.shownRectOf(pendingId)!.center;
+    expect(mid, isNot(parent.center));
+    expect(mid, isNot(target.center));
+    await t.pump(motionMove);
+    expect(h.view.moving, false);
+    expect(h.view.shownRectOf(pendingId), target);
+    await type(t, '한라산');
+    await press(t, LogicalKeyboardKey.enter);
+    await t.pump(motionMove);
+    final id = h.s.selection;
+    await press(t, LogicalKeyboardKey.delete);
+    expect(h.view.has(id), false);
+    expect(h.view.shownRectOf(id), isNotNull); // 사라지는 중에도 그린다
+    await t.pump(motionMove ~/ 2);
+    expect(h.view.shownRectOf(id), isNotNull);
+    await t.pump(motionMove);
+    expect(h.view.shownRectOf(id), isNull);
+    expect(h.text, sample);
+    final s0 = h.view.scale;
+    h.view.zoom(-0.3);
+    expect(h.view.scale, s0); // 바로 바뀌지 않고
+    await t.pump(); // 시계는 첫 프레임부터
+    await t.pump(motionMove ~/ 2);
+    expect(h.view.scale, inExclusiveRange(s0 - 0.3, s0));
+    await t.pump(motionMove);
+    expect(h.view.scale, closeTo(s0 - 0.3, 1e-9));
+    expect(h.view.moving, false);
+  });
+
+  testWidgets('움직임: 하위가 많은 가지를 접고 펴도 흐려지는 노드는 층 하나에 모인다(노드마다 Opacity 층이면 웹에서 느려진다), 크기는 그대로', (t) async {
+    mapMotion = true;
+    addTearDown(() => mapMotion = false);
+    final h = await pumpMap(t, md: '# 큰 맵\n\n- 큰 가지\n${[for (var i = 1; i <= 30; i++) '  - 항목 $i\n'].join()}- 다른 가지\n', name: '큰 맵');
+    await select(t, h, '큰 가지');
+    await t.pump(motionMove);
+    int layers() => t.widgetList<Opacity>(find.byType(Opacity)).where((o) => o.opacity > 0 && o.opacity < 1).length;
+    for (final step in ['접기', '펼치기']) {
+      await press(t, LogicalKeyboardKey.period, alt: true);
+      await t.pump();
+      await t.pump(motionMove ~/ 2);
+      expect(h.view.moving, true, reason: step);
+      final item = h.idOf('항목 1');
+      expect(h.view.motionOf(item).a, inExclusiveRange(0, 1), reason: step);
+      expect(h.view.motionOf(item).s, 1, reason: '$step: 30개는 크기를 바꾸지 않는다');
+      expect(layers(), lessThanOrEqualTo(2), reason: step);
+      await t.pump(motionMove);
+    }
+  });
+
+  testWidgets('움직임: 구조를 바꾸면 선은 옛 모양(왼쪽 가지)에서 넘어간다 — 같은 프레임에 두 번 다시 배치해도', (t) async {
+    mapMotion = true;
+    addTearDown(() => mapMotion = false);
+    final h = await pumpMap(t);
+    h.view.setStructure(MapStructure.radial, null);
+    await t.pump();
+    await t.pump(motionMove);
+    final left = [for (final p in h.view.layout!.nodes.values) if (p.left) p.id];
+    expect(left, isNotEmpty);
+    h.view.setStructure(MapStructure.right, null);
+    h.view.render(null); // 앱(.whmind)은 명령 반영 + 가운데 맞추기로 두 번 다시 배치한다
+    for (final id in left) {
+      expect(h.view.oldEdges!.nodes[id]!.left, isTrue, reason: id);
+      expect(h.view.layout!.nodes[id]!.left, isFalse);
+    }
+    await t.pump();
+    await t.pump(motionMove);
+    expect(h.view.oldEdges, isNull);
+  });
+
+  testWidgets('움직임: 시스템 「동작 줄이기」면 바로 새 자리', (t) async {
+    mapMotion = true;
+    addTearDown(() => mapMotion = false);
+    t.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final h = await pumpMap(t);
+    await select(t, h, '제주');
+    await press(t, LogicalKeyboardKey.tab);
+    expect(h.view.moving, false);
+    expect(h.view.shownRectOf(pendingId), h.view.rectOf(pendingId));
+  });
+
   testWidgets('Tab → 자식 입력 → Enter 확정, ⌘Z 한 번에 사라짐, ⇧⌘Z 다시', (t) async {
     final h = await pumpMap(t);
     await select(t, h, '제주');

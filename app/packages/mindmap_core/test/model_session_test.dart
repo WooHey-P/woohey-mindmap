@@ -524,6 +524,19 @@ void main() {
     expect(s.nodeOf('a1')!.style, isNull);
   });
 
+  test('setOffsets: 여러 노드 한 단계(실행 취소 한 번에 모두), 같은 값은 단계 없음, 하나라도 못 받으면(루트·떠 있는 토픽·잘못된 수) 전체 거부', () {
+    final s = TreeSession(TDoc(root: n('R', [TNode(id: 'a', title: 'a', children: [TNode(id: 'a1', title: 'a1')]), TNode(id: 'b', title: 'b'), TNode(id: 'f', title: 'F', style: {'float': {'x': 1, 'y': 2}})])), name: 'x');
+    expect((s.setOffsets({'a': (dx: 10.0, dy: 0.0), 'b': (dx: 10.0, dy: 0.0)}) as CmdOk).changed, true);
+    expect([nodeOffset(s.nodeOf('a')!), nodeOffset(s.nodeOf('b')!)], [(dx: 10.0, dy: 0.0), (dx: 10.0, dy: 0.0)]);
+    expect((s.setOffsets({'a': (dx: 10.0, dy: 0.0), 'b': (dx: 10.0, dy: 0.0)}) as CmdOk).changed, false);
+    expect(s.setOffsets({'a': (dx: 1.0, dy: 1.0), 'f': (dx: 1.0, dy: 1.0)}), isA<CmdFail>());
+    expect(s.setOffsets({'a': (dx: 1.0, dy: 1.0), s.tree.id: (dx: 1.0, dy: 1.0)}), isA<CmdFail>());
+    expect(s.setOffsets({'a': (dx: double.infinity, dy: 1.0)}), isA<CmdFail>());
+    expect(nodeOffset(s.nodeOf('a')!), (dx: 10.0, dy: 0.0)); // 거부되면 아무것도 안 바뀜
+    s.undo();
+    expect([nodeOffset(s.nodeOf('a')!), nodeOffset(s.nodeOf('b')!)], [null, null]);
+  });
+
   test('부모가 바뀌면 그 노드의 자유 배치 자리를 버린다 — 같은 자리 끌어 놓기도 바뀐 것, 하위의 자기 자리는 유지, 순서만 바꾸면 유지', () {
     TreeSession mk() => TreeSession(TDoc(root: n('R', [o('a', 'a', 5, 5, [o('a1', 'a1', 1, 1)]), TNode(id: 'b', title: 'b'), TNode(id: 'c', title: 'c')])), name: 'x');
     // 같은 부모 같은 자리 moveTo

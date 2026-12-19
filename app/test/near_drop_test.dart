@@ -58,6 +58,42 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
+  // 방사형에서 좌우가 정해진 뒤 주가지를 더하면 자식 목록에 반대편 가지가 끼어든다 — 그래도 화면 이웃 사이 한 곳
+  testWidgets('같은 자리는 같은 막대: 방사형, 자식 목록에서 반대편 가지가 사이에 끼어 있어도 위 토픽 뒤·아래 토픽 앞이 한 곳', (t) async {
+    final e = await openWh(t, m.TDoc(root: m.TNode(title: 'R', children: [for (final x in ['A', 'B', 'C', 'D']) m.TNode(title: x)])));
+    final s = e.c.s as WhSession;
+    final v = e.c.view;
+    Offset scr(Offset map) => map * v.scale + v.pan;
+    e.c.setLayout(MapStructure.radial);
+    await t.pumpAndSettle();
+    s.select(s.t.tree.id);
+    await press(t, LogicalKeyboardKey.tab);
+    await type(t, 'E');
+    await submit(t);
+    await t.pumpAndSettle();
+    final kids = [for (final n in s.t.tree.children) n.id];
+    final root = v.rectOf(s.t.tree.id)!;
+    bool left(String id) => v.rectOf(id)!.center.dx < root.center.dx;
+    // 화면에서 위아래로 붙은 같은 쪽 두 토픽 중 목록에서 떨어진 쌍
+    (String, String)? pair;
+    for (final side in [true, false]) {
+      final col = [for (final k in kids) if (left(k) == side) k]..sort((a, b) => v.rectOf(a)!.top.compareTo(v.rectOf(b)!.top));
+      for (var i = 0; i + 1 < col.length; i++) {
+        if ((kids.indexOf(col[i]) - kids.indexOf(col[i + 1])).abs() > 1) pair = (col[i], col[i + 1]);
+      }
+    }
+    expect(pair, isNotNull, reason: '반대편 가지가 끼어든 쌍이 있어야 한다: ${[for (final k in kids) '${s.t.doc.nodes.firstWhere((n) => n.id == k).title}${left(k) ? 'L' : 'R'}']}');
+    final (up, low) = pair!;
+    final drag = kids.firstWhere((k) => k != up && k != low);
+    final a = v.rectOf(up)!, b = v.rectOf(low)!;
+    final slots = {
+      for (final p in [Offset(a.center.dx, a.bottom - 1), Offset(b.center.dx, b.top + 1)]) v.dropTarget(scr(p), {drag}, allowNear: true)!.slot!,
+    };
+    expect(slots.length, 1, reason: '$slots');
+    expect(slots.single.center.dy, closeTo((a.bottom + b.top) / 2, 0.01));
+    await close(t, e);
+  }, variant: mac);
+
   testWidgets('근접: 자식 쪽 근처 = 그 토픽의 자식, 자식 사이 근처 = 그 사이, 60px 밖 = 없음, 자기 하위 위 = 없음, 미리보기 막대·선', (t) async {
     final e = await openWh(t, doc());
     final s = e.c.s as WhSession;

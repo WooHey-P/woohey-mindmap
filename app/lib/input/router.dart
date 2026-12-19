@@ -87,7 +87,8 @@ abstract interface class RouterHost {
 
   /// 떠 있는 토픽을 끌어 옮긴 뒤 새 위치(맵 좌표, 왼쪽 위)
   void floatMoved(String id, Offset at);
-  void freeMove(String id, Offset off);
+  /// 자유 배치 자리 옮기기(노드별 새 오프셋 — 여러 노드면 실행 취소 한 단계)
+  void freeMove(Map<String, Offset> offs);
   void tidy();
   bool freeNudge(NavKey k);
   bool floatAllowed();
@@ -358,6 +359,13 @@ class InputRouter {
         return done;
       }
       if (all != null && Cmd.global.contains(all)) return KeyEventResult.ignored;
+      // 자유 배치 ⌥⇧+방향키 = 고른 토픽 모두 20px(선택 유지). 자유 배치가 아니면 아래 평소 동작(선택을 풀고 지금 노드에)
+      final nudge = _arrows[key];
+      if (nudge != null && alt && shift && !mod) {
+        if (!h.decoRelease()) return done;
+        h.mark('move');
+        if (h.freeNudge(nudge)) return done;
+      }
       h.clearMulti();
       if (key == LogicalKeyboardKey.escape) return done;
     }

@@ -561,7 +561,7 @@ class _EditFieldState extends State<EditField> {
         final c = widget.view.colorsFor(context);
         final armed = !edit.editing;
         final id = _targetId;
-        final r = widget.view.rectOf(id);
+        final r = widget.view.shownRectOf(id); // 노드가 움직이는 중이면 함께
         if (r != null) _last = r;
         final v = widget.view.viewOf(id);
         final fs = v?.fontSize ?? 14;
@@ -619,13 +619,17 @@ class _EditFieldState extends State<EditField> {
             ),
           ]);
         }
+        final fx = widget.view.motionOf(id); // 새 노드가 부모에서 자라 나오는 중이면 입력란도 함께
         return [
           Positioned(
             left: at.left,
             top: at.top,
             child: IgnorePointer(
               ignoring: armed,
-              child: Opacity(opacity: armed ? 0 : 1, child: Material(type: MaterialType.transparency, child: field)),
+              child: Opacity(
+                opacity: armed ? 0 : fx.a.clamp(0.0, 1.0),
+                child: Transform.scale(scale: fx.s, child: Material(type: MaterialType.transparency, child: field)),
+              ),
             ),
           ),
         ];

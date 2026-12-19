@@ -555,6 +555,30 @@ class TreeSession {
     });
   }
 
+  /// 자유 배치 자리 여러 개를 한 번에(여러 노드 함께 끌기) — 실행 취소 한 단계, 선택·범위 유지.
+  /// 하나라도 받을 수 없는 노드(루트·떠 있는 토픽·없는 노드)나 잘못된 수가 있으면 전체 거부. 값 규칙은 [setOffset]과 같다
+  CmdResult setOffsets(Map<String, ({double dx, double dy})> offs) {
+    final ns = <TNode, ({double dx, double dy})>{};
+    for (final e in offs.entries) {
+      final n = nodeOf(e.key);
+      if (n == null || n.parent == null || floatPos(n) != null) return _fail('unknown-node', MSG.unknown);
+      if (!e.value.dx.isFinite || !e.value.dy.isFinite) return _fail('bad-pos', MSG.unchanged);
+      ns[n] = e.value;
+    }
+    return _run(() {
+      var any = false;
+      ns.forEach((n, o) {
+        final old = nodeOffset(n) ?? (dx: 0.0, dy: 0.0);
+        if (old.dx == o.dx && old.dy == o.dy) return;
+        final s = {...?n.style}..remove('offset');
+        if (o.dx != 0 || o.dy != 0) s['offset'] = {'dx': o.dx, 'dy': o.dy};
+        n.style = s.isEmpty ? null : s;
+        any = true;
+      });
+      return (changed: any, focus: _selection);
+    }, keep: _range);
+  }
+
   /// 가지 정렬: ids 각각과 그 하위 전체(접힌 하위 포함)의 자유 배치 자리를 지운다 — 한 단계, 선택·범위 유지, 다른 style 키·떠 있는 자리 보존.
   /// 루트 id = 문서 전체(떠 있는 하위 포함). 없는 id는 건너뛴다. 지울 것이 없으면 바뀐 것 없음
   CmdResult clearOffsetsUnder(Iterable<String> ids) {

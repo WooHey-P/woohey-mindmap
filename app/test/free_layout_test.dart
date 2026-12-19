@@ -142,6 +142,61 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
+  testWidgets('여러 노드 선택(⌘클릭) 끌기 = 함께 같은 만큼(하위째, 조상이 함께 골라진 자손은 조상을 따라), 실행 취소 한 단계·선택 유지, ⌥⇧+방향키도 함께', (t) async {
+    final e = await openWh(t, doc());
+    final s = e.c.s as WhSession;
+    String id(String title) => s.t.doc.nodes.firstWhere((n) => n.title == title).id;
+    e.c.setMapOption('freeLayout', true);
+    e.c.setMapOption('overlap', true);
+    await t.pumpAndSettle();
+    Rect r(String x) => e.c.view.screenRectOf(id(x))!.shift(t.getTopLeft(find.byType(MapView)));
+    Future<void> cmdClick(String x) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await t.tapAt(r(x).center, kind: PointerDeviceKind.mouse);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await t.pumpAndSettle();
+    }
+
+    await t.tapAt(r('A').center);
+    await t.pumpAndSettle();
+    await cmdClick('A1');
+    await cmdClick('C');
+    expect(e.c.multiIds, {id('A'), id('A1'), id('C')});
+    final a10 = e.c.view.rectOf(id('A1'))!, b0 = e.c.view.rectOf(id('B'))!;
+    final sc = e.c.view.scale;
+    await drag(t, r('C').center, Offset(60 * sc, 0));
+    expect(m.nodeOffset(s.t.nodeOf(id('A'))!), (dx: 60.0, dy: 0.0));
+    expect(m.nodeOffset(s.t.nodeOf(id('C'))!), (dx: 60.0, dy: 0.0));
+    expect(m.nodeOffset(s.t.nodeOf(id('A1'))!), isNull); // 조상 A를 따라 움직인다(두 번 더하지 않는다)
+    expect(e.c.view.rectOf(id('A1'))!.left, closeTo(a10.left + 60, 1e-6));
+    expect(e.c.view.rectOf(id('B'))!, b0); // 고르지 않은 노드는 그대로
+    expect(e.c.multiIds, {id('A'), id('A1'), id('C')});
+    await press(t, LogicalKeyboardKey.arrowDown, alt: true, shift: true);
+    expect(m.nodeOffset(s.t.nodeOf(id('A'))!), (dx: 60.0, dy: 20.0));
+    expect(m.nodeOffset(s.t.nodeOf(id('C'))!), (dx: 60.0, dy: 20.0));
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true); // 끌기 한 번 = 한 단계
+    expect(m.nodeOffset(s.t.nodeOf(id('A'))!), isNull);
+    expect(m.nodeOffset(s.t.nodeOf(id('C'))!), isNull);
+    // 겹쳐 놓기 허용 끔: 다른 노드 위에 놓으면 묶음 모양 그대로 함께 밀어 빈 자리로
+    e.c.setMapOption('overlap', false);
+    e.c.clearMulti();
+    await t.tapAt(r('B').center);
+    await t.pumpAndSettle();
+    await cmdClick('C');
+    await drag(t, r('B').center, r('A').center - r('B').center);
+    final ob = m.nodeOffset(s.t.nodeOf(id('B'))!), oc = m.nodeOffset(s.t.nodeOf(id('C'))!);
+    expect(ob, isNotNull);
+    expect(oc, ob);
+    final lay = e.c.view.layout!;
+    for (final x in ['B', 'C']) {
+      for (final y in ['R', 'A', 'A1']) {
+        expect(lay.nodes[id(x)]!.rect.overlaps(lay.nodes[id(y)]!.rect), false, reason: '$x-$y');
+      }
+    }
+    await close(t, e);
+  }, variant: mac);
+
   testWidgets('지원하지 않는 구조(타임라인)는 자리를 쓰지 않고 끌기도 부모 바꾸기, 값은 보존 — 돌아오면 다시 적용', (t) async {
     final d = doc();
     d.root.children[1].style = {'offset': {'dx': 0.0, 'dy': 200.0}};

@@ -2129,26 +2129,29 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   // ---------- 자유 배치 ----------
-  /// 자유 끌기를 놓음: 겹쳐 놓기 허용이 꺼져 있으면 빈 자리로 밀고, 못 찾으면 옮기지 않는다
+  /// 자유 끌기를 놓음: 겹쳐 놓기 허용이 꺼져 있으면 빈 자리로(여러 노드면 모두 같은 만큼) 밀고, 못 찾으면 옮기지 않는다
   @override
-  void freeMove(String id, Offset off) {
+  void freeMove(Map<String, Offset> offs) {
     final s = this.s;
-    if (s is! WhSession || !view.freeActive || !_floatInputOk) return view.render(edit.pending);
-    final to = view.style.overlap ? off : view.resolveOverlap(id, off);
+    if (s is! WhSession || !view.freeActive || !_floatInputOk || offs.isEmpty) return view.render(edit.pending);
+    final to = view.style.overlap ? offs : view.resolveOverlap(offs);
     if (to == null) {
       toast('빈 자리를 찾지 못해 옮기지 않았습니다. 「겹쳐 놓기 허용」을 켜면 그 자리에 둡니다.');
       return view.render(edit.pending);
     }
-    _cmdResult(s.t.setOffset(id, to.dx, to.dy));
+    final one = to.length == 1 ? to.entries.first : null;
+    _cmdResult(one != null ? s.t.setOffset(one.key, one.value.dx, one.value.dy) : s.t.setOffsets({for (final e in to.entries) e.key: (dx: e.value.dx, dy: e.value.dy)}));
   }
 
-  /// ⌥⇧+방향키: 자유 배치로 20px 옮기기(키보드 경로). 자유 배치가 아니면 false(지금 키 동작)
+  /// ⌥⇧+방향키: 자유 배치로 20px 옮기기(키보드 경로) — 여러 노드를 골랐으면 함께. 자유 배치가 아니거나 옮길 노드가 없으면 false(지금 키 동작)
   @override
   bool freeNudge(NavKey k) {
     final s = this.s;
-    if (s is! WhSession || !view.freeActive || s.selectedNode.parent == null || view.isFloatRoot(s.selection)) return false;
+    if (s is! WhSession || !view.freeActive) return false;
+    final ids = view.freeMovable(multiActive ? multiIds : {s.selection});
+    if (ids.isEmpty) return false;
     final d = switch (k) { NavKey.up => const Offset(0, -20), NavKey.down => const Offset(0, 20), NavKey.left => const Offset(-20, 0), NavKey.right => const Offset(20, 0) };
-    freeMove(s.selection, (view.offsetOf(s.selection) ?? Offset.zero) + d);
+    freeMove({for (final id in ids) id: (view.offsetOf(id) ?? Offset.zero) + d});
     return true;
   }
 

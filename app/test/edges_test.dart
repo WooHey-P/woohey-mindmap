@@ -108,17 +108,50 @@ void main() {
   };
 
   for (final MapEntry(key: name, value: m) in layouts.entries) {
-    test('$name: connector 기본(없는 파일)은 옮기기 전과 같은 선', () {
-      final st = m.down ? MapStructure.down : MapStructure.right;
+    test('$name: 곡선(가로)·꺾은 선(세로)은 옮기기 전과 같은 선', () {
       for (final h in [m.bounds.height, 900.0]) {
         for (final c in m.nodes.values) {
           final pp = c.parent == null ? null : m.nodes[c.parent];
           if (pp == null) continue;
-          expectSamePath(edgePath(m, pp, c, defaultConnector(st), h), oldEdge(m, pp, c, h), '$name ${c.id} h=$h');
+          expectSamePath(edgePath(m, pp, c, m.down ? Connector.elbow : Connector.curve, h), oldEdge(m, pp, c, h), '$name ${c.id} h=$h');
         }
       }
     });
   }
+
+  test('가지(가로 기본): 루트 → 주제는 곡선 그대로, 그 아래는 부모 옆 → 형제가 같이 쓰는 줄기 → 자식 옆', () {
+    expect(defaultConnector(MapStructure.right), Connector.branch);
+    expect(defaultConnector(MapStructure.radial), Connector.branch);
+    expect(defaultConnector(MapStructure.down), Connector.elbow);
+    for (final m in [layouts['오른쪽']!, layouts['방사형']!]) {
+      final trunks = <String, Set<double>>{};
+      for (final c in m.nodes.values) {
+        final pp = c.parent == null ? null : m.nodes[c.parent];
+        if (pp == null) continue;
+        final path = edgePath(m, pp, c, Connector.branch, 900);
+        if (pp.parent == null) {
+          expectSamePath(path, edgePath(m, pp, c, Connector.curve, 900), c.id);
+          continue;
+        }
+        final p = pp.rect, r = c.rect;
+        final mx = ((c.left ? p.left : p.right) + (c.left ? r.right : r.left)) / 2;
+        final b = path.getBounds();
+        expect(b.left, closeTo(c.left ? r.right : p.right, 1e-6), reason: c.id);
+        expect(b.right, closeTo(c.left ? p.left : r.left, 1e-6), reason: c.id);
+        (trunks[pp.id] ??= {}).add(mx);
+        // 모서리는 둥글다: 끝점 두 개 말고는 직각 꼭짓점(mx, 부모 가운데)을 지나지 않는다
+        if ((r.center.dy - p.center.dy).abs() > 4) {
+          final pts = [for (final mtr in path.computeMetrics()) for (var d = 0.0; d <= mtr.length; d += 0.25) mtr.getTangentForOffset(d)!.position];
+          expect(pts.every((q) => (q - Offset(mx, p.center.dy)).distance > 1), true, reason: '${c.id} 모서리');
+        }
+      }
+      for (final MapEntry(key: id, value: xs) in trunks.entries) {
+        if (m.nodes[id]!.children.every((k) => m.nodes[k]!.left == m.nodes[m.nodes[id]!.children.first]!.left)) {
+          expect(xs.length, 1, reason: '$id 줄기 하나');
+        }
+      }
+    }
+  });
 
   test('괄호 경로는 옮기기 전과 같다(오른쪽·왼쪽·아래로)', () {
     const b = Rect.fromLTWH(10, 20, 12, 80), w = Rect.fromLTWH(10, 20, 90, 12);

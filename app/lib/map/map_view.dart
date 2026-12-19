@@ -20,6 +20,7 @@ import 'edges.dart';
 import 'layout.dart';
 import 'map_style.dart';
 import 'map_images.dart';
+import 'motion.dart';
 import 'title_render.dart';
 
 export 'layout.dart' show NavKey;
@@ -91,6 +92,33 @@ class MapColors {
     root: Color(0xffdfe6f3), rootText: Color(0xff0f1420), focus: Color(0xff8db6ff), isDark: true, //
   );
   static MapColors of(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? dark : light;
+
+  /// 테마 바꾸기 중간 색(밝기 계열은 절반에서 넘어간다)
+  static MapColors lerp(MapColors a, MapColors b, double t) {
+    Color c(Color x, Color y) => Color.lerp(x, y, t)!;
+    return MapColors(
+      bg: c(a.bg, b.bg), surface: c(a.surface, b.surface), surface2: c(a.surface2, b.surface2), line: c(a.line, b.line),
+      controlLine: c(a.controlLine, b.controlLine), text: c(a.text, b.text), muted: c(a.muted, b.muted), faint: c(a.faint, b.faint),
+      accent: c(a.accent, b.accent), accentWeak: c(a.accentWeak, b.accentWeak), branch: c(a.branch, b.branch), node: c(a.node, b.node),
+      root: c(a.root, b.root), rootText: c(a.rootText, b.rootText), focus: c(a.focus, b.focus), isDark: t < 0.5 ? a.isDark : b.isDark, //
+    );
+  }
+
+  List<Object> get _all => [bg, surface, surface2, line, controlLine, text, muted, faint, accent, accentWeak, branch, node, root, rootText, focus, isDark];
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! MapColors) return false;
+    final a = _all, b = other._all;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(_all);
 
   /// ==강조== 형광펜 바탕
   Color get mark => isDark ? const Color(0xff5c4a12) : const Color(0xfffff0a8);
@@ -185,7 +213,7 @@ class NodeView {
 
   double get fontSize => fontSizeOf(kind);
   EdgeInsets get padding => deco.shape == DecoShape.pill ? _padOf(kind) + const EdgeInsets.symmetric(horizontal: 8) : _padOf(kind);
-  double get radius => deco.shape == DecoShape.pill ? (thumb != null ? 18 : 999) : _radiusOf(kind); // 그림이 있는 둥근 노드는 타원이 그림 밖으로 부풀지 않게
+  double get radius => deco.shape == DecoShape.pill ? (thumb != null ? 18 : natural.height / 2) : _radiusOf(kind); // 그림이 있는 둥근 노드는 타원이 그림 밖으로 부풀지 않게. 알약은 높이 절반(999면 모양 바꾸기가 서서히 보이지 않는다)
 
   /// 배지(메모·접힘 수) 색: 채우기 위면 채우기 글자색, 루트 기본 바탕이면 루트 글자색, 그 밖(밑줄 모양 포함)은 일반 [plain]
   Color badgeColor(MapColors c, Color plain) {
@@ -291,8 +319,115 @@ class MapController {
   /// 유효 가지 색(테스트·관계선 색 확인용)
   Map<String, Color> edgeColorsFor(MapColors c) => _edgeColors(c);
   DecoShape _topicShape = DecoShape.rect; // .md 화면 설정
-  MapLayout? _layout;
+  MapLayout? _layout; // 새 배치(탐색·적중·편집은 이것)
   Map<String, NodeView> _views = {};
+
+  // ---------- 움직임(motion.dart): 그리기는 보이는 배치(_shown), 나머지는 새 배치(_layout) ----------
+  Ticker? _ticker; // MapView가 넣는다(없으면 즉시)
+  Duration _clock = Duration.zero;
+  bool reduceMotion = false; // 시스템 「동작 줄이기」(MapView가 넣는다)
+  bool get _canMove => mapMotion && !reduceMotion && _ticker != null;
+  MapLayout? _shown; // 움직이는 중 보이는 배치(사라지는 노드 포함). null = 새 배치 그대로
+  Map<String, ({double a, double s})> _fx = const {}; // 노드별 불투명도·크기(새로 생김·사라짐)
+  Map<String, Pose> _moveFrom = const {};
+  Duration? _moveT0;
+  MapLayout? _moveBefore; // 전환 전 배치(옛 선 모양)
+  MapLayout? _prevEdges; // 지금 장면의 옛 선 모양(motion.dart lerpLayout prev)
+  double _moveT = 1; // 곡선을 적용한 진행
+  Connector? _kindNow, _moveKind; // 마지막에 그린 연결선 종류, 전환 전 종류
+  Map<String, NodeView> _ghostViews = const {}; // 사라지는 노드의 마지막 모습
+  ({double s0, Offset m0, double s1, Offset m1, Duration t0})? _cam; // 화면 이동: 화면 가운데에 놓인 맵 점과 배율을 보간
+
+  /// 그리는 배치(움직이는 중이면 그 장면)
+  MapLayout? get _drawn => _shown ?? _layout;
+
+  /// 노드의 지금 불투명도·크기 배율(새로 생기는 중·사라지는 중이 아니면 1, 1) — 입력란이 노드와 같이 나타나게
+  ({double a, double s}) motionOf(String id) => _fx[id] ?? (a: 1, s: 1);
+
+  /// 움직이는 중인가(배치·화면) — 테스트·확인용
+  bool get moving => _moveT0 != null || _cam != null;
+
+  /// 배치 전환 중 옛 선 모양(없으면 null) — 테스트·확인용
+  MapLayout? get oldEdges => _prevEdges;
+
+  void _attachTicker(Ticker? t) {
+    _ticker = t;
+    if (t == null) _settle();
+  }
+
+  /// 모든 움직임을 끝 자리로
+  void _settle() {
+    _endMove();
+    final cam = _cam;
+    if (cam != null) _putCam(cam, 1);
+    _cam = null;
+  }
+
+  void _run() {
+    final t = _ticker;
+    if (t == null || t.isActive) return;
+    _clock = Duration.zero;
+    t.start();
+  }
+
+  void _tick(Duration now) {
+    _clock = now;
+    double k(Duration t0) => ((now - t0).inMicroseconds / motionMove.inMicroseconds).clamp(0.0, 1.0);
+    final mt = _moveT0;
+    if (mt != null) {
+      final x = k(mt);
+      x >= 1 ? _endMove() : _frame(motionCurve.transform(x));
+      _nodes.fire();
+    }
+    final cam = _cam;
+    if (cam != null) {
+      final x = k(cam.t0);
+      _putCam(cam, motionCurve.transform(x));
+      if (x >= 1) _cam = null;
+    }
+    if (!moving) _ticker?.stop();
+  }
+
+  void _frame(double t) {
+    final r = lerpLayout(_layout!, _moveFrom, t, pendingId: pendingId, before: _moveBefore);
+    _shown = r.layout;
+    _prevEdges = r.prev;
+    _moveT = t;
+    _fx = r.fx;
+  }
+
+  void _endMove() {
+    _moveT0 = null;
+    _shown = null;
+    _prevEdges = null;
+    _moveBefore = null;
+    _moveT = 1;
+    _fx = const {};
+    _moveFrom = const {};
+    _ghostViews = const {};
+  }
+
+  /// 배치 전환 시작: 지금 보이는 모습에서 새 배치로
+  void _beginMove(MapLayout before, Map<String, NodeView> oldViews, Connector? kind) {
+    final fx = _fx;
+    _ghostViews = {
+      for (final id in before.nodes.keys)
+        if (!_layout!.nodes.containsKey(id) && (oldViews[id] ?? _ghostViews[id]) != null) id: oldViews[id] ?? _ghostViews[id]!,
+    };
+    // 옛 선 모양이 아직 더 진하게 보이는 중이면(구조 바꾸기는 같은 프레임에 두 번 다시 배치한다) 그 모양을 이어 간다
+    final old = _prevEdges != null && _moveT < 0.5 ? _prevEdges : null;
+    _moveFrom = {
+      for (final p in before.nodes.values)
+        if (_layout!.nodes.containsKey(p.id) || _ghostViews.containsKey(p.id)) p.id: (p: old?.nodes[p.id] ?? p, a: fx[p.id]?.a ?? 1, s: fx[p.id]?.s ?? 1),
+    };
+    if (old == null) {
+      _moveBefore = before;
+      _moveKind = kind;
+    }
+    _moveT0 = _ticker!.isActive ? _clock : Duration.zero;
+    _frame(0);
+    _run();
+  }
   // 떠 있는 토픽(루트의 자식이지만 자기 자리에 따로 배치): (하위 트리, 왼쪽 위 맵 좌표)
   List<(LNode, Offset)> _floatTrees = [];
   final _floatDrag = <String, Offset>{}; // 끄는 동안의 임시 자리(놓으면 세션 명령)
@@ -410,6 +545,9 @@ class MapController {
     cancelFree?.call();
     _sides = {};
     _sizeCache.clear();
+    _layout = null; // 다른 문서: 움직이지 않고 바로
+    _endMove();
+    _cam = null;
     _project(null);
     toCenter();
   }
@@ -568,11 +706,12 @@ class MapController {
     }
 
     _tree = lnode(root, 0);
+    final oldViews = _views;
     _views = views;
     _rels = s is WhSession ? s.relations() : const [];
     _floatTrees = floats;
     if (_reserved != null && !views.containsKey(_reserved!.id)) _reserved = null;
-    _relayout();
+    _relayout(oldViews);
   }
 
   /// 맵 토픽 모양: 노드 모양이 기본(상자)이면 맵 값(루트 제외). 원본 꾸밈은 그대로 — 화면 투영에서만
@@ -589,7 +728,12 @@ class MapController {
     return i >= 0 && j >= i && all.sublist(i, j + 1).any((id) => !kidIds.contains(id));
   }
 
-  void _relayout() {
+  /// 다시 배치. [oldViews]가 있으면(문서가 바뀐 투영) 지금 보이는 모습에서 움직여 가고,
+  /// 없으면(끌기·입력란 예약) 새 배치로 바로 — 움직이는 중이면 그 목적지만 바꾼다
+  void _relayout([Map<String, NodeView>? oldViews]) {
+    final before = _drawn;
+    final kindBefore = _kindNow;
+    _kindNow = connector;
     LNode withReserve(LNode n) {
       final r = _reserved;
       final size = r != null && r.id == n.id ? Size(math.max(n.size.width, r.size.width), math.max(n.size.height, r.size.height)) : n.size;
@@ -601,6 +745,13 @@ class MapController {
     final l = layoutMap(_reserved == null ? _tree! : withReserve(_tree!), side: side, down: down, up: up, sides: _sidesAll, structure: structure);
     _layout = _floatTrees.isEmpty ? l : _withFloats(l, withReserve);
     _built = Rect.zero;
+    if (oldViews != null && before != null && _canMove) {
+      _beginMove(before, oldViews, kindBefore);
+    } else if (_moveT0 != null && _canMove) {
+      _frame(motionCurve.transform(((_clock - _moveT0!).inMicroseconds / motionMove.inMicroseconds).clamp(0.0, 1.0)));
+    } else {
+      _endMove();
+    }
     _nodes.fire();
   }
 
@@ -628,37 +779,58 @@ class MapController {
     return MapLayout(nodes, l.rootId, b, decos, l.down, detached, l.up, l.spatial, l.cells);
   }
 
-  /// 자유 끌기 미리보기(놓으면 세션 명령) · 취소면 to = null
-  void _dragFree(String id, Offset? to) {
+  /// 자유 끌기 미리보기(놓으면 세션 명령) · 취소면 to = null(ids의 미리보기를 버림)
+  void _dragFree(Set<String> ids, Map<String, Offset>? to) {
     if (to == null) {
-      if (_freeDrag.remove(id) == null) return;
+      if (!ids.any(_freeDrag.containsKey)) return;
+      _freeDrag.removeWhere((k, _) => ids.contains(k));
     } else {
-      _freeDrag[id] = to;
+      _freeDrag.addAll(to);
     }
     _relayout();
   }
 
-  /// 겹치지 않는 자리 찾기(맵 설정 「겹쳐 놓기 허용」 끔): 지금 배치(끄는 중 미리보기 포함)에서 id 하위 사각형들이 다른 노드·
-  /// 조상이 아닌 장식과 겹치지 않을 때까지 세로로(±4씩 ±2000), 그다음 가로로 민다. 하위는 통째로 움직이므로 배치를 다시 하지 않고 평행이동으로 본다.
-  /// 못 찾으면 null(옮기지 않는다 — 겹친 값을 조용히 저장하지 않게)
-  Offset? resolveOverlap(String id, Offset off) {
+  /// 자유 배치로 함께 옮길 노드: 루트·떠 있는 토픽·임시 노드는 빼고, 조상이 함께 골라졌으면 뺀다(하위는 조상을 따라 움직인다)
+  Set<String> freeMovable(Set<String> ids) {
     final m = _layout;
-    final p0 = m?.nodes[id];
-    if (m == null || p0 == null) return off;
+    if (m == null) return const {};
+    bool under(String id) {
+      for (var a = m.nodes[id]?.parent; a != null; a = m.nodes[a]?.parent) {
+        if (ids.contains(a)) return true;
+      }
+      return false;
+    }
+
+    return {for (final id in ids) if (id != pendingId && m.nodes[id]?.parent != null && !isFloatRoot(id) && !under(id)) id};
+  }
+
+  /// 겹치지 않는 자리 찾기(맵 설정 「겹쳐 놓기 허용」 끔): 지금 배치(끄는 중 미리보기 포함)에서 옮길 노드들의 하위 사각형이 다른 노드·
+  /// 조상이 아닌 장식과 겹치지 않을 때까지 모두 같은 만큼 세로로(±4씩 ±2000), 그다음 가로로 민다(함께 옮긴 모양 유지). 하위는 통째로 움직이므로 배치를 다시 하지 않고 평행이동으로 본다.
+  /// 못 찾으면 null(옮기지 않는다 — 겹친 값을 조용히 저장하지 않게)
+  Map<String, Offset>? resolveOverlap(Map<String, Offset> offs) {
+    final m = _layout;
+    if (m == null) return offs;
     final moving = <String>{};
-    void sub(String x) {
+    final mine = <(Rect, Offset)>[]; // 하위 사각형, 그 노드가 지금 보이는 자리에서 더 옮길 만큼
+    void sub(String x, Offset base) {
       if (!moving.add(x)) return;
+      mine.add((m.nodes[x]!.rect.inflate(2), base));
       for (final c in m.nodes[x]?.children ?? const <String>[]) {
-        sub(c);
+        sub(c, base);
       }
     }
 
-    sub(id);
-    final ancestors = <String>{};
-    for (String? a = p0.parent; a != null; a = m.nodes[a]?.parent) {
-      ancestors.add(a);
+    for (final e in offs.entries) {
+      // 지금 보이는 자리 = 미리보기 기준. 미리보기가 없으면 값과 지금 자리의 차이만큼 옮긴 것으로 본다
+      if (m.nodes.containsKey(e.key)) sub(e.key, e.value - (_freeDrag[e.key] ?? _offsets[e.key] ?? Offset.zero));
     }
-    final mine = [for (final x in moving) m.nodes[x]!.rect.inflate(2)];
+    if (moving.isEmpty) return offs;
+    final ancestors = <String>{};
+    for (final id in offs.keys) {
+      for (String? a = m.nodes[id]?.parent; a != null; a = m.nodes[a]?.parent) {
+        if (!moving.contains(a)) ancestors.add(a);
+      }
+    }
     final others = [
       for (final p in m.nodes.values)
         if (!moving.contains(p.id) && p.id != pendingId) p.rect,
@@ -666,15 +838,12 @@ class MapController {
         // 조상 경계·이 가지의 장식·이 가지를 묶은 형제 구간은 함께 따라오거나 다시 감싸므로 장애물이 아니다
         if (!moving.contains(d.id) && !ancestors.contains(d.id) && !d.owners.any((o) => moving.contains(o) || ancestors.contains(o))) ...[d.rect, ?d.bracket], // 요약 괄호 선도(브라우저 확인에서 발견) · 깊은 자손을 옮겨도(묶인 자식이 조상)
     ];
-    bool clear(Offset d) => !mine.any((a) => others.any((b) => a.shift(d).overlaps(b)));
-    // 지금 보이는 자리 = 미리보기 off 기준. 미리보기가 없으면 off와 지금 자리의 차이만큼 옮긴 것으로 본다
-    final shown = _freeDrag[id] ?? _offsets[id] ?? Offset.zero;
-    final base = off - shown;
+    bool clear(Offset d) => !mine.any((a) => others.any((b) => a.$1.shift(a.$2 + d).overlaps(b)));
     for (final axis in [Offset(0, 1), Offset(1, 0)]) {
       for (var k = 0; k <= 500; k++) {
         for (final sgn in k == 0 ? const [1.0] : const [1.0, -1.0]) {
-          final d = base + axis * (4.0 * k * sgn);
-          if (clear(d)) return shown + d;
+          final d = axis * (4.0 * k * sgn);
+          if (clear(d)) return {for (final e in offs.entries) e.key: e.value + d};
         }
       }
     }
@@ -695,7 +864,7 @@ class MapController {
   /// 유효 가지 색: 노드 자신의 지정 > 무지개(보이는 주가지 순번 — 떠 있는 토픽·임시 노드 제외) > 조상에서 상속.
   /// 떠 있는 토픽은 루트의 명시 지정만 물려받는다(루트에는 자동색이 없다)
   Map<String, Color> _edgeColors(MapColors c) {
-    final m = _layout;
+    final m = _drawn; // 사라지는 노드의 선도 제 색으로 줄어들게
     final rainbow = _style.rainbow;
     if (m == null || (!rainbow && !_views.values.any((v) => v.deco.branch != null))) return const {};
     final auto = <String, Color>{};
@@ -709,7 +878,7 @@ class MapController {
     final out = <String, Color>{};
     Color? of(String id) {
       if (out.containsKey(id)) return out[id];
-      final b = _views[id]?.deco.branch;
+      final b = (_views[id] ?? _ghostViews[id])?.deco.branch;
       final parent = m.nodes[id]?.parent;
       final col = b != null ? c.branchOf(b) : (auto[id] ?? (parent == null ? null : of(parent)));
       if (col != null) out[id] = col;
@@ -795,7 +964,7 @@ class MapController {
 
   void relayoutCentered(Pending? pending) {
     _project(pending);
-    toCenter();
+    toCenter(animate: true);
   }
 
   /// 편집 입력란이 노드보다 크면 그 크기를 맵에 예약한다(옆·자식 노드를 가리지 않게). null이면 푼다
@@ -812,8 +981,11 @@ class MapController {
   /// 노드가 화면 배치에 있는가
   bool has(String id) => _layout?.nodes.containsKey(id) ?? false;
 
-  /// 맵 좌표 사각형
+  /// 맵 좌표 사각형(새 배치 — 움직이는 중에도 도착할 자리)
   Rect? rectOf(String id) => _layout?.nodes[id]?.rect;
+
+  /// 지금 보이는 맵 좌표 사각형(움직이는 중이면 그 장면 — 입력란·덮개가 노드를 따라가게)
+  Rect? shownRectOf(String id) => _drawn?.nodes[id]?.rect;
 
   /// 화면 사각형 r이 다른 노드의 본문이나 확장 버튼을 덮는가 — + 버튼이 이웃을 가로채지 않게
   bool coversNode(Rect r, String self) {
@@ -829,9 +1001,9 @@ class MapController {
     return false;
   }
 
-  /// 화면(MapView 로컬) 좌표 사각형
+  /// 지금 보이는 화면(MapView 로컬) 좌표 사각형
   Rect? screenRectOf(String id) {
-    final r = rectOf(id);
+    final r = shownRectOf(id);
     return r == null ? null : Rect.fromLTWH(r.left * _scale + _pan.dx, r.top * _scale + _pan.dy, r.width * _scale, r.height * _scale);
   }
 
@@ -870,11 +1042,37 @@ class MapController {
 
   bool _quiet = false; // 빌드 중(LayoutBuilder) 변환 갱신: 알림은 프레임 뒤에
 
+  /// 사용자가 직접 옮김(끌기·휠·핀치): 진행 중인 화면 이동은 멈춘다
   void _setTransform(double scale, Offset pan) {
+    _cam = null;
+    _put(scale, pan);
+  }
+
+  void _put(double scale, Offset pan) {
     if (scale == _scale && pan == _pan) return;
     _scale = scale;
     _pan = pan;
     if (!_quiet) _view.fire();
+  }
+
+  /// 화면 이동 목적지(움직이는 중이면 그 끝, 아니면 지금)
+  (double, Offset) get _camEnd {
+    final cam = _cam;
+    return cam == null ? (_scale, _pan) : (cam.s1, _center - cam.m1 * cam.s1);
+  }
+
+  /// 부드럽게 화면 이동: 화면 가운데의 맵 점과 배율을 함께 보간(확대 중심이 흔들리지 않게)
+  void _glide(double scale, Offset pan) {
+    if (!_canMove || _viewport.isEmpty) return _setTransform(scale, pan);
+    final c = _center;
+    _cam = (s0: _scale, m0: (c - _pan) / _scale, s1: scale, m1: (c - pan) / scale, t0: _ticker!.isActive ? _clock : Duration.zero);
+    _run();
+  }
+
+  void _putCam(({double s0, Offset m0, double s1, Offset m1, Duration t0}) cam, double t) {
+    final s = t >= 1 ? cam.s1 : cam.s0 + (cam.s1 - cam.s0) * t;
+    final m = t >= 1 ? cam.m1 : Offset.lerp(cam.m0, cam.m1, t)!;
+    _put(s, _center - m * s);
   }
 
   void _zoomAt(double next, Offset at) {
@@ -882,11 +1080,13 @@ class MapController {
     _setTransform(next, at - m * next);
   }
 
-  /// ⌘= · ⌘-(±0.1). 범위 밖으로는 더 가지 않는다(mind-elixir scale)
+  /// ⌘= · ⌘-(±0.1). 범위 밖으로는 더 가지 않는다(mind-elixir scale). 연달아 누르면 이어서(진행 중 목적지 기준)
   void zoom(double delta) {
-    final e = ((_scale + delta) * 10).round() / 10;
-    if ((e < scaleMin && e < _scale) || (e > scaleMax && e > _scale)) return;
-    _zoomAt(e, _center);
+    final (s, p) = _camEnd;
+    final e = ((s + delta) * 10).round() / 10;
+    if ((e < scaleMin && e < s) || (e > scaleMax && e > s)) return;
+    final m = (_center - p) / s;
+    _glide(e, _center - m * e);
   }
 
   /// 전체 맞춤: 맵 전체가 보이게(1 이상으로 키우지 않음) + 가운데
@@ -894,40 +1094,51 @@ class MapController {
     if (_viewport.isEmpty || _layout == null) return;
     final b = _box;
     final n = 1 / math.max(1, math.max(b.height / _viewport.height, b.width / _viewport.width));
-    _setTransform(n, _center - b.center * n);
+    _glide(n, _center - b.center * n);
   }
 
-  /// 루트를 화면 가운데로(배율 유지)
-  void toCenter() {
+  /// 루트를 화면 가운데로(배율 유지). [animate] = 부드럽게(배치 바꾸기), 아니면 바로(문서 열기·창 크기)
+  void toCenter({bool animate = false}) {
     if (_viewport.isEmpty) {
       _needCenter = true;
       return;
     }
     _needCenter = false;
     final r = rectOf(_layout?.rootId ?? '') ?? Rect.zero;
-    _setTransform(_scale, _center - r.center * _scale);
+    final s = _camEnd.$1;
+    animate ? _glide(s, _center - r.center * s) : _setTransform(s, _center - r.center * s);
   }
 
-  /// 화면 이동(mind-elixir move): 맵 가장자리가 화면 가운데를 넘지 않게 자른다. 움직였으면 true
-  bool move(double dx, double dy) {
-    final f = Rect.fromLTWH(_box.left * _scale + _pan.dx, _box.top * _scale + _pan.dy, _box.width * _scale, _box.height * _scale);
+  /// 이동량을 맵 가장자리가 화면 가운데를 넘지 않게 자른다(배율 s, 이동 p 기준)
+  Offset _clampMove(double dx, double dy, double s, Offset p) {
+    final f = Rect.fromLTWH(_box.left * s + p.dx, _box.top * s + p.dy, _box.width * s, _box.height * s);
     final c = _center;
     if (dx > 0) dx = math.min(dx, math.max(0, c.dx - f.left));
     if (dx < 0) dx = math.max(dx, math.min(0, c.dx - f.right));
     if (dy > 0) dy = math.min(dy, math.max(0, c.dy - f.top));
     if (dy < 0) dy = math.max(dy, math.min(0, c.dy - f.bottom));
-    if (dx == 0 && dy == 0) return false;
-    _setTransform(_scale, _pan + Offset(dx, dy));
+    return Offset(dx, dy);
+  }
+
+  /// 화면 이동(mind-elixir move): 맵 가장자리가 화면 가운데를 넘지 않게 자른다. 움직였으면 true
+  bool move(double dx, double dy) {
+    final d = _clampMove(dx, dy, _scale, _pan);
+    if (d == Offset.zero) return false;
+    _setTransform(_scale, _pan + d);
     return true;
   }
 
-  /// 화면 밖(가장자리 50px 안쪽까지)이면 배율을 유지한 채 가운데로(mind-elixir scrollIntoView). 애니메이션은 없다
+  /// 화면 밖(가장자리 50px 안쪽까지)이면 배율을 유지한 채 가운데로(mind-elixir scrollIntoView) — 부드럽게.
+  /// 도착할 자리·화면으로 판단한다(움직이는 중에도 목적지가 흔들리지 않게)
   void scrollIntoView(String id) {
-    final r = screenRectOf(id);
-    if (r == null || _viewport.isEmpty) return;
+    final m = rectOf(id);
+    if (m == null || _viewport.isEmpty) return;
+    final (s, p) = _camEnd;
+    final r = Rect.fromLTWH(m.left * s + p.dx, m.top * s + p.dy, m.width * s, m.height * s);
     final v = _viewport;
     if (r.top > v.height - 50 || r.bottom < 50 || r.left > v.width - 50 || r.right < 50) {
-      move(-(r.center.dx - v.width / 2), -(r.center.dy - v.height / 2));
+      final d = _clampMove(-(r.center.dx - v.width / 2), -(r.center.dy - v.height / 2), s, p);
+      if (d != Offset.zero) _glide(s, p + d);
     }
   }
 
@@ -972,10 +1183,11 @@ class MapController {
     }
     if (_layout?.up ?? false) return Rect.fromLTWH(r.center.dx - 9, r.top - 15, 18, 18); // 위로 조직도: 위 가운데
     if (_layout?.down ?? false) return Rect.fromLTWH(r.center.dx - 9, r.bottom - 3, 18, 18); // 조직도: 아래 가운데
-    if (v.kind == NodeKind.main) {
+    // 선이 옆 가운데에서 나가면(주가지, 곡선 아닌 선 모양) 버튼도 그 자리
+    if (v.kind == NodeKind.main || connector != Connector.curve) {
       return Rect.fromLTWH(p.left ? r.left - 10 : r.right - 8, r.center.dy - 9, 18, 18);
     }
-    // .me-parent{padding: 6px 30px} 안에서 아래 끝 -9px, 바깥쪽 5px
+    // 곡선: 선이 노드 아래를 지나 나가므로 아래 끝 바깥쪽(.me-parent{padding: 6px 30px} 안에서 아래 끝 -9px, 바깥쪽 5px)
     return Rect.fromLTWH(p.left ? r.left - 25 : r.right + 7, r.bottom - 3, 18, 18);
   }
 
@@ -1124,12 +1336,13 @@ class MapController {
   Rect _sibSlot(MapLayout m, Placed n, String parent, Dir side, Set<String> banned) {
     final r = n.rect;
     final across = side == Dir.left || side == Dir.right;
-    final sibs = [for (final k in m.nodes[parent]?.children ?? const <String>[]) if (!banned.contains(k) && k != pendingId && !m.detached.contains(k)) k];
+    // 같은 쪽 형제만: 방사형에서 좌우를 기억하면 자식 목록에 반대편 가지가 끼어 있어도 화면 이웃을 찾는다
+    final sibs = [for (final k in m.nodes[parent]?.children ?? const <String>[]) if (!banned.contains(k) && k != pendingId && !m.detached.contains(k) && m.nodes[k]?.left == n.left) k];
     final i = sibs.indexOf(n.id);
     Placed? nb;
     for (final j in [i - 1, i + 1]) {
       final q = i < 0 || j < 0 || j >= sibs.length ? null : m.nodes[sibs[j]];
-      if (q == null || q.left != n.left) continue;
+      if (q == null) continue;
       final o = q.rect;
       final beyond = switch (side) { Dir.right => o.left >= r.right - 1, Dir.left => o.right <= r.left + 1, Dir.down => o.top >= r.bottom - 1, Dir.up => o.bottom <= r.top + 1 };
       final lined = across ? o.top < r.bottom && o.bottom > r.top : o.left < r.right && o.right > r.left;
@@ -1272,7 +1485,7 @@ class MapView extends StatefulWidget {
   final void Function(MapPointer p, Offset global)? onContext; // 마우스 오른쪽 버튼(메뉴)
   final bool Function(String id)? dragAllowed; // 노드 끌어 옮기기를 시작해도 되는가
   final void Function(String id, DropAt at)? onDropNode;
-  final void Function(String id, Offset offset)? onFreeMove; // 자유 배치 끌기를 놓음(새 오프셋)
+  final void Function(Map<String, Offset> offsets)? onFreeMove; // 자유 배치 끌기를 놓음(노드별 새 오프셋 — 여러 노드를 함께 끌면 전부)
   final Set<String> Function(String id)? dragGroup; // 같이 옮길 노드(상자 선택 안이면 그 전부)
   final void Function(String id, Offset at)? onDetach; // 토픽을 빈 곳에 놓음 = 떼어서 그 자리(맵 좌표, 왼쪽 위)에 띄우기
 
@@ -1296,7 +1509,8 @@ class MapView extends StatefulWidget {
   State<MapView> createState() => _MapViewState();
 }
 
-class _MapViewState extends State<MapView> {
+class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
+  late final _ticker = createTicker((t) => c._tick(t));
   String? _float; // 끄는 중인 떠 있는 토픽(그 자리 옮기기 — 부모 바꾸기 아님)
   int? _floatPointer; // 그 끌기를 쥔 포인터(다른 손가락은 무시)
   Offset? _floatFrom; // 끌기 전 자리
@@ -1304,15 +1518,17 @@ class _MapViewState extends State<MapView> {
   // 자유 끌기: 누른 순간 정한다(⌥를 누르고 있으면 지금 끌기 — 중간에 ⌥를 떼거나 눌러도 바뀌지 않는다)
   String? _freeNode;
   int? _freePointer;
-  Offset _freeFrom = Offset.zero;
+  Map<String, Offset> _freeFrom = const {}; // 함께 옮기는 노드 → 끌기 전 오프셋
   (DocSession, int)? _freeRev; // 시작 때 문서·rev — 놓을 때 바뀌었으면(실행 취소·문서 전환) 버린다
 
   void _cancelFree() {
     final id = _freeNode;
+    final ids = _freeFrom.keys.toSet();
     _freeNode = null;
     _freePointer = null;
     _freeRev = null;
-    if (id != null) c._dragFree(id, null);
+    _freeFrom = const {};
+    if (id != null) c._dragFree(ids, null);
   }
 
   // 관계선 몸통 끌기
@@ -1410,6 +1626,7 @@ class _MapViewState extends State<MapView> {
     };
     c._view.addListener(_maybeRecull);
     c._view.addListener(_redrop);
+    c._attachTicker(_ticker);
     PaintingBinding.instance.systemFonts.addListener(_fontsChanged);
   }
 
@@ -1436,8 +1653,11 @@ class _MapViewState extends State<MapView> {
     if (old.controller != widget.controller) {
       old.controller._view.removeListener(_maybeRecull);
       old.controller._view.removeListener(_redrop);
+      _ticker.stop();
+      old.controller._attachTicker(null);
       c._view.addListener(_maybeRecull);
       c._view.addListener(_redrop);
+      c._attachTicker(_ticker);
     }
   }
 
@@ -1449,6 +1669,8 @@ class _MapViewState extends State<MapView> {
     _mq.dispose();
     c._view.removeListener(_maybeRecull);
     c._view.removeListener(_redrop);
+    _ticker.dispose();
+    c._attachTicker(null);
     PaintingBinding.instance.systemFonts.removeListener(_fontsChanged);
     super.dispose();
   }
@@ -1512,12 +1734,13 @@ class _MapViewState extends State<MapView> {
         p.check == null &&
         c.freeActive &&
         !HardwareKeyboard.instance.isAltPressed &&
-        group.length <= 1 &&
-        (widget.dragAllowed?.call(p.nodeId!) ?? false)) {
-      // 자유 배치: 끌면 자리 옮기기(⌥를 누르고 끌면 부모 바꾸기). 루트·떠 있는 토픽은 dragAllowed·위 분기가 거른다
+        !group.any(c.isFloatRoot) &&
+        group.every((id) => widget.dragAllowed?.call(id) ?? false)) {
+      // 자유 배치: 끌면 자리 옮기기(⌥를 누르고 끌면 부모 바꾸기). 여러 노드를 골랐으면 함께 같은 만큼(떠 있는 토픽이 섞이면 함께 옮기기 끌기로).
+      // 루트·떠 있는 토픽은 dragAllowed·위 분기가 거른다
       _freeNode = p.nodeId;
       _freePointer = e.pointer;
-      _freeFrom = c.offsetOf(p.nodeId!) ?? Offset.zero;
+      _freeFrom = {for (final id in c.freeMovable(group)) id: c.offsetOf(id) ?? Offset.zero};
       _freeRev = (c._s, c._s.rev);
     } else if (primary && p.nodeId != null && p.check == null && (widget.dragAllowed?.call(p.nodeId!) ?? false)) {
       _dragNode = p.nodeId;
@@ -1595,7 +1818,8 @@ class _MapViewState extends State<MapView> {
         _cancelFree(); // 끄는 사이 설정·구조·문서가 바뀌었다
         return;
       }
-      if (_moved && _downAt != null) c._dragFree(fr, _freeFrom + (e.localPosition - _downAt!) / c._scale);
+      final d = _downAt == null ? null : (e.localPosition - _downAt!) / c._scale;
+      if (_moved && d != null) c._dragFree(_freeFrom.keys.toSet(), {for (final f in _freeFrom.entries) f.key: f.value + d});
       return;
     }
     final ctx = _ctx;
@@ -1669,8 +1893,8 @@ class _MapViewState extends State<MapView> {
     }
     final fr = _freeNode;
     if (fr != null && e.pointer == _freePointer) {
-      final to = c._freeDrag[fr], rev = _freeRev;
-      if (!_moved || to == null) {
+      final to = {for (final id in _freeFrom.keys) id: ?c._freeDrag[id]}, rev = _freeRev;
+      if (!_moved || to.isEmpty) {
         _cancelFree(); // 움직이지 않음: 누르기(클릭은 아래 onClick이 처리)
       } else {
         _down = null;
@@ -1680,10 +1904,11 @@ class _MapViewState extends State<MapView> {
         _freeNode = null;
         _freePointer = null;
         _freeRev = null;
+        _freeFrom = const {};
         if (same) {
-          widget.onFreeMove?.call(fr, to); // 세션 명령 뒤 다시 그린다(미리보기는 그때 버림)
+          widget.onFreeMove?.call(to); // 세션 명령 뒤 다시 그린다(미리보기는 그때 버림)
         }
-        c._freeDrag.remove(fr);
+        c._freeDrag.removeWhere((k, _) => to.containsKey(k));
         c._relayout();
         return;
       }
@@ -1815,7 +2040,17 @@ class _MapViewState extends State<MapView> {
   Widget build(BuildContext context) => ValueListenableBuilder<int>(valueListenable: c.styleRev, builder: (context, _, _) => _build(context));
 
   Widget _build(BuildContext context) {
-    final colors = c.colorsFor(context);
+    c.reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    // 테마·바탕을 바꾸면 색이 서서히(소개 페이지 --dur-mid)
+    return TweenAnimationBuilder<MapColors>(
+      tween: _ColorsTween(end: c.colorsFor(context)),
+      duration: mapMotion && !c.reduceMotion ? motionStyle : Duration.zero,
+      curve: Curves.easeOut,
+      builder: (context, colors, _) => _layers(context, colors),
+    );
+  }
+
+  Widget _layers(BuildContext context, MapColors colors) {
     return LayoutBuilder(builder: (context, box) {
       c._setViewport(box.biggest);
       return Listener(
@@ -1885,6 +2120,12 @@ class _MapViewState extends State<MapView> {
   }
 }
 
+class _ColorsTween extends Tween<MapColors> {
+  _ColorsTween({super.end});
+  @override
+  MapColors lerp(double t) => MapColors.lerp(begin!, end!, t);
+}
+
 /// 맵 좌표 층을 화면 변환으로 놓는다(층 원점 = 맵 상자 왼쪽 위). 이동·확대는 이 행렬만 바뀐다
 class _Transformed extends StatelessWidget {
   final MapController c;
@@ -1942,29 +2183,41 @@ class _NodeLayer extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: c._nodes,
     builder: (context, _) {
-      final m = c._layout;
+      final m = c._drawn;
       if (m == null) return const SizedBox.shrink();
       final v = c._visible();
       c._built = _grow(v, v.width, v.height);
       final edgeColors = c._edgeColors(colors);
+      final shape = mapMotion && !c.reduceMotion ? motionStyle : Duration.zero;
       final kids = <Widget>[
         if (m.cells.isNotEmpty) IgnorePointer(child: CustomPaint(size: c._box.size, painter: _CellPainter(m, c._box, colors))), // 칸 — 맨 아래, 입력은 통과(노드가 아니다)
         if (m.decos.isNotEmpty) CustomPaint(size: c._box.size, painter: _DecoPainter(m, c._box, colors, c._views)),
-        CustomPaint(size: c._box.size, painter: _EdgePainter(m, c._box, colors.branch, edgeColors, c.connector, c._style.lineWidth.factor)),
+        CustomPaint(size: c._box.size, painter: _EdgePainter(m, c._box, colors.branch, edgeColors, c.connector, c._style.lineWidth.factor, prev: c._prevEdges, prevKind: c._moveKind, t: c._moveT, fx: c._fx)),
       ];
       for (final d in m.decos) {
         final text = d.summary ? (d.text ?? c._views[d.id]?.deco.summary) : null;
         if (text == null || !c._built.overlaps(d.rect.inflate(30))) continue;
         kids.add(Positioned.fromRect(rect: layerRect(c, d.rect), child: IgnorePointer(child: SummaryBox(text: text, colors: colors))));
       }
+      // 흐려지는 노드는 같은 불투명도끼리 한 층에 모은다 — 노드마다 Opacity 층을 만들면 웹에서 노드 수만큼 느려진다
+      final faded = <int, List<Widget>>{};
       for (final p in m.nodes.values) {
-        final view = c._views[p.id];
+        final ghost = !c._views.containsKey(p.id);
+        final view = c._views[p.id] ?? c._ghostViews[p.id];
         if (view == null || !(c._built.overlaps(p.rect.inflate(30)))) continue;
-        final r = layerRect(c, p.rect);
-        kids.add(Positioned.fromRect(rect: r, child: NodeBox(view: view, colors: colors)));
-        if (view.expander) {
-          kids.add(Positioned.fromRect(rect: layerRect(c, c._expanderRect(view, p)), child: _Expander(folded: view.folded, colors: colors)));
+        final fx = c._fx[p.id];
+        final a = (fx?.a ?? 1).clamp(0.0, 1.0);
+        if (a <= 0) continue;
+        final into = a >= 1 ? kids : (faded[(a * 255).round()] ??= []);
+        // 새로 생기면 부모에서 자라 나오고, 사라지면 줄어들며 흐려진다(크기는 적게 움직일 때만 — motion.dart motionScaleMax)
+        Widget moved(Widget w) => fx == null || fx.s == 1 ? w : Transform.scale(scale: fx.s, child: w);
+        into.add(Positioned.fromRect(key: ValueKey(p.id), rect: layerRect(c, p.rect), child: moved(NodeBox(view: view, colors: colors, motion: shape))));
+        if (view.expander && !ghost) {
+          into.add(Positioned.fromRect(key: ValueKey('x-${p.id}'), rect: layerRect(c, c._expanderRect(view, p)), child: moved(_Expander(folded: view.folded, colors: colors))));
         }
+      }
+      for (final MapEntry(key: a, value: group) in faded.entries) {
+        kids.add(Positioned.fill(child: Opacity(opacity: a / 255, child: Stack(clipBehavior: Clip.none, children: group))));
       }
       // 관계선은 노드 위(이름이 노드에 가리지 않게) — 누르기는 통과
       if (c._rels.isNotEmpty) {
@@ -1982,7 +2235,8 @@ class NodeBox extends StatelessWidget {
   final NodeView view;
   final MapColors colors;
   final Mark mark;
-  const NodeBox({super.key, required this.view, required this.colors, this.mark = Mark.none});
+  final Duration motion; // 모양·색이 바뀌면 이만큼 서서히(노드 층만)
+  const NodeBox({super.key, required this.view, required this.colors, this.mark = Mark.none, this.motion = Duration.zero});
 
   @override
   Widget build(BuildContext context) {
@@ -2065,7 +2319,9 @@ class NodeBox extends StatelessWidget {
         ],
       ]);
     }
-    Widget box = Container(
+    Widget box = AnimatedContainer(
+      duration: motion,
+      curve: Curves.easeOut,
       padding: v.padding,
       alignment: Alignment.topLeft,
       decoration: BoxDecoration(
@@ -2141,7 +2397,7 @@ class _MarkLayer extends StatelessWidget {
       builder: (context, _) {
         final kids = <Widget>[];
         void put(String id, Mark mark) {
-          final r = c.rectOf(id);
+          final r = c.shownRectOf(id);
           final v = c._views[id];
           if (r == null || v == null) return;
           kids.add(Positioned.fromRect(rect: layerRect(c, r), child: NodeBox(key: ValueKey('mark-$id'), view: v, colors: colors, mark: mark)));
@@ -2311,15 +2567,37 @@ class _EdgePainter extends CustomPainter {
   final Map<String, Color> colors; // 자식 노드 id → 그 노드로 가는 선의 가지 색(없으면 기본)
   final Connector kind;
   final double width; // 맵 설정 선 굵기 배율
-  _EdgePainter(this.m, this.box, this.color, this.colors, this.kind, this.width);
+  // 배치 전환 중: 옛 선 모양(같은 자리)과 그 연결선 종류, 진행 — 모양이 바뀌는 선은 옛 것을 흐리고 새 것을 진하게
+  final MapLayout? prev;
+  final Connector? prevKind;
+  final double t;
+  // 생기고 사라지는 노드의 불투명도·크기: 선도 노드와 같이 흐려지고, 줄어든 노드 크기에 붙는다
+  final Map<String, ({double a, double s})> fx;
+  _EdgePainter(this.m, this.box, this.color, this.colors, this.kind, this.width, {this.prev, this.prevKind, this.t = 1, this.fx = const {}});
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.translate(-box.left, -box.top);
-    Paint pen(String childId, bool main) => Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = (main ? 3 : 2) * width
-      ..color = colors[childId] ?? color;
+    Paint pen(String childId, bool main, [double a = 1]) {
+      final col = colors[childId] ?? color;
+      return Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (main ? 3 : 2) * width
+        ..color = a >= 1 ? col : col.withValues(alpha: col.a * a.clamp(0.0, 1.0));
+    }
+
+    final old = prev;
+    final oldKind = prevKind ?? kind;
+    final x = ((t - 0.25) * 2).clamp(0.0, 1.0); // 두 모양이 겹쳐 보이는 때는 가운데 절반만
+    // 노드 그림(Transform.scale)과 같은 크기의 상자
+    Placed seen(Placed p) {
+      final s = fx[p.id]?.s ?? 1;
+      if (s == 1) return p;
+      final r = p.rect;
+      return Placed(p.id, Rect.fromCenter(center: r.center, width: r.width * s, height: r.height * s), p.left, p.parent, p.children,
+          flow: p.flow, sibDir: p.sibDir, route: p.route, indent: p.indent, free: p.free);
+    }
+
     if (kind == Connector.brace && !m.spatial) {
       for (final (path, first) in bracePaths(m)) {
         canvas.drawPath(path, pen(first, m.nodes[m.nodes[first]!.parent]!.parent == null));
@@ -2328,13 +2606,22 @@ class _EdgePainter extends CustomPainter {
     }
     for (final c in m.nodes.values) {
       final pp = c.parent == null ? null : m.nodes[c.parent];
+      final o = old?.nodes[c.id];
+      final op = o?.parent == null ? null : old!.nodes[o!.parent];
+      // 선 모양이 바뀌면(왼쪽 가지 → 오른쪽, 가로 → 세로, 부모 바꿈 등) 옛 모양을 흐리고 새 모양을 진하게. 새로 생긴 선은 그대로 뻗는다
+      final fade = old != null && o != null && (oldKind != kind || oldKind == Connector.brace || !sameEdgeStyle(old, o, m, c));
+      if (fade && op != null && !old.detached.contains(o.id)) {
+        canvas.drawPath(edgePath(old, op, o, oldKind == Connector.brace ? Connector.elbow : oldKind, box.height), pen(c.id, op.parent == null, 1 - x));
+      }
       if (pp == null || m.detached.contains(c.id)) continue; // 떠 있는 토픽은 부모(루트)와 잇지 않는다
-      canvas.drawPath(edgePath(m, pp, c, kind, box.height), pen(c.id, pp.parent == null));
+      final a = (fade ? x : 1.0) * (fx[c.id]?.a ?? 1);
+      if (a <= 0) continue;
+      canvas.drawPath(edgePath(m, seen(pp), seen(c), kind, box.height), pen(c.id, pp.parent == null, a));
     }
   }
 
   @override
-  bool shouldRepaint(_EdgePainter old) => old.m != m || old.color != color || old.box != box || !_sameColors(old.colors, colors) || old.kind != kind || old.width != width;
+  bool shouldRepaint(_EdgePainter old) => old.m != m || old.prev != prev || old.t != t || old.fx != fx || old.color != color || old.box != box || !_sameColors(old.colors, colors) || old.kind != kind || old.width != width;
 }
 
 bool _sameColors(Map<String, Color> a, Map<String, Color> b) => a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
