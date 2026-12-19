@@ -6,14 +6,19 @@
 # Settings come from the environment or ~/.config/woohey-mindmap/release.env (kept out of the repo):
 #   WOOHEY_MINDMAP_TEAM=<Apple team ID>
 #   CLOUDFLARE_ACCOUNT_ID=<Cloudflare account ID>
+#   WOOHEY_MINDMAP_NOTARY_KEY=<AuthKey.p8 path>, _KEY_ID, _ISSUER   (optional, see app/tool/build_release.sh)
 # A draft release with the same tag is reused: its files are replaced and it is published.
 set -eu
 notes="$(cd "$(dirname "${1:?usage: sh tool/release.sh <release-notes.md>}")" && pwd)/$(basename "$1")"
 [ -f "$notes" ] || { echo "no release notes at $notes" >&2; exit 1; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
 env_file="${WOOHEY_MINDMAP_RELEASE_ENV:-$HOME/.config/woohey-mindmap/release.env}"
-# shellcheck disable=SC1090
-[ -f "$env_file" ] && . "$env_file"
+if [ -f "$env_file" ]; then
+  set -a   # export everything it sets, the build scripts read it
+  # shellcheck disable=SC1090
+  . "$env_file"
+  set +a
+fi
 : "${WOOHEY_MINDMAP_TEAM:?set WOOHEY_MINDMAP_TEAM (or put it in $env_file)}"
 : "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID (or put it in $env_file)}"
 export WOOHEY_MINDMAP_TEAM CLOUDFLARE_ACCOUNT_ID

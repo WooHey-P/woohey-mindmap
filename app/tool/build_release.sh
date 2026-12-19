@@ -4,7 +4,8 @@
 #   build/release/woohey-mindmap-android.apk   (signed with the upload key, see android/app/build.gradle.kts)
 # Run from app/ on macOS: WOOHEY_MINDMAP_TEAM=<Apple team ID> sh tool/build_release.sh
 # Needs a Developer ID Application identity (with its private key) in the keychain; no Xcode account,
-# so it also works with the screen locked. Notarization uses an App Store Connect API key, stored once:
+# so it also works with the screen locked. Notarization uses an App Store Connect API key, either from
+# WOOHEY_MINDMAP_NOTARY_KEY (.p8 path) + _KEY_ID + _ISSUER, or from a keychain profile stored once:
 #   xcrun notarytool store-credentials woohey-mindmap --key <AuthKey.p8> --key-id <id> --issuer <issuer>
 set -eu
 cd "$(dirname "$0")/.."
@@ -35,8 +36,16 @@ echo "apk signed with upload key $got"
 team="${WOOHEY_MINDMAP_TEAM:?set WOOHEY_MINDMAP_TEAM to the Apple team ID}"
 signer=$(security find-identity -v -p codesigning | sed -n "s/.*) \([0-9A-F]*\) \"Developer ID Application: .* ($team)\"/\1/p" | head -1)
 [ -n "$signer" ] || { echo "no Developer ID Application identity for team $team in the keychain" >&2; exit 1; }
+# The keychain profile is unreadable while the screen is locked; an API key file works either way.
+if [ -n "${WOOHEY_MINDMAP_NOTARY_KEY:-}" ]; then
+  set -- --key "$WOOHEY_MINDMAP_NOTARY_KEY" --key-id "${WOOHEY_MINDMAP_NOTARY_KEY_ID:?}" --issuer "${WOOHEY_MINDMAP_NOTARY_ISSUER:?}"
+else
+  set -- --keychain-profile woohey-mindmap
+fi
+notary_auth="$*"
 notarize() {
-  xcrun notarytool submit "$1" --keychain-profile woohey-mindmap --wait | tee "$notary/$(basename "$1").log"
+  # shellcheck disable=SC2086
+  xcrun notarytool submit "$1" $notary_auth --wait | tee "$notary/$(basename "$1").log"
   grep -q 'status: Accepted' "$notary/$(basename "$1").log" || { echo "notarization failed: $1" >&2; exit 1; }
 }
 flutter build macos --release
