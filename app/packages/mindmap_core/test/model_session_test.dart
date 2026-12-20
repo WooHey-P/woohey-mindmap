@@ -607,6 +607,21 @@ void main() {
     expect(nodeOffset(s.nodeOf('a')!), isNull);
   });
 
+  test('batch: 알림은 끝에 한 번(성공·실패 모두), 바뀐 게 없으면 없음', () {
+    final s = make();
+    final a = idOfTitle(s, 'a'), b = idOfTitle(s, 'b');
+    final got = <TReason>[];
+    s.subscribe((c) => got.add(c.reason));
+    s.batch([() => s.setChecked(a, false), () => s.setChecked(b, false)]);
+    expect(got, [TReason.cmd]);
+    got.clear();
+    s.batch([() => s.setChecked(a, true), () => s.setSchedule(b, '2026-12-31', '2026-12-01')]);
+    expect(got, [TReason.cmd]); // 되돌렸어도 문서 객체가 바뀌었으니 한 번
+    got.clear();
+    s.batch([() => s.setSchedule(b, '2026-12-31', '2026-12-01')]);
+    expect(got, isEmpty);
+  });
+
   test('batch: 여러 명령 = 실행 취소 한 단계, 하나라도 실패하면 모두 되돌리고 그 실패, 바뀐 게 없으면 이력 없음', () {
     final s = make();
     final a = idOfTitle(s, 'a'), b = idOfTitle(s, 'b');

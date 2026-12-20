@@ -9,4 +9,5 @@ export 'src/model/tree_session.dart';
 export 'src/model/sha256.dart';
 export 'src/model/package.dart';
 export 'src/model/media.dart';
+export 'src/model/ops.dart';
 export 'src/model/md_codec.dart';

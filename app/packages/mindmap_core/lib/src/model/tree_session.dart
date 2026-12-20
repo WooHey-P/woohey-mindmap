@@ -10,8 +10,9 @@ import '../doc/session.dart' show RangeSel, currentRange;
 import 'doc.dart';
 import 'invariants.dart';
 import 'json.dart';
+import 'ops.dart';
 
-enum TReason { cmd, undo, redo, fold, restore }
+enum TReason { cmd, undo, redo, fold, restore, remote }
 
 class DocChange {
   final int rev;
@@ -163,6 +164,10 @@ class TreeSession {
   }
 
   void _emit(TReason r, String? focus) {
+    if (_quiet > 0) {
+      _held = true;
+      return;
+    }
     for (final f in [..._listeners]) {
       f(DocChange(_rev, r, focus));
     }
@@ -311,6 +316,11 @@ class TreeSession {
   bool undo() {
     if (_undo.isEmpty || readOnly) return false;
     final s = _undo.removeLast();
+    if (selective) {
+      // 다시 실행은 원래 편집이 아니라 이번 되돌리기가 실제로 바꾼 만큼만(다른 기기 편집과 겹쳐 건너뛴 칸은 다시 하지 않는다)
+      return _selective(s.after, s.before, s.selBefore, s.rangeBefore, TReason.undo,
+          (old, now) => _redo.add(_Step(now, old, s.selBefore, s.selAfter, s.rangeBefore, s.rangeAfter)), () => _undo.add(s));
+    }
     _redo.add(s);
     _jump(s.before, s.selBefore, s.rangeBefore, TReason.undo);
     return true;
@@ -319,14 +329,83 @@ class TreeSession {
   bool redo() {
     if (_redo.isEmpty || readOnly) return false;
     final s = _redo.removeLast();
+    if (selective) {
+      return _selective(s.before, s.after, s.selAfter, s.rangeAfter, TReason.redo,
+          (old, now) => _undo.add(_Step(old, now, s.selBefore, s.selAfter, s.rangeBefore, s.rangeAfter)), () => _redo.add(s));
+    }
     _undo.add(s);
     _jump(s.after, s.selAfter, s.rangeAfter, TReason.redo);
     return true;
   }
 
-  /// 여러 명령을 실행 취소 한 단계로(여러 토픽에 같은 꾸밈·할 일 등). 하나라도 실패하면 모두 되돌리고 그 실패를 돌려준다
+  // ---------- 실시간(3단계) ----------
+  /// 실시간 맵: 되돌리기는 스냅숏 복원이 아니라 「내 편집 중 아직 살아 있는 칸만」(조건 연산, 판정은 서버 순서에서)
+  bool selective = false;
+
+  /// 마지막 선택적 되돌리기·다시 실행의 연산(조건 포함)과 이 기기에서 건너뛴 수. 실시간 층이 diff 대신 이것을 보낸다
+  List<Op>? get liveOps => _liveOps;
+  List<Op>? _liveOps;
+  int liveSkipped = 0;
+
+  /// 그 단계의 from→to 차이를 지금 문서에 조건부로. 접힘·화면 펼침은 지금 것 유지.
+  /// 적용되면 실제 효과(전·후 스냅숏)를 effect로 반대쪽 이력에 넣고, 거절되면 keep으로 원래 자리에 되돌린다
+  bool _selective(String from, String to, String sel, RangeSel? range, TReason reason, void Function(String old, String now) effect, void Function() keep) {
+    final a = decodeContent(from);
+    final ops = guarded(a, diffDocs(a, decodeContent(to)));
+    final r = applyBatch(_doc, ops);
+    _liveOps = r == null ? const [] : ops;
+    liveSkipped = r == null ? ops.length : r.skipped;
+    if (r == null) {
+      keep(); // 지금 문서에선 불변식을 어김(다른 기기 편집과 겹침) — 아무것도 바꾸지 않고 이력도 그대로
+      return false;
+    }
+    effect(encodeContent(_doc), encodeContent(r.doc));
+    _replace(r.doc, sel, range, reason);
+    return true;
+  }
+
+  /// 다른 기기 편집 반영: 이력은 그대로, 접힘·선택·범위는 남아 있는 만큼 유지(선택이 지워졌으면 가장 가까운 남은 조상)
+  void applyRemote(TDoc next) {
+    var sel = _selection;
+    for (TNode? n = nodeOf(sel); n != null && next.byId(n.id) == null; n = n.parent) {
+      sel = n.parent?.id ?? next.root.id;
+    }
+    _replace(next, sel, _range, TReason.remote);
+  }
+
+  void _replace(TDoc next, String sel, RangeSel? range, TReason reason) {
+    final keepFold = {for (final n in _doc.nodes) n.id: n.folded};
+    _doc = next;
+    for (final n in _doc.nodes) {
+      final f = keepFold[n.id];
+      if (f != null) n.folded = f;
+    }
+    _selection = nodeOf(sel) != null ? sel : _doc.root.id;
+    _range = range != null && _rangeNodes(range) != null && range.focus == _selection ? range : null;
+    if (reason != TReason.remote) revealPath(_selection); // 원격 반영은 내 화면 펼침을 바꾸지 않는다
+    _rev++;
+    _emit(reason, _selection);
+  }
+
+  int _quiet = 0; // batch 안: 알림을 모았다가 끝에 한 번(실시간 연산 묶음 = 바깥 batch 하나)
+  bool _held = false;
+
+  /// 여러 명령을 실행 취소 한 단계로(여러 토픽에 같은 꾸밈·할 일 등). 하나라도 실패하면 모두 되돌리고 그 실패를 돌려준다.
+  /// 알림은 끝에 한 번 — 안쪽 명령마다 내면 실시간 맵이 중간 상태를 따로 보낸다
   CmdResult batch(Iterable<CmdResult Function()> cmds) {
     if (readOnly) return _fail('read-only', '읽기 전용 문서입니다.');
+    _quiet++;
+    try {
+      return _batch(cmds);
+    } finally {
+      if (--_quiet == 0 && _held) {
+        _held = false;
+        _emit(TReason.cmd, _selection);
+      }
+    }
+  }
+
+  CmdResult _batch(Iterable<CmdResult Function()> cmds) {
     final n0 = _undo.length;
     final before = encodeContent(_doc);
     final selB = _selection, rangeB = _range;

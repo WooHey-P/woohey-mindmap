@@ -7,6 +7,8 @@ import 'dart:js_interop_unsafe';
 
 import 'package:web/web.dart' as web;
 
+import '../access.dart';
+import '../cloud_access.dart';
 import '../store.dart';
 import 'web_access.dart';
 
@@ -136,10 +138,24 @@ class WebStore extends Store {
   static int _int(JSAny? v) => (v as JSNumber).toDartDouble.toInt();
   static String _str(JSAny? v) => (v as JSString).toDart;
 
+  /// 기록 → 핸들: 브라우저 파일 핸들(구조 복제) 또는 클라우드 맵 {cloud, name, owner}. 모르는 모양은 null(그 기록만 건너뜀)
+  static FileHandle? _handleIn(JSAny? v) {
+    if (v == null) return null;
+    if (v.isA<web.FileSystemFileHandle>()) return WebFile(v as web.FileSystemFileHandle);
+    final d = v.dartify();
+    return d is Map ? CloudFile.fromJson(d.cast<String, Object?>()) : null;
+  }
+
+  static JSAny _handleOut(FileHandle h) => switch (h) {
+    WebFile() => h.js,
+    CloudFile() => h.toJson().jsify()!,
+    _ => throw ArgumentError.value(h, 'handle'),
+  };
+
   @override
   Future<List<DocRec>> allDocs() async => [
     for (final o in _all(await _req('docs', 'readonly', (s) => s.getAll())))
-      DocRec(docId: _str(o['docId']), handle: o['handle'] == null ? null : WebFile(o['handle'] as web.FileSystemFileHandle), lastOpenedAt: _int(o['lastOpenedAt'])),
+      DocRec(docId: _str(o['docId']), handle: _handleIn(o['handle']), lastOpenedAt: _int(o['lastOpenedAt'])),
   ];
 
   @override
@@ -147,7 +163,7 @@ class WebStore extends Store {
     final o = JSObject()
       ..['docId'] = d.docId.toJS
       ..['lastOpenedAt'] = d.lastOpenedAt.toJS;
-    if (d.handle != null) o['handle'] = (d.handle! as WebFile).js;
+    if (d.handle != null) o['handle'] = _handleOut(d.handle!);
     final dir = old?['dir'];
     if (dir != null) o['dir'] = dir; // 그림 폴더 기록은 지우지 않는다
     return o;
@@ -179,7 +195,7 @@ class WebStore extends Store {
   Future<List<Recent>> recent() async {
     final all = [
       for (final o in _all(await _req('recent', 'readonly', (s) => s.getAll())))
-        Recent(docId: _str(o['docId']), name: _str(o['name']), handle: WebFile(o['handle'] as web.FileSystemFileHandle), openedAt: _int(o['openedAt'])),
+        if (_handleIn(o['handle']) case final h?) Recent(docId: _str(o['docId']), name: _str(o['name']), handle: h, openedAt: _int(o['openedAt'])),
     ];
     return all..sort((a, b) => b.openedAt.compareTo(a.openedAt));
   }
@@ -189,7 +205,7 @@ class WebStore extends Store {
     final o = JSObject()
       ..['docId'] = r.docId.toJS
       ..['name'] = r.name.toJS
-      ..['handle'] = (r.handle as WebFile).js
+      ..['handle'] = _handleOut(r.handle)
       ..['openedAt'] = r.openedAt.toJS;
     return _req('recent', 'readwrite', (s) => s.put(o));
   }

@@ -106,6 +106,9 @@ TDoc cloneDoc(TDoc d) => decodeContent(encodeContent(d));
 
 TNode cloneNode(TNode n) => _node(jsonDecode(jsonEncode(nodeToJson(n))), 0);
 
+/// 노드 JSON → 노드(실시간 연산 `ins`). 형식이 틀리면 ContentError
+TNode decodeNode(Object? j) => _node(j, 0);
+
 /// JSON 전체 깊이(모르는 키 안쪽 포함) ≤ maxDepth*2+8 — 재귀 직렬화가 스택을 넘지 않게. 명시적 스택으로 센다.
 /// 읽기뿐 아니라 명령 확정에도 쓴다 — 들여쓰기가 모르는 키의 깊이를 늘려 다시 못 여는 파일을 만들지 않게
 void checkJsonDepth(Object? j) {

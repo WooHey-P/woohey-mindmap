@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import firebase_messaging
 import UniformTypeIdentifiers
 
 @main
@@ -8,6 +9,8 @@ import UniformTypeIdentifiers
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // UIScene 앱: 알림 센터 대리자는 이 함수가 끝나기 전에(firebase_messaging README). 푸시를 끈 빌드에선 알림이 오지 않아 영향 없음
+    FLTFirebaseMessagingPlugin.configureNotificationCenterDelegate()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

@@ -18,9 +18,11 @@ import 'package:mindmap_core/mindmap_core.dart';
 import 'package:mindmap_core/model.dart' as m show encodeContent, whmindExt, looksLikeWhmind, referencedResources;
 import 'package:mindmap_core/model.dart' show MdImport, looksLikeZip, PackageError, importMarkdown, TreeSession;
 
+import '../cloud/cloud_api.dart' show networkError, quotaError, tooLargeError;
 import '../doc/wh_session.dart';
 import 'assets.dart' show Assets;
 import 'access.dart';
+import 'cloud_access.dart';
 import 'store.dart';
 import '../ui/help_table.dart' show keyLabel;
 
@@ -43,6 +45,9 @@ class Btn {
 
 /// 최근 파일 열기 결과
 enum RecentOpen { opened, notOpened, missing }
+
+/// 클라우드 맵 열기 결과. fallbackCopy = 닿지 못해 이 기기 백업을 새 맵으로 엶(클라우드 맵이 아님)
+enum CloudOpen { opened, fallbackCopy, cancelled, failed }
 
 abstract class FlowHost {
   DocSession? session();
@@ -241,6 +246,7 @@ class FileFlow {
     if (s == null || _frozen[s] == true) return;
     if (_handles[s] == null && !s.untitled) return; // 개발용 메모리 문서(다시 찾을 길이 없는 백업을 만들지 않는다)
     final drafts = identical(s, h.session()) ? h.drafts() : const <Editing>[];
+    // 실시간 맵도 보낼 편집이 있는 동안(dirty)은 문서 백업을 남긴다 — 다시 켰는데 오프라인·맵 삭제·LIVE 끈 빌드일 때 1단계 복구 입구가 이것을 연다
     if (!s.dirty && drafts.isEmpty) return _enqueue(s.docId, const _Op.del());
     final det = _detached[s] == true || _linking[s] == true;
     final name = _detached[s] == true
@@ -345,11 +351,14 @@ class FileFlow {
   }
 
   /// 문서 전환 하나(열기·새 맵·복구): 한 번에 하나만, 하는 동안 편집 입력 잠금. 겹치면 거부
-  Future<bool> _exclusive(Future<bool> Function() f) async {
-    if (!active) return false; // 앱 단일 실행 잠금을 쥐지 못한 인스턴스: 파일 기능 없음
+  Future<bool> _exclusive(Future<bool> Function() f) => _exclusiveOr(false, f);
+
+  /// [_exclusive]와 같고, 거절이면 [refused]
+  Future<T> _exclusiveOr<T>(T refused, Future<T> Function() f) async {
+    if (!active) return refused; // 앱 단일 실행 잠금을 쥐지 못한 인스턴스: 파일 기능 없음
     if (_transition != null) {
       h.toast('다른 파일 작업이 끝날 때까지 기다려 주세요.');
-      return false;
+      return refused;
     }
     final token = Object();
     _transition = token;
@@ -382,9 +391,23 @@ class FileFlow {
   }
 
   /// ⌘S. 파일이 없으면(새 맵·개발 문서) 다른 이름으로 저장. 요청 시점의 원문을 쓴다
+  /// 실시간 맵인가(컨트롤러가 정한다). 그렇다면 저장·자동 저장은 HTTP로 쓰지 않는다 — 편집은 이미 서버로 간다(3단계 §4)
+  bool Function(DocSession s)? liveSaves;
+
+  /// 실시간 맵의 ⌘S = 바로 보내기
+  Future<void> Function()? liveFlush;
+
+  /// 이 파일을 열면 실시간으로 열리고, 그 실시간 기록에 보낼 편집이 남아 있는가 — 그렇다면(백업에 미확정 입력이 없을 때만)
+  /// 「저장하지 않은 편집」 물음을 건너뛴다: 같은 편집을 기록이 이어 보낸다
+  Future<bool> Function(FileHandle fh)? liveResumes;
+
   Future<bool> save() async {
     if (!active || h.session() == null || !h.commitTitle()) return false; // 잠금 없는 인스턴스는 디스크에 쓰지 않는다
     final s = _s;
+    if (liveSaves?.call(s) ?? false) {
+      await liveFlush?.call();
+      return true;
+    }
     final fh = _handles[s];
     if (fh == null) return saveAs();
     final req = _capture(s, fh);
@@ -399,7 +422,7 @@ class FileFlow {
   /// 검사(비동기) 뒤 쓰기 직전에 다시 본다 — 그 사이 다른 이름 저장·문서 전환이 시작됐으면 쓰지 않는다
   Future<bool> autoSave() async {
     final s = h.session();
-    if (s == null) return false;
+    if (s == null || (liveSaves?.call(s) ?? false)) return false;
     final fh = _handles[s];
     if (fh == null || !_autoOk(s, fh) || _busySaving > 0) return false; // 새 맵·가져온 .md: 저장 위치를 묻는 건 사용자가
     return _serial(() async {
@@ -461,7 +484,7 @@ class FileFlow {
 
   /// req.h에 req.bytes를 쓴다. overwrite = 사용자가 덮어쓰기를 확인한 그 외부 버전(디스크가 그대로일 때만 유효).
   /// 디스크가 기준선과 다르면(외부 변경) 충돌 대화상자로
-  Future<bool> _saveTo(_Req req, [Uint8List? overwrite, bool auto = false]) async {
+  Future<bool> _saveTo(_Req req, [Uint8List? overwrite, bool auto = false, bool raced = false]) async {
     final s = req.s;
     final fh = req.h!;
     if (!identical(_handles[s], fh)) return false; // 그 사이 다른 이름으로 저장되어 대상이 바뀜 → 밀린 요청 취소
@@ -469,7 +492,8 @@ class FileFlow {
     var ok = false;
     try {
       if (await fa.permission(fh, write: true, request: false) != Perm.granted) {
-        if (auto) return _autoStop(s, '파일 쓰기 권한이 없어');
+        if (auto) return _autoStop(s, fh is CloudFile ? '클라우드 로그인이 끝나' : '파일 쓰기 권한이 없어');
+        if (fh is CloudFile) return ok = await _cloudAuth(req);
         final c = await h.ask('파일 저장 권한이 필요합니다', fa.permissionBody, const [
           Btn('취소', 'cancel'),
           Btn('다른 이름으로 저장', 'saveas'),
@@ -492,9 +516,30 @@ class FileFlow {
       Uint8List disk;
       try {
         disk = await fa.readBytes(fh);
-      } catch (_) {
-        if (auto) return _autoStop(s, '파일을 읽지 못해');
+      } catch (e) {
+        if (auto) {
+          return _autoStop(s, switch ((fh is CloudFile, errName(e))) {
+            (false, _) => '파일을 읽지 못해',
+            (true, 'NotAllowedError') => '클라우드 로그인이 끝나',
+            (true, _) when isNotFound(e) => '클라우드에 맵이 없어',
+            (true, _) => '클라우드에 연결하지 못해',
+          });
+        }
         _failed = true;
+        if (fh is CloudFile && errName(e) == 'NotAllowedError') return ok = await _cloudAuth(req);
+        if (fh is CloudFile && !isNotFound(e)) {
+          final c = await _failDialog('${_cloudWhy(e)} 편집 내용은 그대로 있습니다. 다시 시도하거나 이 기기에 다른 이름으로 저장하세요.');
+          if (c == 'retry') return ok = await _saveTo(_capture(s, fh), overwrite);
+          if (c == 'saveas' && _isCurrent(s)) return ok = await _saveAsNow(s, true);
+          return false;
+        }
+        if (fh is CloudFile) {
+          final c = await h.ask('클라우드 맵을 찾을 수 없습니다', '「${fh.name}」이(가) 클라우드에 없습니다. 다른 기기에서 지웠을 수 있습니다. 편집 내용은 그대로 있습니다.', const [
+            Btn('취소', 'cancel'),
+            Btn('다른 이름으로 저장', 'saveas', kind: BtnKind.primary, start: true),
+          ]);
+          return c == 'saveas' && _isCurrent(s) ? ok = await _saveAsNow(s, true) : false;
+        }
         final c = await h.ask('파일을 찾을 수 없습니다', '「${fh.name}」을(를) 읽지 못했습니다. 다른 앱이 지우거나 옮겼을 수 있습니다. 편집 내용은 그대로 있습니다.', const [
           Btn('취소', 'cancel'),
           Btn('다른 이름으로 저장', 'saveas', kind: BtnKind.primary, start: true),
@@ -502,7 +547,7 @@ class FileFlow {
         return c == 'saveas' && _isCurrent(s) ? ok = await _saveAsNow(s, true) : false;
       }
       if (!equalBytes(disk, s.baseline.bytes) && !(overwrite != null && equalBytes(disk, overwrite))) {
-        if (auto) return _autoStop(s, '다른 앱에서 파일이 바뀌어');
+        if (auto) return _autoStop(s, fh is CloudFile ? '다른 기기에서 맵이 바뀌어' : '다른 앱에서 파일이 바뀌어');
         return ok = await _conflict(req, disk);
       }
       // .whmind는 패키지가 아닌 파일(다른 앱이 md 등으로 바꾼 지금 파일 포함, 빈 파일도)을 덮지 않는다
@@ -519,6 +564,7 @@ class FileFlow {
       try {
         await fa.writeBytes(fh, bytes);
       } catch (e) {
+        if (fh is CloudFile) return ok = await _cloudWriteFailed(req, e, overwrite, auto, raced);
         if (auto) _autoHold[s] = true; // 쓰기 실패 안내를 본 뒤에는 자동 저장으로 조르지 않는다
         // 손상: 디스크는 이 앱이 쓰다 만 내용 — 다시 시도는 지금 바이트를 덮어써도 되는 버전으로(그 사이 또 바뀌면 충돌로 묻는다)
         final now = isDamaged(e) ? await _readOrNull(fh) : null;
@@ -543,6 +589,28 @@ class FileFlow {
     }
   }
 
+  /// 클라우드 쓰기 실패. 읽은 뒤 다른 기기가 먼저 씀(rev 다름) → 한 번 다시 읽어 비교(바뀌었으면 충돌 대화상자).
+  /// 자동 저장은 대화상자 없이 멈춘다(연결·로그인·다른 기기)
+  Future<bool> _cloudWriteFailed(_Req req, Object e, Uint8List? overwrite, bool auto, bool raced) async {
+    final s = req.s;
+    final n = errName(e);
+    if (n == 'InvalidModificationError' && !raced) return _saveTo(_capture(s, req.h), overwrite, auto, true);
+    if (auto) {
+      return _autoStop(s, switch (n) {
+        'InvalidModificationError' => '다른 기기에서 맵이 바뀌어',
+        'NotAllowedError' => '클라우드 로그인이 끝나',
+        networkError => '클라우드에 연결하지 못해',
+        _ => '클라우드에 저장하지 못해',
+      });
+    }
+    if (n == 'NotAllowedError') return _cloudAuth(req);
+    final retry = n == networkError || n == 'InvalidModificationError';
+    final c = await _failDialog('${_cloudWhy(e)} 편집 내용은 그대로 있습니다.${retry ? ' 다시 시도하거나 이 기기에 다른 이름으로 저장하세요.' : ''}', retry);
+    if (c == 'retry') return _saveTo(_capture(s, req.h), overwrite);
+    if (c == 'saveas' && _isCurrent(s)) return _saveAsNow(s, true);
+    return false;
+  }
+
   // 저장 성공 뒤: 그 사이 편집·열린 입력이 없으면 백업 정리, 있으면 새 스냅샷(같은 큐라 정리가 새 값을 앞지르지 않는다)
   void _afterSave(DocSession s, int rev) {
     if (_guarded[s] == true) return; // 되살리지 못한 백업을 지키는 중: 저장해도 그 레코드를 지우지 않는다
@@ -556,8 +624,15 @@ class FileFlow {
   Future<bool> _conflict(_Req req, Uint8List disk) async {
     final s = req.s;
     final fh = req.h!;
-    h.announce('다른 앱에서 파일이 바뀌었습니다.');
-    final c = await h.ask('다른 앱에서 파일이 바뀌었습니다', '「${fh.name}」을(를) 연 뒤 다른 앱이 파일을 수정했습니다. 다른 이름으로 저장하면 원본은 그대로 두고 내 편집을 새 파일에 저장합니다.', const [
+    final cloud = fh is CloudFile;
+    final title = cloud ? '다른 기기에서 맵이 바뀌었습니다' : '다른 앱에서 파일이 바뀌었습니다';
+    h.announce('$title.');
+    final c = await h.ask(
+        title,
+        cloud
+            ? '「${fh.name}」을(를) 연 뒤 다른 기기에서 이 클라우드 맵을 저장했습니다. 다른 이름으로 저장하면 클라우드 맵은 그대로 두고 내 편집을 새 파일에 저장합니다.'
+            : '「${fh.name}」을(를) 연 뒤 다른 앱이 파일을 수정했습니다. 다른 이름으로 저장하면 원본은 그대로 두고 내 편집을 새 파일에 저장합니다.',
+        const [
       Btn('취소', 'cancel'),
       Btn('덮어쓰기…', 'overwrite', kind: BtnKind.danger),
       Btn('파일 다시 열기…', 'reopen'),
@@ -565,12 +640,18 @@ class FileFlow {
     ]);
     switch (c) {
       case 'overwrite':
-        if (!await _confirmDanger('다른 앱의 변경을 덮어쓸까요?', '디스크의 현재 내용이 내 편집으로 바뀝니다. 다른 앱에서 고친 내용은 사라지고 되돌릴 수 없습니다.', '덮어쓰기')) return false;
+        if (!await _confirmDanger(
+          cloud ? '다른 기기의 변경을 덮어쓸까요?' : '다른 앱의 변경을 덮어쓸까요?',
+          cloud ? '클라우드 맵의 현재 내용이 내 편집으로 바뀝니다. 다른 기기에서 고친 내용은 사라지고 되돌릴 수 없습니다.' : '디스크의 현재 내용이 내 편집으로 바뀝니다. 다른 앱에서 고친 내용은 사라지고 되돌릴 수 없습니다.',
+          '덮어쓰기',
+        )) {
+          return false;
+        }
         // 확인한 그 외부 버전에만 유효: 그 사이 또 바뀌면 saveTo가 다시 충돌로 묻는다
         return _saveTo(_capture(s, fh), disk);
       case 'reopen':
         if (!_isCurrent(s)) return false;
-        if (!await _confirmDanger('내 편집을 버리고 파일을 다시 열까요?', '저장하지 않은 편집을 버리고 디스크의 현재 내용을 엽니다.', '버리고 다시 열기')) return false;
+        if (!await _confirmDanger('내 편집을 버리고 파일을 다시 열까요?', cloud ? '저장하지 않은 편집을 버리고 클라우드 맵의 현재 내용을 엽니다.' : '저장하지 않은 편집을 버리고 디스크의 현재 내용을 엽니다.', '버리고 다시 열기')) return false;
         // 백업은 다시 열기가 성공한 뒤에만 정리된다(새 세션이 같은 문서 id로 큐를 덮는다). 이미 전환 중이면 그 전환 안에서
         return _transition != null ? _openHandle(fh, reopen: s, inChain: true) : _exclusive(() => _openHandle(fh, reopen: s, inChain: true));
       case 'saveas':
@@ -584,6 +665,44 @@ class FileFlow {
   Future<bool> saveAs() async {
     if (!active || h.session() == null || !h.commitTitle()) return false;
     return _saveAsNow(_s);
+  }
+
+  /// 파일 메뉴 「클라우드에 저장…」: 다른 이름 저장과 같고 폴더만 클라우드(로그인은 호출부가 먼저)
+  Future<bool> saveAsCloud() async {
+    if (!active || h.session() == null || !h.commitTitle()) return false;
+    return _saveAsNow(_s, false, const CloudDir());
+  }
+
+  /// 클라우드 로그인 대화상자(컨트롤러가 꽂는다). 로그인하면 true
+  Future<bool> Function()? cloudSignIn;
+
+  /// 클라우드 오류를 사람 말로(문장 끝 마침표까지)
+  static String _cloudWhy(Object e) => switch (errName(e)) {
+    networkError => '클라우드에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
+    quotaError => '클라우드에 저장할 수 있는 맵 수를 다 썼습니다. 시작 화면에서 클라우드 맵을 지우거나 이 기기에 저장하세요.',
+    tooLargeError => '이 맵은 클라우드에 올릴 수 있는 크기보다 큽니다. 그림을 줄이거나 이 기기에 저장하세요.',
+    'NotAllowedError' => '클라우드 로그인이 끝났습니다. 다시 로그인하세요.',
+    'InvalidModificationError' => '클라우드에 같은 이름의 맵이 있습니다. 다른 이름을 고르세요.',
+    'NotFoundError' => '클라우드에 이 맵이 없습니다. 다른 기기에서 지웠을 수 있습니다.',
+    _ => '클라우드에 저장하지 못했습니다(${errName(e)}).',
+  };
+
+  /// 클라우드 맵이 로그인을 잃음: 로그인하면 같은 저장을 다시, 아니면 이 기기에 다른 이름으로
+  Future<bool> _cloudAuth(_Req req) async {
+    final s = req.s;
+    final c = await h.ask('클라우드 로그인이 필요합니다', '「${req.h!.name}」은(는) 클라우드 맵입니다. 로그인이 끝났거나 다른 계정으로 로그인했습니다. 편집 내용은 그대로 있습니다.', const [
+      Btn('취소', 'cancel'),
+      Btn('다른 이름으로 저장', 'saveas'),
+      Btn('로그인…', 'login', kind: BtnKind.primary, start: true),
+    ]);
+    if (c == 'saveas') return _isCurrent(s) && await _saveAsNow(s, true);
+    if (c != 'login' || !_isCurrent(s)) return false;
+    if (!await (cloudSignIn?.call() ?? Future.value(false))) return false;
+    if (await fa.permission(req.h!, write: true, request: false) != Perm.granted) {
+      await _info('이 맵에 저장할 수 없습니다', '「${req.h!.name}」은(는) 다른 클라우드 계정의 맵입니다. 다른 이름으로 저장하세요. 편집 내용은 그대로 있습니다.');
+      return false;
+    }
+    return _saveTo(_capture(s, req.h));
   }
 
   Future<String?> _info(String title, String body) => h.ask(title, body, const [Btn('확인', 'ok', kind: BtnKind.primary, start: true)]);
@@ -610,8 +729,8 @@ class FileFlow {
   /// 바꾸지도 않는다(새 이름은 쓰기 구간에서 만든다). 같은 이름이 있으면 — 지금 파일이어도 — 먼저 묻고 기본은 다른 이름.
   /// 기존 파일 덮어쓰기: 명시 선택 → 기존 바이트 읽기 → 재확인(쓰기 직전 다시 비교). 지금 파일 덮어쓰기 = 일반 저장(충돌 검사).
   /// preset: 폴더를 다시 고르지 않고 이 폴더·이름으로(쓰기 직전에 같은 이름이 생긴 경우). forbid: 목적지로 쓸 수 없는 파일
-  Future<_Dest?> _chooseDest(String defaultName, {FileHandle? current, FileHandle? forbid, DirHandle? preset, String ext = 'md'}) async {
-    final dir = preset ?? await _pick(fa.pickDir);
+  Future<_Dest?> _chooseDest(String defaultName, {FileHandle? current, FileHandle? forbid, DirHandle? preset, DirHandle? into, String ext = 'md'}) async {
+    final dir = preset ?? into ?? await _pick(fa.pickDir);
     if (dir == null) return null;
     var name = defaultName;
     var ask1 = preset == null; // preset이면 이름 입력 없이 바로 같은 이름 확인부터
@@ -631,6 +750,11 @@ class FileFlow {
       try {
         ex = await fa.existing(dir, name);
       } catch (e) {
+        // 클라우드 목록을 못 받음(연결·로그인): 이름 문제가 아니므로 다시 묻지 않고 멈춘다
+        if (dir is CloudDir) {
+          await _info('클라우드에 저장하지 못했습니다', '${_cloudWhy(e)} 편집 내용은 그대로 있습니다.');
+          return null;
+        }
         await _info('이 이름은 쓸 수 없습니다', '「$name」: ${errName(e)}. 다른 이름을 고르세요.');
         continue;
       }
@@ -681,7 +805,7 @@ class FileFlow {
   /// - before: 확인을 다 통과한 뒤 쓰기 직전에 할 일(목적지 백업 보존 등). false면 skipped(쓰지 않음)
   /// - 쓰기 실패: 아무것도 지우지 않는다(앱이 만든 빈 파일인지 안전하게 증명할 수 없다 — 빈 파일이 남을 수 있음)
   /// then: 쓰기 성공 뒤 할 일(연결 기록 등)
-  Future<({_Write r, FileHandle? h})> _writeDest(
+  Future<({_Write r, FileHandle? h, Object? err})> _writeDest(
     _Dest d,
     Uint8List bytes, {
     Future<bool> Function(FileHandle h)? before,
@@ -691,8 +815,8 @@ class FileFlow {
     if (d.fresh != null) {
       try {
         fh = await fa.create(d.fresh!.dir, d.fresh!.name);
-      } catch (_) {
-        return (r: _Write.failed, h: null);
+      } catch (e) {
+        return (r: _Write.failed, h: null, err: e);
       }
     }
     final target = fh!;
@@ -710,18 +834,18 @@ class FileFlow {
     }
 
     final r0 = await unchanged();
-    if (r0 != null) return (r: r0, h: null);
-    if (before != null && !await before(target)) return (r: _Write.skipped, h: null);
+    if (r0 != null) return (r: r0, h: null, err: null);
+    if (before != null && !await before(target)) return (r: _Write.skipped, h: null, err: null);
     // before(저장소 작업)를 기다리는 동안 외부 앱이 바꿨을 수 있다 — 쓰기 직전 다시 확인
     final r1 = await unchanged();
-    if (r1 != null) return (r: r1, h: null);
+    if (r1 != null) return (r: r1, h: null, err: null);
     try {
       await fa.writeBytes(target, bytes);
     } catch (e) {
-      return (r: isDamaged(e) ? _Write.damaged : _Write.failed, h: target);
+      return (r: isDamaged(e) ? _Write.damaged : _Write.failed, h: target, err: e);
     }
     if (then != null) await then(target);
-    return (r: _Write.ok, h: target);
+    return (r: _Write.ok, h: target, err: null);
   }
 
   Future<void> _destProblem(String name) => _info('그 사이 파일이 바뀌었습니다', '「$name」의 내용이 확인한 뒤 바뀌어 덮어쓰지 않았습니다. 편집 내용은 그대로입니다.');
@@ -739,22 +863,22 @@ class FileFlow {
 
   static const _failFresh = '편집 내용은 그대로 있습니다. 덮어쓰려던 기존 파일은 바뀌지 않았습니다. 새 이름으로 고른 경우 그 이름으로 빈 파일이 남아 있을 수 있습니다(앱이 지우지 않습니다). 다시 시도하거나 다른 위치에 저장하세요.';
 
-  Future<bool> _saveAsNow(DocSession s, [bool inChain = false]) async {
+  Future<bool> _saveAsNow(DocSession s, [bool inChain = false, DirHandle? into]) async {
     _ops++;
     try {
-      return await _saveAsBody(s, inChain);
+      return await _saveAsBody(s, inChain, into);
     } finally {
       _ops--;
     }
   }
 
-  Future<bool> _saveAsBody(DocSession s, bool inChain) async {
+  Future<bool> _saveAsBody(DocSession s, bool inChain, [DirHandle? into]) async {
     Future<bool> run(Future<bool> Function() f) => inChain ? f() : _serial(f);
     final cur = _handles[s];
     final root = s.tree;
     final ext = _extOf(s);
     final name = cur != null ? cur.name : suggestedName(root.virtual ? (s.untitled ? '' : s.name) : splitDecoText(root.title).title, ext: ext);
-    final d = await _chooseDest(name, current: cur, forbid: _importedFrom[s], ext: ext);
+    final d = await _chooseDest(name, current: cur, forbid: _importedFrom[s], into: into, ext: ext);
     if (d == null) return false; // 취소: 내용·선택·「저장 안 됨」 그대로
     if (d.current) return run(() => _saveTo(_capture(s, cur)));
     return run(() => _saveAsTo(_capture(s, cur), d));
@@ -795,6 +919,20 @@ class FileFlow {
           await _destProblem(d.name);
           return false;
         case _Write.failed:
+          final err = w.err;
+          if (err != null && (d.fresh?.dir is CloudDir || d.h is CloudFile)) {
+            if (errName(err) == 'NotAllowedError') {
+              await _info('클라우드에 저장하지 못했습니다', '${_cloudWhy(err)} 편집 내용은 그대로 있습니다.');
+              return false;
+            }
+            final retry = errName(err) == networkError;
+            final c = await _failDialog('${_cloudWhy(err)} 편집 내용은 그대로 있습니다.', retry);
+            // 새 클라우드 맵은 같은 핸들(같은 생성 id)로 — 앞 요청이 서버에선 만들어졌어도 이어서 저장된다
+            final again = w.h is CloudFile && (w.h! as CloudFile).id == null ? _Dest(h: w.h) : d;
+            if (c == 'retry') return ok = await _saveAsTo(_capture(s, req.h), again);
+            if (c == 'saveas' && _isCurrent(s)) return ok = await _saveAsNow(s, true);
+            return false;
+          }
           final c = await _failDialog(_failFresh);
           // 다시 시도도 목적지 확인(존재·바이트)을 처음부터 다시 거친다
           if (c == 'retry') return ok = await _saveAsTo(_capture(s, req.h), d);
@@ -873,6 +1011,12 @@ class FileFlow {
   Future<bool> confirmLeave() async {
     final s = h.session();
     if (s == null || (!s.dirty && !h.hasDraft() && !(s.untitled && s.text.isNotEmpty))) return true;
+    final live = liveSaves?.call(s) ?? false;
+    if (live && !h.hasDraft()) {
+      // 실시간 맵: 확정한 편집은 이미 실시간 편집 — 기록에 써 두고 떠난다(연결되면 보낸다, 문서 백업도 남아 있다)
+      await liveFlush?.call();
+      return true;
+    }
     final c = await h.ask('저장하지 않은 변경이 있습니다', '「$fileName」의 변경을 저장할까요? 저장하지 않으면 변경이 사라집니다.', const [
       Btn('취소', 'cancel'),
       Btn('변경 버리기…', 'discard', kind: BtnKind.danger),
@@ -885,7 +1029,7 @@ class FileFlow {
       final ok = await save();
       // 저장 중 충돌에서 「파일 다시 열기」로 문서가 바뀌었으면 그 문서에 머문다(다음 파일로 넘어가지 않는다)
       if (!identical(h.session(), before)) return false;
-      return ok && !_s.dirty && !h.hasDraft();
+      return ok && (live || !_s.dirty) && !h.hasDraft(); // 실시간: 아직 못 보낸 편집은 기록에 남아 있다
     }
     if (c != 'discard') return false;
     // 버리기 전에 지금 상태(적용 전 입력 포함)를 백업하고, 백업이 실패한 상태면 문구로 알린다
@@ -928,6 +1072,7 @@ class FileFlow {
         return false;
       }
       if (perm != Perm.granted) {
+        if (r.handle is CloudFile) return await _cloudUnreachable([r.docId], r.name, const AccessError('NotAllowedError')) == CloudOpen.fallbackCopy;
         h.toast('「${r.name}」을(를) 읽을 권한이 없습니다. 다시 눌러 권한을 허용하세요.');
         return false;
       }
@@ -935,9 +1080,10 @@ class FileFlow {
         await fa.readBytes(r.handle);
       } catch (e) {
         if (isNotFound(e)) {
-          await _orphanBackup(r);
+          await _orphanBackup(r.docId, r.name);
           return !(missing = true);
         }
+        if (r.handle is CloudFile) return await _cloudUnreachable([r.docId], r.name, e) == CloudOpen.fallbackCopy;
         h.toast('「${r.name}」을(를) 읽지 못했습니다(${errName(e)}).');
         return false;
       }
@@ -946,16 +1092,93 @@ class FileFlow {
     return missing ? RecentOpen.missing : (ok ? RecentOpen.opened : RecentOpen.notOpened);
   }
 
+  /// 첫 화면 클라우드 목록의 맵을 연다(⌘O와 같은 확인·백업 경로, 피커 없이). 닿지 못하면 이 기기의 백업을 새 맵으로 열 수 있게
+  Future<CloudOpen> openCloud(CloudFile f) {
+    return _exclusiveOr(CloudOpen.failed, () async {
+      if (!await confirmLeave()) return CloudOpen.cancelled;
+      try {
+        await fa.readBytes(f);
+      } catch (e) {
+        List<String> ids;
+        try {
+          ids = await docIdsFor(store, fa, f);
+        } catch (_) {
+          ids = const [];
+        }
+        if (isNotFound(e)) {
+          // 최근 파일과 같게: 다시 닿을 수 없는 맵의 백업은 「복구할 수 있는 새 맵」으로
+          var moved = false;
+          for (final id in ids) {
+            moved = await _orphanBackup(id, f.name) || moved;
+          }
+          await _info('클라우드 맵을 찾을 수 없습니다', '「${f.name}」이(가) 클라우드에 없습니다. 다른 기기에서 지웠을 수 있습니다.${moved ? ' 이 기기의 편집 백업은 첫 화면 「복구할 수 있는 새 맵」에 있습니다.' : ''}');
+          return CloudOpen.failed;
+        }
+        return _cloudUnreachable(ids, f.name, e);
+      }
+      return await _openHandle(f) ? CloudOpen.opened : CloudOpen.failed;
+    });
+  }
+
+  /// 클라우드에 닿지 못함(연결·로그인·다른 계정): 이 기기에 남은 그 맵의 편집 백업이 있으면 새 맵으로 열자고 한다(클라우드 맵은 그대로).
+  /// 원격 바이트 없이 동작한다. 전환 잠금 안에서, confirmLeave 뒤에 부른다
+  Future<CloudOpen> _cloudUnreachable(List<String> docIds, String name, Object e) async {
+    final why = errName(e) == 'NotAllowedError' ? '로그인이 끝났거나 다른 클라우드 계정의 맵입니다.' : _cloudWhy(e);
+    for (final id in docIds) {
+      Backup? b;
+      try {
+        b = await store.getBackup(id);
+      } catch (_) {
+        continue;
+      }
+      if (b == null || b['untitled'] == true) continue;
+      final c = await h.ask('클라우드 맵을 열지 못했습니다', '「$name」: $why 이 기기에 이 맵의 편집 백업이 남아 있어 새 맵으로 열 수 있습니다. 클라우드 맵은 바뀌지 않습니다.', const [
+        Btn('취소', 'cancel'),
+        Btn('백업을 새 맵으로 열기', 'open', kind: BtnKind.primary, start: true),
+      ]);
+      if (c != 'open') return CloudOpen.cancelled;
+      final nb = <String, Object?>{...b, 'docId': randomUuid(), 'untitled': true, 'name': '${baseName(name)} 백업'};
+      try {
+        await store.putBackup(nb);
+        await store.deleteBackup(id);
+      } catch (_) {
+        await _info('백업을 옮기지 못했습니다', '「$name」의 백업은 그대로 있습니다. 다시 시도하세요.');
+        return CloudOpen.failed;
+      }
+      h.welcomeChanged();
+      await _leaveCurrent();
+      // restoreUntitled와 같은 세션 선택(.md 모드 백업은 원문 세션으로)
+      final DocSession s = nb['v'] == 2 || whmindMode ? WhSession.blank(docId: nb['docId'] as String) : newSession(null, nb['docId'] as String);
+      await h.load(s);
+      await _apply(s, nb);
+      refresh();
+      return CloudOpen.fallbackCopy;
+    }
+    await _info('클라우드 맵을 열지 못했습니다', '「$name」: $why');
+    return CloudOpen.failed;
+  }
+
+  /// 파일 메뉴 「시작 화면」: 저장 안 된 변경을 묻고(저장·버리기), 백업을 끝낸 뒤 true — 컨트롤러가 첫 화면으로 바꾼다
+  Future<bool> leaveToWelcome() => _exclusive(() async {
+    if (!await confirmLeave()) return false;
+    await _leaveCurrent();
+    _failed = false;
+    return true;
+  });
+
   /// 최근 파일이 사라짐: 그 문서의 백업은 파일로 다시 닿을 수 없으므로
   /// 첫 화면 「복구할 수 있는 새 맵」으로 옮긴다(「<이름> 백업」). 읽거나 옮기지 못하면 그대로 둔다(지우지 않는다)
-  Future<void> _orphanBackup(Recent r) async {
+  Future<bool> _orphanBackup(String docId, String name) async {
     try {
-      final b = await store.getBackup(r.docId);
-      if (b == null || b['untitled'] == true) return;
-      await store.putBackup({...b, 'docId': randomUuid(), 'untitled': true, 'name': '${baseName(r.name)} 백업'});
-      await store.deleteBackup(r.docId);
+      final b = await store.getBackup(docId);
+      if (b == null || b['untitled'] == true) return false;
+      await store.putBackup({...b, 'docId': randomUuid(), 'untitled': true, 'name': '${baseName(name)} 백업'});
+      await store.deleteBackup(docId);
       h.welcomeChanged();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 백업·연결 정보를 다루지 못할 때: 그래도 열지 묻는다(조용히 건너뛰지 않는다). 열면 이 편집의 백업은 새 키(첫 화면
@@ -1063,6 +1286,7 @@ class FileFlow {
       }
     }
     final curText = wh != null ? wh.text : d.text;
+    if (b != null && !(_editing(b)?.isNotEmpty ?? false) && await (liveResumes?.call(fh) ?? Future.value(false))) b = null;
     Backup? restore;
     if (b != null && ((wh != null ? b['content'] != m.encodeContent(wh.t.doc) : b['text'] != curText) || (_editing(b)?.isNotEmpty ?? false))) {
       final when = koWhen((b['savedAt'] as num).toInt());

@@ -9,6 +9,9 @@ import 'package:woohey_mindmap/file/assets.dart' show ImageInput;
 import 'package:woohey_mindmap/app/app.dart';
 import 'package:woohey_mindmap/app/controller.dart';
 import 'package:woohey_mindmap/app/host_platform.dart';
+import 'package:woohey_mindmap/cloud/cloud_account.dart';
+import 'package:woohey_mindmap/cloud/push.dart';
+import 'package:woohey_mindmap/file/cloud_access.dart';
 import 'package:woohey_mindmap/file/fake.dart';
 import 'package:woohey_mindmap/file/flow.dart';
 import 'package:woohey_mindmap/file/instance.dart';
@@ -82,7 +85,8 @@ class AppEnv {
 }
 
 /// macOS 키(⌘)로 앱을 띄운다. touch = 터치 도구줄·메뉴. 테스트 끝에 [close]
-Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInstance? inst, Size size = const Size(1400, 900), bool touch = false, bool? hint, bool whmind = false, bool apple = true}) async {
+/// cloud: 클라우드를 켠 빌드처럼(로컬 파일은 그대로 fa)
+Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInstance? inst, Size size = const Size(1400, 900), bool touch = false, bool? hint, bool whmind = false, bool apple = true, CloudAccount? cloud, CloudPush? push}) async {
   FileFlow.whmindDefault = whmind;
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
@@ -91,7 +95,8 @@ Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInsta
   final s = st ?? FakeStore();
   final i = inst ?? FakeInstance();
   final p = MemoryHostPlatform(hint: hint);
-  final c = AppController(files: FileServices(access: a, store: s, instance: i), platform: p, apple: apple, clipboard: MemClipboard(), browserPaste: false, touch: touch);
+  final files = FileServices(access: cloud == null ? a : RoutedAccess(a, CloudAccess(cloud)), store: s, instance: i, cloud: cloud, push: push);
+  final c = AppController(files: files, platform: p, apple: apple, clipboard: MemClipboard(), browserPaste: false, touch: touch);
   await t.pumpWidget(MindmapApp(controller: c));
   await t.pumpAndSettle();
   return AppEnv(c, a, s, i, p);

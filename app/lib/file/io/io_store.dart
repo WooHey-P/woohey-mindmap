@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../access.dart';
+import '../cloud_access.dart';
 import '../mobile/mobile_access.dart';
 import '../store.dart';
 import 'io_access.dart';
@@ -245,6 +246,7 @@ class IoStore extends Store {
   static FileHandle _h(Object? j) {
     final m = j is Map ? _map(j) : <String, Object?>{};
     try {
+      if (m.containsKey('cloud')) return CloudFile.fromJson(m) ?? UnknownFile(m);
       if (m['id'] is String) return MobileFile.fromJson(m);
       if (m['path'] is String) return IoFile.fromJson(m);
     } catch (_) {} // 필드 형식이 다름(name 없음 등)
@@ -254,6 +256,7 @@ class IoStore extends Store {
   static Map<String, Object?> _enc(FileHandle h) => switch (h) {
     MobileFile() => h.toJson(),
     IoFile() => h.toJson(),
+    CloudFile() => h.toJson(),
     UnknownFile() => h.raw,
     _ => throw ArgumentError.value(h, 'handle'),
   };

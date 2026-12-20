@@ -22,7 +22,13 @@ import '../input/router.dart';
 import '../file/access.dart';
 import 'package:mindmap_core/model.dart' show resourceName;
 
+import '../cloud/cloud_account.dart';
+import '../cloud/cloud_api.dart';
+import '../cloud/push.dart';
+import '../file/cloud_access.dart';
 import '../doc/wh_session.dart';
+import '../cloud/live.dart';
+import '../cloud/live_socket.dart';
 import '../file/assets.dart';
 import '../map/deco.dart';
 import '../map/map_images.dart';
@@ -85,6 +91,19 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     outlineTree = OutlineTree(_OutlineHost(this), toast: toast, onInput: () => flow.backup());
     note = NotePanel(_NoteHost(this));
     flow = FileFlow(this, files.access, files.store);
+    if (files.cloud != null) flow.cloudSignIn = signInCloud;
+    flow.liveSaves = (d) => identical(d, _liveOf) && cloudLive != null;
+    flow.liveFlush = () async => cloudLive?.flush();
+    flow.liveResumes = (fh) async {
+      final cl = cloud;
+      if (!liveEnabled || cl == null || !cl.signedIn || fh is! CloudFile || fh.id == null || fh.owner != cl.userId) return false;
+      try {
+        final r = await BackupLiveStore(files.store, fh.id!).read();
+        return ((r?['outbox'] as List?)?.isNotEmpty ?? false) || ((r?['pending'] as List?)?.isNotEmpty ?? false);
+      } catch (_) {
+        return false; // 기록을 못 읽으면 1단계 물음 그대로
+      }
+    };
     view.images = MapImages(
       onChange: () {
         if (s != null) view.render(edit.pending);
@@ -268,6 +287,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     files.instance.onLost(_leave);
     _screen(Screen.welcome);
     renderWelcome(focusNew: true);
+    _loadCloud(); // 다른 탭에서 넘겨받았으면 그 사이 로그인·로그아웃이 바뀌었을 수 있다
     files.access.listenIncoming(incoming, onError: toast); // 잠금을 얻은 뒤에만 받는다(두 번째 창은 첫 창이 닫힐 때까지 기다렸다 연다)
   }
 
@@ -300,6 +320,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   String? _handOverBlock() {
     if (modalOpen()) return '그 탭에 열린 창(대화상자·메뉴)이 있습니다.';
     if (flow.working || flow.saving) return '그 탭에서 파일 작업 중입니다.';
+    if (files.cloud?.busy ?? false) return '그 탭에서 클라우드 작업 중입니다.';
     if (busy() || edit.composing) return '그 탭에서 글자를 입력하는 중입니다.';
     if (_decoDirty) return '그 탭에 적용하지 않은 꾸밈 입력이 있습니다.';
     final td = outlineTree.draft;
@@ -313,6 +334,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (why != null) return why;
     lock(true);
     try {
+      await cloudLive?.flush(); // 실시간 기록을 쓰고 연결을 닫는다 — 받는 탭이 같은 기록으로 이어 간다
+      if (cloudLive != null) _stopLive();
       if (await flow.quiesce()) return null; // 잠금을 잃으면 _leave, 아니면 _resumeHandOver
     } catch (_) {
       flow.resume();
@@ -324,6 +347,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void _resumeHandOver() {
     flow.resume();
     lock(false);
+    final cur = s;
+    if (cloudLive == null && cur != null && screen == Screen.editor) _startLive(cur);
   }
 
   /// 다른 탭이 잠금을 가져감: 경고 없이 새로 고침(새로 고친 탭은 기다리는 화면)
@@ -333,7 +358,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   // ---------- OS에서 연 파일 ----------
-  final _inbox = <FileHandle>[]; // OS 열기 요청 차례(이벤트마다 첫 파일 하나)
+  final _inbox = <Future<void> Function()>[]; // OS 열기·알림 탭 요청 차례(이벤트마다 첫 파일 하나)
   Timer? _inboxTimer;
   bool _inboxOpening = false;
 
@@ -341,7 +366,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void incoming(List<FileHandle> fs) {
     if (fs.isEmpty || _disposed) return;
     if (fs.length > 1) toast('파일 ${fs.length}개 중 첫 파일 「${fs.first.name}」만 엽니다. 나머지는 하나씩 여세요.');
-    _inbox.add(fs.first);
+    final fh = fs.first;
+    _inbox.add(() => flow.openFromOS(fh));
     _drainInbox();
   }
 
@@ -356,9 +382,9 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       });
       return;
     }
-    final fh = _inbox.removeAt(0);
+    final open = _inbox.removeAt(0);
     _inboxOpening = true;
-    flow.openFromOS(fh).whenComplete(() {
+    open().whenComplete(() {
       _inboxOpening = false;
       _drainInbox();
     });
@@ -390,10 +416,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
 
   @override
   void dispose() {
+    _stopLive(); // 소켓·재시도 타이머를 남기지 않는다(모아 둔 기록은 CloudLive.dispose가 쓴다)
     _disposed = true;
     keymap.removeListener(_keysChanged);
     view.images?.dispose();
     _exit?.dispose();
+    _cloudLife?.dispose();
     _toastTimer?.cancel();
     _keyTipTimer?.cancel();
     _inboxTimer?.cancel();
@@ -436,6 +464,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   /// 세션을 편집 화면에 올린다(파일 열기·새 맵·복구). 이전 세션의 입력란·드로어는 닫는다(떠나기 확인은 flow가 먼저)
   @override
   Future<void> load(DocSession next) async {
+    _stopLive();
     _unsub?.call();
     if (edit.editing) edit.cancel(false);
     if (note.open) note.discard();
@@ -472,7 +501,122 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     }
     sync(true);
     focusMap();
+    _startLive(next);
     _notify();
+  }
+
+  // ---------- 실시간(3단계) ----------
+  /// 지금 클라우드 맵의 실시간 연결(LIVE 빌드·.whmind·이 계정 맵일 때만)
+  CloudLive? cloudLive;
+  DocSession? _liveOf;
+  String? _liveSel;
+
+  static const _peerColors = [Color(0xFF2F80ED), Color(0xFFEB5757), Color(0xFF27AE60), Color(0xFFF2994A), Color(0xFF9B51E0), Color(0xFF00A3A3)];
+
+  /// 다른 기기 선택 → 맵 테두리(연결마다 색, 같은 종류 기기가 둘이면 「웹 2」)
+  void _showPeers() {
+    if (!_viewReady) return;
+    final peers = cloudLive?.peers ?? const <LivePeer>[];
+    final seen = <String, int>{};
+    view.setPeers([
+      for (final (i, p) in peers.indexed)
+        for (final id in p.ids) (id, (seen[p.device] = (seen[p.device] ?? 0) + (id == p.ids.first ? 1 : 0)) > 1 ? '${p.device} ${seen[p.device]}' : p.device, _peerColors[i % _peerColors.length]),
+    ]);
+  }
+
+  /// 다른 이름 저장·클라우드에 저장으로 파일이 바뀐 뒤: 새 파일 기준으로 실시간을 다시 정한다(로컬 파일이 되면 끄고, 내 클라우드 맵이 되면 켠다)
+  void _relive() {
+    final cur = s;
+    if (cur != null && screen == Screen.editor) _startLive(cur);
+  }
+
+  void _stopLive() {
+    if (_liveOf case final WhSession w) w.t.selective = false;
+    cloudLive?.removeListener(_showPeers);
+    if (_viewReady) view.setPeers(const []);
+    cloudLive?.removeListener(_notify);
+    cloudLive?.dispose();
+    cloudLive = null;
+    _liveOf = null;
+    _liveSel = null;
+  }
+
+  void _startLive(DocSession next) {
+    _stopLive();
+    final cl = cloud, fh = flow.handle;
+    if (!liveEnabled || cl == null || !cl.signedIn || next is! WhSession || fh is! CloudFile || fh.id == null || fh.owner != cl.userId) return;
+    final id = fh.id!;
+    String bare(String name) => name.substring('resources/'.length);
+    next.t.selective = true;
+    final live = CloudLive(
+      t: next.t,
+      connect: () async {
+        final Uri uri;
+        try {
+          uri = await cl.api.liveUri(id, liveDevice);
+        } on AccessError catch (e) {
+          // 다시 시도해도 소용없는 거절은 서버 bye처럼(끊긴 동안 로그인이 끝났거나 맵이 지워짐) — 상태 칩이 로그인 입구가 된다
+          throw switch (e.name) {
+            'NotAllowedError' => const LiveEnded('signed-out'),
+            'NotFoundError' => const LiveEnded('deleted'),
+            _ => e,
+          };
+        }
+        return (identical(liveOpen, liveOpenDefault) ? WsLiveSocket.open : liveOpen)(uri);
+      },
+      store: BackupLiveStore(files.store, id),
+      resource: (n) => next.resources[n],
+      upload: (n, b) => cl.api.putRes(id, bare(n), b),
+      fetch: (n) async {
+        next.resources[n] = await cl.api.getRes(id, bare(n));
+        if (identical(s, next)) sync(false, true);
+      },
+      notice: toast,
+      onBye: _liveBye,
+    );
+    cloudLive = live;
+    _liveOf = next;
+    live.addListener(_notify);
+    live.addListener(_showPeers);
+    var was = live.state;
+    live.addListener(() {
+      if (live.state == LiveState.synced && was != LiveState.synced) flow.backup(next); // 다 보냈으면 문서 백업을 지운다(보낼 편집이 있는 동안만 1단계 복구용으로 남김)
+      was = live.state;
+    });
+    live.start().catchError((Object _) {
+      if (!identical(cloudLive, live)) return;
+      toast('이 기기에 실시간 기록을 읽지 못해 실시간 연결을 끕니다. 저장은 클라우드 파일 저장으로 합니다.');
+      _stopLive();
+      _notify();
+    });
+  }
+
+  /// 서버가 연결을 끝냄. 맵이 지워졌을 때만 실시간을 끈다(보내지 못한 편집은 문서 백업 → 1단계 복구).
+  /// 그 밖에는 실시간 맵 그대로 닫힌 상태 — 편집은 기록에 모으고, 상태 칩으로 다시 로그인·연결한다(HTTP 저장으로 내려가지 않는다)
+  void _liveBye(String reason) {
+    switch (reason) {
+      case 'deleted':
+        toast('다른 기기에서 이 맵을 지웠습니다. 화면의 내용은 그대로 남아 있습니다.');
+        final fh = flow.handle;
+        if (fh is CloudFile && fh.id != null) unawaited(BackupLiveStore(files.store, fh.id!).delete().catchError((_) {}));
+        _stopLive();
+      case 'signed-out':
+        toast('로그인이 끝났습니다. 편집은 이 기기에 모아 두고, 상태 칩을 눌러 다시 로그인하면 보냅니다.');
+        unawaited(cloud?.unauthorized());
+      default:
+        toast('실시간 연결이 끝났습니다. 편집은 이 기기에 모아 둡니다. 상태 칩을 눌러 다시 연결하세요.');
+    }
+    _notify();
+  }
+
+  /// 상태 칩: 끊겼으면 바로 다시 연결, 연결이 끝났으면(로그인 끝남 등) 로그인부터 한 뒤 기록에서 이어 간다
+  Future<void> resumeLive() async {
+    final live = cloudLive;
+    if (live == null) return;
+    if (live.state != LiveState.closed && (cloud?.signedIn ?? false)) return live.reconnect();
+    if (!await signInCloud()) return;
+    await live.flush();
+    _relive();
   }
 
   @override
@@ -846,6 +990,236 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
 
   @override
   bool modalOpen() => _modals > 0 || menuOpen || touchMenuOpen;
+
+  // ---------- 클라우드 ----------
+  CloudAccount? get cloud => files.cloud;
+
+  Future<void> _loadCloud() async {
+    final c = cloud;
+    if (c == null) return;
+    await c.load();
+    if (!_cloudLoaded.isCompleted) _cloudLoaded.complete();
+    // 재개: 못 보낸 로그아웃(revoke)·목록 다시, 알림 권한·시간대·끄기 대기 다시
+    _cloudLife ??= AppLifecycleListener(
+      onResume: () async {
+        cloudLive?.reconnect();
+        await c.refresh();
+        push?.sync();
+      },
+      onHide: () => cloudLive?.flush(), // 뒤로 가면 실시간 기록을 바로 쓴다
+    );
+    _startPush();
+    await c.refresh();
+  }
+
+  /// 계정을 이 기기 기록에서 읽음(알림 탭 처리는 이 뒤에)
+  final _cloudLoaded = Completer<void>();
+
+  // ---------- 마감일 알림 ----------
+  CloudPush? get push => files.push;
+  AppLifecycleListener? _cloudLife;
+
+  void _startPush() {
+    final p = push;
+    if (p == null || p.onOpen != null) return;
+    p.onForeground = (m) => toast(m.title ?? m.body ?? '마감 알림');
+    p.onOpen = openFromPush;
+    p.start();
+  }
+
+  /// 알림을 누름: OS 파일 열기와 같은 차례로(대화상자·입력·파일 작업이 끝난 뒤, 계정을 읽은 뒤)
+  void openFromPush(PushMessage m) {
+    if (_disposed) return;
+    _inbox.add(() => _openPush(m.data));
+    _drainInbox();
+  }
+
+  Future<void> _openPush(Map<String, String> d) async {
+    final c = cloud;
+    if (c == null) return;
+    await _cloudLoaded.future;
+    final uid = d['userId'];
+    if (!c.signedIn && !await signInCloud()) return;
+    if (uid != null && c.userId != uid) return toast('다른 클라우드 계정의 알림입니다. 그 계정으로 로그인하면 열 수 있습니다.');
+    final mapId = d['mapId'];
+    if (mapId == null) {
+      // 묶음 알림: 맵이 여러 개일 수 있어 첫 화면 목록으로(편집 중이면 그대로)
+      if (screen == Screen.welcome) return c.refresh();
+      return toast('마감 항목이 여러 개입니다. 첫 화면 클라우드 목록에서 맵을 열고 일정(⇧⌘G)에서 봅니다.');
+    }
+    final nodeId = d['nodeId'];
+    final cur = flow.handle;
+    if (screen == Screen.editor && cur is CloudFile && cur.id == mapId) return _selectPushNode(nodeId);
+    final name = c.maps?.where((m) => m.id == mapId).firstOrNull?.name ?? '클라우드 맵';
+    switch (await flow.openCloud(CloudFile(mapId, name, c.userId!))) {
+      case CloudOpen.opened:
+        _selectPushNode(nodeId);
+      case CloudOpen.failed:
+        c.refresh();
+      case CloudOpen.fallbackCopy || CloudOpen.cancelled:
+        break; // 백업 사본은 클라우드 맵이 아니라 노드를 고르지 않는다
+    }
+  }
+
+  void _selectPushNode(String? id) {
+    final s = this.s;
+    if (s == null || id == null) return;
+    if (s.nodeOf(id) == null) return toast('알림의 항목이 이 맵에 없어 맵만 열었습니다. 지웠거나 다른 기기에서 바꿨을 수 있습니다.');
+    if (s.nodeOf(id)?.checked == true) return toast('알림의 항목은 이미 완료해 맵만 열었습니다.');
+    ganttSelect(id);
+  }
+
+  /// 첫 화면 클라우드 구역(클라우드를 켠 빌드만)
+  WelcomeCloud? get welcomeCloud {
+    final c = cloud;
+    if (c == null) return null;
+    return WelcomeCloud(account: c, signIn: signInCloud, open: openCloudMap, delete: deleteCloudMap, signOut: signOutCloud, deleteAccount: deleteCloudAccount, retry: c.refresh, push: push);
+  }
+
+  /// 로그인 대화상자: 이메일 → 6자리 코드. 로그인하면 true(취소·실패면 false, 화면은 그대로)
+  Future<bool> signInCloud() async {
+    final c = cloud;
+    if (c == null) return false;
+    if (c.signedIn) return true;
+    var email = c.email ?? '';
+    String? note;
+    for (;;) {
+      final input = await askText('클라우드 로그인', note ?? '이메일로 6자리 코드를 보냅니다. 로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칠 수 있습니다.', email, '코드 보내기');
+      if (input == null) return false;
+      email = input.trim();
+      toast('코드를 보내는 중… · $email'); // 대화상자는 닫혔고 응답(최대 30초)을 기다린다
+      try {
+        await c.requestCode(email);
+      } on AccessError catch (e) {
+        note = switch (e.name) {
+          badInputError => '이메일 주소를 확인하세요.',
+          rateError => '요청이 너무 잦습니다. 1분 뒤에 다시 시도하세요.',
+          _ => '클라우드에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
+        };
+        continue;
+      }
+      note = null;
+      String? codeNote;
+      for (;;) {
+        final code = await askText('코드 입력', codeNote ?? '「$email」(으)로 보낸 6자리 코드를 입력하세요. 10분 동안 쓸 수 있습니다. 메일이 없으면 스팸함을 확인하세요.', '', '로그인');
+        if (code == null) return false;
+        toast('로그인하는 중…');
+        try {
+          await c.signIn(email, code.replaceAll(RegExp(r'\s'), ''));
+          toast('클라우드에 로그인했습니다 · $email');
+          if (screen == Screen.welcome) renderWelcome();
+          return true;
+        } on AccessError catch (e) {
+          if (e.name == expiredError) {
+            note = '코드가 만료됐거나 시도 횟수를 넘었습니다. 코드를 다시 받으세요.';
+            break;
+          }
+          codeNote = switch (e.name) {
+            wrongCodeError => '코드가 맞지 않습니다. 다시 입력하세요.',
+            badInputError => '6자리 숫자를 입력하세요.',
+            rateError => '시도가 너무 잦습니다. 잠시 뒤에 다시 시도하세요.',
+            _ => '클라우드에 연결하지 못했습니다. 다시 시도하세요.',
+          };
+        }
+      }
+    }
+  }
+
+  /// 파일 메뉴 「클라우드에 저장…」: 로그인하지 않았으면 로그인부터(편집은 그대로), 이어서 이름을 묻고 클라우드 새 맵으로
+  Future<void> saveToCloud() async {
+    final c = cloud;
+    if (c == null || s == null) return;
+    if (!await signInCloud()) return;
+    if (cloudLive case final live? when !await live.imagesReady()) {
+      toast('다른 기기에서 넣은 그림을 아직 받지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.');
+      return;
+    }
+    if (!await flow.saveAsCloud()) return;
+    c.refresh();
+    _relive();
+  }
+
+  /// 파일 메뉴 「시작 화면」: 저장 안 된 변경을 확인한 뒤 첫 화면으로(클라우드 목록·계정 관리)
+  Future<void> goWelcome() async {
+    if (screen != Screen.editor) return;
+    if (!await flow.leaveToWelcome()) return;
+    _stopLive();
+    _unsub?.call();
+    _unsub = null;
+    if (edit.editing) edit.cancel(false);
+    if (note.open) note.discard();
+    s = null;
+    _screen(Screen.welcome);
+    renderWelcome(focusNew: true);
+    cloud?.refresh();
+  }
+
+  Future<void> openCloudMap(CloudMap m) async {
+    final uid = cloud?.userId;
+    if (uid == null) return;
+    if (await flow.openCloud(CloudFile(m.id, m.name, uid)) == CloudOpen.failed) cloud?.refresh(); // 지워진 맵 행을 목록에서 빼게
+  }
+
+  /// 파일 메뉴의 최근 파일: 첫 화면과 달리 없는 행을 그려 줄 곳이 없어 안내로
+  Future<void> openMenuRecent(Recent r) async {
+    if (await flow.openRecent(r) != RecentOpen.missing) return;
+    final where = r.handle is CloudFile ? '클라우드에 없습니다' : '찾을 수 없습니다';
+    toast('「${r.name}」이(가) $where. 이 기기의 편집 백업은 첫 화면 「복구할 수 있는 새 맵」에 있습니다.');
+  }
+
+  /// 클라우드 계정 작업 실패 안내 — 401이면 계정이 이미 로그아웃 상태로 바뀌어 있다
+  static String _cloudFail(AccessError e, String what) => switch (e.name) {
+    'NotAllowedError' => '$what 못했습니다. 로그인이 끝났습니다. 첫 화면에서 다시 로그인하세요.',
+    'NotFoundError' => '이미 지워졌습니다.',
+    _ => '$what 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
+  };
+
+  Future<void> deleteCloudMap(CloudMap m) async {
+    final c = cloud;
+    if (c == null) return;
+    final ok = await ask('클라우드 맵을 지울까요?', '「${m.name}」이(가) 클라우드에서 지워져 다른 기기에서도 사라지고 되돌릴 수 없습니다. 이 기기의 파일과 백업은 남습니다.', const [
+      Btn('취소', 'cancel', start: true),
+      Btn('지우기', 'ok', kind: BtnKind.danger),
+    ]);
+    if (ok != 'ok') return;
+    try {
+      await c.deleteMap(m.id);
+      toast('「${m.name}」을(를) 클라우드에서 지웠습니다.');
+    } on AccessError catch (e) {
+      toast(_cloudFail(e, '지우지'));
+      c.refresh();
+    }
+  }
+
+  Future<void> signOutCloud() async {
+    final c = cloud;
+    if (c == null) return;
+    final alerting = push != null && c.pushOn;
+    final reached = await c.signOut();
+    toast('클라우드에서 로그아웃했습니다. 이 기기의 파일과 백업은 그대로입니다.${!reached && alerting ? ' 서버에 연결하지 못해 마감일 알림은 서버에 닿을 때 멈춥니다.' : ''}');
+  }
+
+  Future<void> deleteCloudAccount() async {
+    final c = cloud;
+    if (c == null || !c.signedIn) return;
+    final n = c.maps?.length;
+    final first = await ask('클라우드 계정을 삭제할까요?', '계정과 클라우드 맵${n == null ? '' : ' $n개'}가 모두 지워지고 되돌릴 수 없습니다. 이 기기의 파일과 백업은 남습니다.', const [
+      Btn('취소', 'cancel', start: true),
+      Btn('계정 삭제…', 'next', kind: BtnKind.danger),
+    ]);
+    if (first != 'next') return;
+    final second = await ask('정말 삭제할까요?', '「${c.email ?? ''}」 계정과 클라우드 맵이 지금 지워집니다.', const [
+      Btn('취소', 'cancel', start: true),
+      Btn('삭제', 'ok', kind: BtnKind.danger),
+    ]);
+    if (second != 'ok') return;
+    try {
+      await c.deleteAccount();
+      toast('클라우드 계정을 삭제했습니다.');
+    } on AccessError catch (e) {
+      toast(_cloudFail(e, '계정을 삭제하지'));
+    }
+  }
 
   @override
   void touchMenu() {
@@ -2280,7 +2654,19 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   @override
   void save() => flow.save();
   @override
-  void saveAs() => flow.saveAs();
+  void saveAs() => _copyOut(() => flow.saveAs().then((ok) => ok ? _relive() : null));
+
+  /// 실시간 맵의 사본(다른 이름 저장·클라우드에 저장·.md 내보내기): 다른 기기의 그림을 다 받은 뒤에만 — 그림 없는 사본을 성공으로 만들지 않는다
+  Future<void> _copyOut(Future<void> Function() then) async {
+    final live = cloudLive;
+    if (live != null && !await live.imagesReady()) {
+      toast('다른 기기에서 넣은 그림을 아직 받지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.');
+      return;
+    }
+    await then();
+  }
+
+  Future<void> exportMarkdown() => _copyOut(() async => flow.exportMarkdown());
   @override
   void openFile() => flow.open();
   @override
@@ -2297,6 +2683,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void sync(bool scroll, [bool reproject = false]) {
     _poke();
     final s = this.s;
+    final cl = cloudLive;
+    if (cl != null && s != null && s.selection != _liveSel) cl.selected([_liveSel = s.selection]); // 다른 기기 화면에 테두리
     if (_mapSel && s != null && (s.selection != _mapSelFrom || edit.editing)) _leaveMapSel(); // 다른 경로로 토픽을 고르면 맵 선택 끝
     if (s == null || !_viewReady) return;
     if (reproject) view.render(edit.pending);

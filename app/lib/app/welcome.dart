@@ -6,7 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:mindmap_core/mindmap_core.dart' show UNTITLED;
 
+import '../cloud/cloud_account.dart';
+import '../cloud/cloud_api.dart' show CloudMap;
+import '../cloud/push.dart' show CloudPush, PushState;
 import '../doc/wh_session.dart' show splitDecoText;
+import '../file/cloud_access.dart' show CloudFile;
 import '../file/flow.dart' show FileFlow, RecentOpen, koWhen;
 import '../file/store.dart';
 import '../map/deco.dart' show DecoColor;
@@ -30,15 +34,31 @@ String firstLine(String t) {
   return s.length > 60 ? s.substring(0, 60) : s;
 }
 
+/// 첫 화면 클라우드 구역(클라우드를 켠 빌드만): 계정 상태와 동작
+class WelcomeCloud {
+  final CloudAccount account;
+  final VoidCallback signIn;
+  final void Function(CloudMap m) open;
+  final void Function(CloudMap m) delete;
+  final VoidCallback signOut;
+  final VoidCallback deleteAccount;
+  final VoidCallback retry;
+
+  /// 마감일 알림(PUSH 빌드만)
+  final CloudPush? push;
+  const WelcomeCloud({required this.account, required this.signIn, required this.open, required this.delete, required this.signOut, required this.deleteAccount, required this.retry, this.push});
+}
+
 class WelcomeScreen extends StatefulWidget {
   final FileFlow flow;
   final Store store;
   final WelcomeRequest request;
   final String storeError;
+  final WelcomeCloud? cloud;
 
   /// 다시 그리기 요청
   final void Function({bool focusNew, String? missing}) rerender;
-  const WelcomeScreen({super.key, required this.flow, required this.store, required this.request, required this.storeError, required this.rerender});
+  const WelcomeScreen({super.key, required this.flow, required this.store, required this.request, required this.storeError, required this.rerender, this.cloud});
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
@@ -173,10 +193,20 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           ),
         ]);
 
+    // 클라우드 구역은 서버 목록이라 이 기기 저장소를 못 읽어도(_error) 보인다
+    final cloudBlock = switch (widget.cloud) {
+      final cl? => ListenableBuilder(
+          key: const ValueKey('welcome-cloud'),
+          listenable: Listenable.merge([cl.account, ?cl.push]),
+          builder: (context, _) => _cloudGroup(c, cl, barH, group),
+        ),
+      null => null,
+    };
     final lists = <Widget>[
-      if (_error)
-        Padding(padding: const EdgeInsets.all(16), child: Semantics(liveRegion: true, child: Text(widget.storeError, style: TextStyle(fontSize: 13, color: c.danger))))
-      else ...[
+      if (_error) ...[
+        Padding(padding: const EdgeInsets.all(16), child: Semantics(liveRegion: true, child: Text(widget.storeError, style: TextStyle(fontSize: 13, color: c.danger)))),
+        ?cloudBlock,
+      ] else ...[
         if (_untitled.isNotEmpty)
           group(barH('복구할 수 있는 새 맵', count: _untitled.length, dot: c.warn), [
             for (final b in _untitled)
@@ -217,6 +247,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               ),
             ),
           ),
+        ?cloudBlock,
         if (_recents.isNotEmpty)
           Focus(
             canRequestFocus: false,
@@ -229,16 +260,20 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 for (final r in _recents)
                   if (r.docId == missing)
                     _row(c, [
-                      Expanded(child: Text('${r.name} — 파일을 찾을 수 없습니다', style: TextStyle(color: c.muted))),
+                      Expanded(child: Text('${r.name} — ${r.handle is CloudFile ? '클라우드에 없습니다' : '파일을 찾을 수 없습니다'}', style: TextStyle(color: c.muted))),
+                      // 클라우드 맵은 로컬 피커로 다시 찾을 수 없다 — 목록에서 지우기만
+                      if (r.handle is! CloudFile) ...[
+                        AppButton(
+                          focusNode: _missingFocus,
+                          onPressed: () async {
+                            if (await flow.open()) await widget.store.removeRecent(r.docId).catchError((Object _) {});
+                          },
+                          child: const Text('다시 찾기…'),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
                       AppButton(
-                        focusNode: _missingFocus,
-                        onPressed: () async {
-                          if (await flow.open()) await widget.store.removeRecent(r.docId).catchError((Object _) {});
-                        },
-                        child: const Text('다시 찾기…'),
-                      ),
-                      const SizedBox(width: 10),
-                      AppButton(
+                        focusNode: r.handle is CloudFile ? _missingFocus : null,
                         style: BtnStyle.ghost,
                         onPressed: () async {
                           await widget.store.removeRecent(r.docId).catchError((Object _) {});
@@ -252,6 +287,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       key: ValueKey('recent-${r.docId}'),
                       focusNode: _focusOf(r.docId),
                       name: r.name,
+                      cloud: r.handle is CloudFile,
                       when: koWhen(r.openedAt),
                       onPressed: () async {
                         if (await flow.openRecent(r) != RecentOpen.missing) return;
@@ -403,6 +439,96 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     );
   }
 
+  FocusNode _cloudFocus(String id) => _rowFocus.putIfAbsent('cloud-$id', () => FocusNode(debugLabel: 'cloud-$id'));
+
+  /// 클라우드 구역: 로그아웃이면 로그인 버튼, 로그인이면 맵 목록(열기·삭제)·사용량·로그아웃·계정 삭제
+  Widget _cloudGroup(AppColors c, WelcomeCloud cl, Widget Function(String t, {int? count, Color? dot}) barH, Widget Function(Widget head, List<Widget> rows, {Key? key}) group) {
+    final a = cl.account;
+    final note = TextStyle(fontSize: 13, color: c.muted, height: 1.5);
+    if (!a.signedIn) {
+      return group(barH('클라우드'), [
+        _row(c, [
+          Expanded(child: Text('로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칩니다.', style: note)),
+          const SizedBox(width: 10),
+          AppButton(key: const ValueKey('cloud-signin'), style: BtnStyle.primary, onPressed: a.busy ? null : cl.signIn, child: const Text('클라우드 로그인…')),
+        ]),
+        if (a.revoke.isNotEmpty)
+          _row(c, [
+            Expanded(child: Semantics(liveRegion: true, child: Text('지난 로그아웃을 아직 서버에 보내지 못했습니다. 그 로그인의 마감일 알림은 서버에 닿을 때 멈춥니다.', key: const ValueKey('cloud-revoke'), style: TextStyle(fontSize: 13, color: c.danger)))),
+            const SizedBox(width: 10),
+            AppButton(key: const ValueKey('cloud-revoke-retry'), onPressed: a.busy ? null : cl.retry, child: const Text('다시 보내기')),
+          ]),
+      ]);
+    }
+    final maps = a.maps;
+    final push = cl.push;
+    final alerting = push != null && a.pushOn;
+    return group(barH('클라우드 · ${a.email ?? ''}', count: maps?.length), [
+      ?_pushRow(c, push, note),
+      if (a.listFailed)
+        _row(c, [
+          Expanded(child: Semantics(liveRegion: true, child: Text(maps == null ? '클라우드 목록을 불러오지 못했습니다.' : '클라우드에 연결하지 못했습니다. 마지막으로 받은 목록입니다.', style: TextStyle(fontSize: 13, color: c.danger)))),
+          AppButton(key: const ValueKey('cloud-retry'), onPressed: a.busy ? null : cl.retry, child: const Text('다시 시도')),
+        ]),
+      if (maps != null && maps.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          child: Text('아직 클라우드 맵이 없습니다. 맵을 연 뒤 파일 메뉴 「클라우드에 저장…」으로 올립니다.', style: note),
+        ),
+      for (final mp in maps ?? const <CloudMap>[])
+        Row(children: [
+          Expanded(
+            child: _RecentRow(
+              key: ValueKey('cloud-${mp.id}'),
+              focusNode: _cloudFocus(mp.id),
+              name: mp.name,
+              cloud: true,
+              when: alerting && mp.idx == 'failed' ? '마감일을 읽지 못함 · ${koWhen(mp.updatedAt.millisecondsSinceEpoch)}' : koWhen(mp.updatedAt.millisecondsSinceEpoch),
+              onPressed: () => cl.open(mp),
+            ),
+          ),
+          const SizedBox(width: 6),
+          AppButton(key: ValueKey('cloud-delete-${mp.id}'), style: BtnStyle.ghost, onPressed: a.busy ? null : () => cl.delete(mp), child: const Text('삭제…')),
+        ]),
+      _row(c, [
+        Expanded(child: Text('${maps?.length ?? '-'} / ${a.limit}개 사용', style: TextStyle(fontSize: 12, color: c.faint))),
+        AppButton(key: const ValueKey('cloud-signout'), style: BtnStyle.ghost, onPressed: a.busy ? null : cl.signOut, child: const Text('로그아웃')),
+        const SizedBox(width: 6),
+        AppButton(key: const ValueKey('cloud-delete-account'), style: BtnStyle.ghost, onPressed: a.busy ? null : cl.deleteAccount, child: const Text('계정 삭제…')),
+      ]),
+    ]);
+  }
+
+  /// 마감일 알림 줄: 상태 글 + 버튼(켜기·끄기·다시 확인·다시 시도)
+  Widget? _pushRow(AppColors c, CloudPush? p, TextStyle note) {
+    if (p == null) return null;
+    final busy = p.working;
+    final on = AppButton(key: const ValueKey('push-on'), style: BtnStyle.primary, onPressed: busy ? null : p.turnOn, child: const Text('알림 받기'));
+    final off = AppButton(key: const ValueKey('push-off'), style: BtnStyle.ghost, onPressed: busy ? null : p.turnOff, child: const Text('알림 끄기'));
+    final (String text, List<Widget> buttons, bool bad) = switch (p.state) {
+      PushState.idle => ('마감일 알림 상태를 확인하는 중…', const <Widget>[], false),
+      PushState.unsupported => ('이 기기는 마감일 알림을 받을 수 없습니다. iPhone·Android 앱에서 켤 수 있습니다.', const <Widget>[], false),
+      PushState.off => ('마감일 알림: 클라우드 맵 항목의 마감 하루 전과 당일, 이 기기 시간대 오전 9시에(늦어도 오후 3시까지) 알립니다. 완료한 항목, 이 기기 파일, .md 맵은 알리지 않습니다. 켜면 항목 제목이 Google·Apple 알림 서버를 거쳐 전달됩니다.', [on], false),
+      PushState.asking => ('알림 권한을 묻는 중…', const <Widget>[], false),
+      PushState.waitingToken => ('이 기기의 알림 토큰을 받는 중…', const <Widget>[], false),
+      PushState.registering => ('서버에 알림 기기를 등록하는 중…', const <Widget>[], false),
+      PushState.turningOff => ('알림을 끄는 중…', const <Widget>[], false),
+      PushState.on => ('마감일 알림 켜짐 · 마감 하루 전·당일 오전 9시(늦어도 오후 3시까지). 끄기·로그아웃·계정 삭제가 서버에 닿은 뒤로는 새 알림이 오지 않지만, 이미 받은 알림은 지워지지 않습니다. 드물게 같은 알림이 두 번 올 수 있습니다.', [off], false),
+      PushState.offline => ('마감일 알림 켜짐 · 연결되면 서버 등록을 확인합니다.', [off], false),
+      PushState.denied => ('알림이 허용되지 않았습니다. 기기 설정에서 이 앱의 알림을 허용한 뒤 「다시 확인」을 누르세요.', [AppButton(key: const ValueKey('push-recheck'), onPressed: busy ? null : p.sync, child: const Text('다시 확인')), const SizedBox(width: 6), off], true),
+      PushState.failed => (
+          p.why ?? '마감일 알림을 처리하지 못했습니다.',
+          [AppButton(key: const ValueKey('push-retry'), onPressed: busy ? null : p.retry, child: const Text('다시 시도')), if (!p.failedOff) ...[const SizedBox(width: 6), off]],
+          true,
+        ),
+    };
+    return _row(c, [
+      Expanded(child: Semantics(liveRegion: true, child: Text(text, key: const ValueKey('push-text'), style: bad ? TextStyle(fontSize: 13, color: c.danger, height: 1.5) : note))),
+      if (buttons.isNotEmpty) const SizedBox(width: 10),
+      ...buttons,
+    ]);
+  }
+
   Widget _row(AppColors c, List<Widget> kids) =>
       Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9), child: Row(children: kids));
 }
@@ -413,7 +539,10 @@ class _RecentRow extends StatefulWidget {
   final String name;
   final String when;
   final VoidCallback onPressed;
-  const _RecentRow({super.key, required this.focusNode, required this.name, required this.when, required this.onPressed});
+
+  /// 클라우드 맵(이름 앞 구름 표시, 읽기 이름 「클라우드」)
+  final bool cloud;
+  const _RecentRow({super.key, required this.focusNode, required this.name, required this.when, required this.onPressed, this.cloud = false});
 
   @override
   State<_RecentRow> createState() => _RecentRowState();
@@ -446,7 +575,7 @@ class _RecentRowState extends State<_RecentRow> {
               border: Border.all(color: _focus ? c.focus : (on ? m.line : Colors.transparent), width: _focus ? 2 : 1),
             ),
             child: Row(children: [
-              Icon(Icons.description_outlined, size: 17, color: on ? c.accent : m.branch),
+              Icon(widget.cloud ? Icons.cloud_outlined : Icons.description_outlined, size: 17, color: on ? c.accent : m.branch, semanticLabel: widget.cloud ? '클라우드' : null),
               const SizedBox(width: 10),
               Expanded(child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: m.text, fontWeight: FontWeight.w500))),
               const SizedBox(width: 12),

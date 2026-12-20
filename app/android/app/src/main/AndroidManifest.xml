@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 클라우드 맵(로그인·저장) -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="woohey-mindmap"
         android:name="${applicationName}"

@@ -7,3 +7,15 @@
 
 # 내부 기획·조사 문서 — 로컬 전용, 공개 금지
 /docs/
+
+# 클라우드 서버(server/) 로컬 상태
+server/node_modules/
+server/.wrangler/
+server/.dev.vars
+server/.dev.vars*
+server/*.sa.json
+
+# 알림(Firebase) 설정 — 레포 밖에서 개발 빌드 때만 복사
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart

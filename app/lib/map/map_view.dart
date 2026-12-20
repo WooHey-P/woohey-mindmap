@@ -502,6 +502,24 @@ class MapController {
     if (_ready) showSelection(false, linked: _linked);
   }
 
+  /// 다른 기기가 고른 토픽(실시간, 설계 결정 4): (노드 id, 기기 이름, 색). 내 화면에서 접혀 숨었으면 보이는 가장 가까운 조상에 흐리게
+  List<(String, String, Color)> _peers = const [];
+  void setPeers(List<(String, String, Color)> peers) {
+    _peers = peers;
+    if (_ready) _marks.fire();
+  }
+
+  /// 보이는 자리(접혀 숨었으면 가장 가까운 보이는 조상)와 그것이 조상인지
+  (Rect, bool)? peerRect(String id) {
+    final s = _s;
+    var hidden = false;
+    for (MNode? n = s.nodeOf(id); n != null; n = n.parent, hidden = true) {
+      final r = shownRectOf(s.idOf(n) ?? '');
+      if (r != null) return (r, hidden);
+    }
+    return null;
+  }
+
   /// 상자 선택 표시(맵에 있는 것만)
   void setMulti(Set<String> ids) {
     _multi = ids;
@@ -2405,6 +2423,36 @@ class _MarkLayer extends StatelessWidget {
 
         for (final id in c._rangeIds) {
           if (id != c._selId) put(id, Mark.range);
+        }
+        for (final (id, label, color) in c._peers) {
+          final at = c.peerRect(id);
+          if (at == null) continue;
+          final (r, hidden) = at;
+          final box = layerRect(c, r).inflate(5);
+          kids.add(Positioned.fromRect(
+            key: ValueKey('peer-$id-$label'),
+            rect: box,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: hidden ? color.withValues(alpha: 0.45) : color, width: hidden ? 1.5 : 2.5),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ));
+          kids.add(Positioned(
+            key: ValueKey('peer-label-$id-$label'),
+            left: box.left,
+            top: box.top - 18,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
+                child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ));
         }
         final sel = c._selId;
         if (sel != null) put(sel, c._linked ? Mark.linked : Mark.sel);

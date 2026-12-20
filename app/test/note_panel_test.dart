@@ -226,6 +226,18 @@ void main() {
     expect(h.note.draft, '```');
   });
 
+  testWidgets('여는 사이 같은 메모가 바뀌었으면(다른 기기) 적용은 하되 알린다', (tester) async {
+    final h = await boot(tester);
+    final gang = h.id('강릉');
+    h.note.show(gang, NoteFrom.map);
+    await tester.pump();
+    await type(tester, h, '내 메모');
+    expect(cmd.setNote(h.s, gang, '원격 메모').ok, isTrue); // 실시간 반영 대신(같은 메모 칸이 바뀜)
+    expect(h.note.apply(true), isTrue);
+    expect(h.toasts.single, startsWith('메모를 여는 사이 다른 기기에서'));
+    expect(h.s.noteOf(h.s.nodeOf(gang)!), contains('내 메모'));
+  });
+
   testWidgets('대상 노드가 지워지면 한 번 알리고, 한 번 더 닫으면 버린다', (tester) async {
     final h = await boot(tester);
     final gang = h.id('강릉');

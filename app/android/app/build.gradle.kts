@@ -70,3 +70,6 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// 알림(PUSH) 개발 빌드만: 레포 밖에서 복사한 google-services.json이 있을 때(gitignore). 없으면 기존 빌드 그대로
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")

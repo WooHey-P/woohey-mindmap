@@ -1,0 +1,14 @@
+// 클라우드 API 개발·테스트 전용 설정. 운영 통합(루트 wrangler.jsonc)은 배포 승인 때 — tool/release.sh가 루트로 배포한다.
+// 로컬: sh site/build.sh(또는 web 빌드 후 build/site 구성) → npx wrangler dev, .dev.vars에 MAIL_MODE=log
+{
+  "name": "woohey-mindmap-dev",
+  "compatibility_date": "2026-12-01",
+  "main": "./src/index.ts",
+  "assets": { "directory": "../build/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "woohey-mindmap", "database_id": "local", "migrations_dir": "migrations" }],
+  "r2_buckets": [{ "binding": "MAPS", "bucket_name": "woohey-mindmap-maps" }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "MapRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MapRoom"] }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "MAIL_FROM": "mindmap@woohey-p.com" }
+}

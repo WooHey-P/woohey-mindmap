@@ -432,6 +432,17 @@ class EditSession extends ChangeNotifier {
       final untouched = mode == EditMode.append && _raw() == _initial;
       final d = n == null ? null : splitDeco(n);
       if (n != null && title.isNotEmpty && !untouched && title != d!.visible) r = cmd.rename(s, _target, joinTitle(title, d.raw));
+      if (n == null && title.isNotEmpty && !untouched) {
+        // 다른 기기가 이 토픽을 지웠다(실시간): 적용할 곳이 없으니 입력한 글을 클립보드로. 복사가 실패하면 루트 아래 새 토픽으로 남긴다
+        Clipboard.setData(ClipboardData(text: title)).then(
+          (_) => host.toast('다른 기기에서 이 토픽을 지워 제목을 적용하지 못했습니다. 입력한 글은 클립보드에 복사했습니다.'),
+          onError: (Object _) {
+            final s2 = host.session(), root = s2.idOf(s2.tree);
+            final ok = root != null && cmd.addChild(s2, root, title).ok;
+            host.toast(ok ? '다른 기기에서 이 토픽을 지워 제목을 적용하지 못했습니다. 입력한 글은 맨 위 토픽 아래 새 토픽으로 남겼습니다.' : '다른 기기에서 이 토픽을 지워 제목을 적용하지 못했습니다: $title');
+          },
+        );
+      }
     }
     if (r is cmd.CmdFail) {
       host.toast(r.userMessage);

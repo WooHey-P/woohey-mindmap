@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 알림(PUSH) 개발 빌드 전용. 기본 Runner 구성에는 연결하지 않는다(릴리스 서명 불변).
+     쓰는 법: xcodebuild … CODE_SIGN_ENTITLEMENTS=Runner/RunnerPush.entitlements (Push 능력이 있는 개발 profile 필요) -->
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

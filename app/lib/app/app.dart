@@ -1,5 +1,6 @@
 // 앱 화면(index.html 구조): 미지원 안내 · 다른 창 사용 중 안내 · 첫 화면 · 편집 화면(상단 바 · 맵 | 아웃라인·메모 · 하단 힌트) + 알림·화면 읽기.
 // 키 흐름: 맵 Focus(라우터 onMapKey) → 앱 루트 Focus(onGlobalKey, MaterialApp.builder) → 기본 단축키 → 입력란.
+import '../cloud/live.dart' show LiveState;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -18,6 +19,7 @@ import 'gantt_panel.dart';
 import 'hints.dart';
 import 'theme.dart';
 import 'touch_bar.dart';
+import '../file/cloud_access.dart' show CloudFile;
 import 'welcome.dart';
 import 'widgets.dart';
 
@@ -108,7 +110,7 @@ class _Home extends StatelessWidget {
           Screen.loading => const SizedBox.expand(),
           Screen.unsupported => notice(unsupportedTitle, unsupportedBody),
           Screen.busy => notice(c.files.instance.busyTitle, c.files.instance.busyBody, live: true, extra: c.files.instance.canHandOver ? handOver() : const []),
-          Screen.welcome => _withToast(c, WelcomeScreen(flow: c.flow, store: c.files.store, request: c.welcomeRequest, storeError: c.ui.storeError, rerender: c.renderWelcome)),
+          Screen.welcome => _withToast(c, WelcomeScreen(flow: c.flow, store: c.files.store, request: c.welcomeRequest, storeError: c.ui.storeError, rerender: c.renderWelcome, cloud: c.welcomeCloud)),
           Screen.editor => _withToast(c, EditorScreen(c: c)),
         };
       },
@@ -420,12 +422,23 @@ class _TopBar extends StatelessWidget {
     // 파일에 이어진 문서는 손을 멈추면 자동 저장되므로 경고색 대신 차분한 「자동 저장 대기」. 파일이 없거나 자동 저장이 멈췄을 때만 경고
     final autoOn = AppController.autoSaveDelay != null && c.flow.autoSaves;
     final noFile = st == SaveStatus.dirty && c.flow.handle == null;
-    final (stText, stFg, stBg) = switch (st) {
+    final lv = c.cloudLive;
+    var (stText, stFg, stBg) = switch (st) {
       SaveStatus.dirty => autoOn ? ('자동 저장 대기', col.muted, col.surface2) : ('저장 안 됨', col.warn, col.warnWeak),
       SaveStatus.saving => ('저장 중…', col.muted, col.surface2),
       SaveStatus.saved => ('저장됨', col.ok, null),
       SaveStatus.failed => ('저장 실패', col.danger, col.dangerWeak),
     };
+    // 실시간 맵: 저장 버튼 없이 항상 서버와 맞추는 중(3단계)
+    if (lv != null) {
+      (stText, stFg, stBg) = switch (lv.state) {
+        LiveState.connecting => ('연결 중…', col.muted, col.surface2),
+        LiveState.synced => ('클라우드와 맞춤', col.ok, null),
+        LiveState.sending => ('보내는 중…', col.muted, col.surface2),
+        LiveState.offline => (lv.unsent > 0 ? '연결 끊김 · 보낼 편집 ${lv.unsent}개' : '연결 끊김', col.warn, col.warnWeak),
+        LiveState.closed => ('실시간 연결 끝남', col.warn, col.warnWeak),
+      };
+    }
     final bs = c.backupState;
     const gap = SizedBox(width: 6);
     // 터치 태블릿(큰 글자): 상단 바 전체를 가로로 밀어 본다(넘침 대신). 데스크톱·웹은 그대로.
@@ -528,8 +541,26 @@ class _TopBar extends StatelessWidget {
                         const SizedBox(width: 8),
                         Semantics(
                           liveRegion: true,
-                          child: StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg, hollowDot: st == SaveStatus.saved),
+                          // 끊겼으면 칩 자체가 「다시 연결」 — 좁은 화면은 뒤쪽 표시부터 잘리므로 따로 버튼을 두지 않는다
+                          child: lv != null && (lv.state == LiveState.offline || lv.state == LiveState.closed)
+                              ? AppButton(
+                                  key: const ValueKey('btn-live-retry'),
+                                  style: BtnStyle.flat,
+                                  height: 26,
+                                  tooltip: c.cloud?.signedIn ?? false ? '눌러서 다시 연결' : '눌러서 다시 로그인',
+                                  onPressed: c.resumeLive,
+                                  child: StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg),
+                                )
+                              : StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg, hollowDot: lv == null ? st == SaveStatus.saved : lv.state == LiveState.synced),
                         ),
+                        if (lv != null && lv.peers.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Tooltip(
+                            triggerMode: TooltipTriggerMode.tap, // 눌러서도 기기 목록(터치 화면)
+                            message: lv.peers.map((p) => p.device).join(', '),
+                            child: Text('${lv.peers.length + 1}개 기기', key: const ValueKey('live-peers'), style: TextStyle(color: col.muted, fontSize: 12)),
+                          ),
+                        ],
                         // 새 맵·가져온 .md: 파일 위치를 한 번 정하면 그다음부터 자동 저장
                         if (noFile) ...[
                           const SizedBox(width: 8),
@@ -677,19 +708,24 @@ class _FileMenuState extends State<_FileMenu> {
     return _items[i];
   }
 
-  static const _fixed = 5; // 고정 항목 수(그 뒤는 최근 파일)
-
   @override
   Widget build(BuildContext context) {
     final col = AppColors.of(context);
     final flow = c.flow;
-    final entries = <(String, String, VoidCallback)>[
+    final cloud = c.cloud != null;
+    final fixed = <(String, String, VoidCallback)>[
+      if (cloud) ('시작 화면', '', () => c.goWelcome()),
       ('새 맵', '', () => flow.newMap()),
       ('열기…', keyLabel('⌘O'), () => flow.open()),
       ('저장', keyLabel('⌘S'), () => flow.save()),
-      ('다른 이름으로 저장…', keyLabel('⇧⌘S'), () => flow.saveAs()),
-      ('.md로 내보내기…', '', () => flow.exportMarkdown()),
-      for (final r in c.menuRecentItems) (r.name, '', () => flow.openRecent(r)),
+      ('다른 이름으로 저장…', keyLabel('⇧⌘S'), () => c.saveAs()),
+      if (cloud) ('클라우드에 저장…', '', () => c.saveToCloud()),
+      ('.md로 내보내기…', '', () => c.exportMarkdown()),
+    ];
+    final nFixed = fixed.length; // 고정 항목 수(그 뒤는 최근 파일)
+    final entries = [
+      ...fixed,
+      for (final r in c.menuRecentItems) (r.handle is CloudFile ? '☁ ${r.name}' : r.name, '', () => c.openMenuRecent(r)),
     ];
     Widget item(int i) {
       final (label, key, run) = entries[i];
@@ -742,14 +778,14 @@ class _FileMenuState extends State<_FileMenu> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < _fixed; i++) item(i),
-              if (entries.length > _fixed) ...[
+              for (var i = 0; i < nFixed; i++) item(i),
+              if (entries.length > nFixed) ...[
                 Container(height: 1, margin: const EdgeInsets.symmetric(vertical: 4), color: col.line),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
                   child: Text('최근 파일', style: TextStyle(fontSize: 11, color: col.muted)),
                 ),
-                for (var i = _fixed; i < entries.length; i++) item(i),
+                for (var i = nFixed; i < entries.length; i++) item(i),
               ],
             ],
           ),

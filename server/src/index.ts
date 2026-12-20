@@ -1,0 +1,70 @@
+// 클라우드 API(/api/*) — 이메일 코드 로그인, 맵 저장(R2 바이트 + D1 rev). /api 밖은 정적 자산
+import { auth, deleteAccount, logout, me, requestCode, verifyCode } from './auth';
+import { cron } from './cron';
+import { deleteDevice, putDevice } from './devices';
+import { connect, getRes, putRes, ticket } from './live';
+import { createMap, deleteMap, listMaps, putMap, readMap } from './maps';
+import { type Env, err } from './util';
+
+export type { Env } from './util';
+export { MapRoom } from './room';
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    try {
+      return await route(req, url, env, ctx);
+    } catch (e) {
+      console.error('api', url.pathname, e);
+      return err(503, 'unavailable');
+    }
+  },
+  scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(cron(env));
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const p = url.pathname;
+  const m = req.method;
+  if (p === '/api/auth/code' && m === 'POST') return requestCode(req, env);
+  if (p === '/api/auth/verify' && m === 'POST') return verifyCode(req, env);
+  const live = env.LIVE === 'true';
+  // 실시간 연결은 Bearer 대신 입장권(브라우저 WebSocket은 헤더를 못 붙인다)
+  const lv = /^\/api\/maps\/([0-9a-f-]{36})\/live$/.exec(p)?.[1];
+  if (lv && m === 'GET') return live ? connect(req, url, lv, env) : err(404, 'route');
+
+  const a = await auth(req, env);
+  if (!a) return err(401, 'auth');
+  if (p === '/api/auth/logout' && m === 'POST') return logout(a, env);
+  if (p === '/api/me' && m === 'GET') return me(a, env);
+  if (p === '/api/me' && m === 'DELETE') return deleteAccount(a, env, ctx);
+  if (p === '/api/devices' && m === 'PUT') return putDevice(req, a, env, ctx);
+  if (p === '/api/devices' && m === 'DELETE') return deleteDevice(req, a, env);
+  if (p === '/api/maps' && m === 'GET') return listMaps(a, env);
+  if (p === '/api/maps' && m === 'POST') return createMap(req, url, a, env, ctx);
+  const tk = /^\/api\/maps\/([0-9a-f-]{36})\/ticket$/.exec(p)?.[1];
+  if (tk && m === 'POST') return live ? ticket(tk, a, env) : err(404, 'route');
+  const rs = /^\/api\/maps\/([0-9a-f-]{36})\/res\/([^/]+)$/.exec(p);
+  if (rs && m === 'PUT') return putRes(req, rs[1], rs[2], a, env);
+  if (rs && m === 'GET') return getRes(rs[1], rs[2], a, env);
+  const id = /^\/api\/maps\/([0-9a-f-]{36})$/.exec(p)?.[1];
+  if (!id) return err(404, 'route');
+  return switchMap(m, req, id, a.userId, env, ctx);
+}
+
+function switchMap(m: string, req: Request, id: string, userId: string, env: Env, ctx: ExecutionContext): Promise<Response> | Response {
+  switch (m) {
+    case 'HEAD':
+      return readMap(id, userId, env, false);
+    case 'GET':
+      return readMap(id, userId, env, true);
+    case 'PUT':
+      return putMap(req, id, userId, env);
+    case 'DELETE':
+      return deleteMap(id, userId, env, ctx);
+    default:
+      return err(405, 'method');
+  }
+}

@@ -1,0 +1,198 @@
+{
+  "name": "묶음 원자성: 중간 상태에서 구간이 뒤집혀도 끝이 맞으면 유지",
+  "doc": {
+    "documentId": "d_vec",
+    "root": {
+      "id": "R",
+      "title": "R",
+      "note": "",
+      "checked": null,
+      "folded": false,
+      "children": [
+        {
+          "id": "a",
+          "title": "a",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": [
+            {
+              "id": "a1",
+              "title": "a1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            },
+            {
+              "id": "a2",
+              "title": "a2",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            },
+            {
+              "id": "a3",
+              "title": "a3",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "note": "",
+          "checked": null,
+          "style": {
+            "fill": "#ff0000",
+            "offset": {
+              "dx": 10,
+              "dy": 0
+            }
+          },
+          "folded": false,
+          "children": [
+            {
+              "id": "b1",
+              "title": "b1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": []
+        }
+      ]
+    },
+    "summaries": [],
+    "boundaries": [
+      {
+        "from": "a1",
+        "id": "bd",
+        "label": "범위",
+        "parent": "a",
+        "to": "a2"
+      }
+    ],
+    "relationships": [],
+    "floating": [],
+    "layout": {}
+  },
+  "ops": [
+    {
+      "op": "mov",
+      "id": "a1",
+      "parent": "a",
+      "after": "a3"
+    },
+    {
+      "op": "mov",
+      "id": "a1",
+      "parent": "a",
+      "after": null
+    }
+  ],
+  "expect": {
+    "documentId": "d_vec",
+    "root": {
+      "id": "R",
+      "title": "R",
+      "note": "",
+      "checked": null,
+      "folded": false,
+      "children": [
+        {
+          "id": "a",
+          "title": "a",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": [
+            {
+              "id": "a1",
+              "title": "a1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            },
+            {
+              "id": "a2",
+              "title": "a2",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            },
+            {
+              "id": "a3",
+              "title": "a3",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "note": "",
+          "checked": null,
+          "style": {
+            "fill": "#ff0000",
+            "offset": {
+              "dx": 10,
+              "dy": 0
+            }
+          },
+          "folded": false,
+          "children": [
+            {
+              "id": "b1",
+              "title": "b1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": []
+        }
+      ]
+    },
+    "summaries": [],
+    "boundaries": [
+      {
+        "from": "a1",
+        "id": "bd",
+        "label": "범위",
+        "parent": "a",
+        "to": "a2"
+      }
+    ],
+    "relationships": [],
+    "floating": [],
+    "layout": {}
+  },
+  "skipped": 0
+}

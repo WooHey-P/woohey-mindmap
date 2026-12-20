@@ -1,0 +1,113 @@
+{
+  "name": "불변식 위반이면 묶음 전체 거절(한 노드에 요약 둘)",
+  "doc": {
+    "documentId": "d_vec",
+    "root": {
+      "id": "R",
+      "title": "R",
+      "note": "",
+      "checked": null,
+      "folded": false,
+      "children": [
+        {
+          "id": "a",
+          "title": "a",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": [
+            {
+              "id": "a1",
+              "title": "a1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            },
+            {
+              "id": "a2",
+              "title": "a2",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            },
+            {
+              "id": "a3",
+              "title": "a3",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "note": "",
+          "checked": null,
+          "style": {
+            "fill": "#ff0000",
+            "offset": {
+              "dx": 10,
+              "dy": 0
+            }
+          },
+          "folded": false,
+          "children": [
+            {
+              "id": "b1",
+              "title": "b1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": []
+        }
+      ]
+    },
+    "summaries": [],
+    "boundaries": [],
+    "relationships": [],
+    "floating": [],
+    "layout": {}
+  },
+  "ops": [
+    {
+      "op": "set",
+      "id": "c",
+      "key": "title",
+      "value": "같이 버려짐"
+    },
+    {
+      "op": "put",
+      "list": "summaries",
+      "item": {
+        "id": "s1",
+        "parent": "a",
+        "label": "하나"
+      }
+    },
+    {
+      "op": "put",
+      "list": "summaries",
+      "item": {
+        "id": "s2",
+        "parent": "a",
+        "label": "둘"
+      }
+    }
+  ],
+  "expect": null,
+  "skipped": 0
+}

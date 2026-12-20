@@ -322,7 +322,7 @@ class WhSession implements DocSession {
     final reason = switch (c.reason) {
       m.TReason.undo => Reason.undo,
       m.TReason.redo => Reason.redo,
-      m.TReason.cmd || m.TReason.fold || m.TReason.restore => Reason.cmd,
+      m.TReason.cmd || m.TReason.fold || m.TReason.restore || m.TReason.remote => Reason.cmd,
     };
     final ch = Change(c.rev, reason, c.focusId, tr);
     for (final f in [..._listeners]) {

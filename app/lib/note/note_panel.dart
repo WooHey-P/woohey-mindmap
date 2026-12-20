@@ -8,6 +8,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 import '../ui/fonts.dart';
+import '../ui/help_table.dart' show keyLabel;
 import 'package:flutter/services.dart';
 import 'package:mindmap_core/commands.dart' as cmd;
 import 'package:mindmap_core/mindmap_core.dart' show ChangeSpec, DocState, Sel, DocSession;
@@ -137,11 +138,14 @@ class NotePanel extends ChangeNotifier {
         host.toast('메모를 연 노드가 지워져 적용하지 못했습니다. 내용을 복사한 뒤 한 번 더 닫으면 버립니다.');
         return false;
       }
+      // 실시간: 여는 사이 다른 기기가 같은 메모를 고쳤다 — 결정대로 나중 것(내 것)이 이기지만 알린다(⌘Z는 내 것만 되돌려 그 메모로)
+      final remote = s.noteOf(s.nodeOf(targetId)!) != _original;
       final r = cmd.setNote(s, targetId, md);
       if (r is cmd.CmdFail) {
         host.toast(r.userMessage);
         return false;
       }
+      if (remote) host.toast('메모를 여는 사이 다른 기기에서 이 메모를 고쳤습니다. 지금 적용한 메모로 바꿨습니다(${keyLabel('⌘Z')}로 되돌리면 그 메모로).');
     }
     _close();
     host.stateChanged();

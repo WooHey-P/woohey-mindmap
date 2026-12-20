@@ -1,0 +1,122 @@
+{
+  "name": "원격이 지운 토픽에 한 편집은 건너뜀",
+  "doc": {
+    "documentId": "d_vec",
+    "root": {
+      "id": "R",
+      "title": "R",
+      "note": "",
+      "checked": null,
+      "folded": false,
+      "children": [
+        {
+          "id": "b",
+          "title": "b",
+          "note": "",
+          "checked": null,
+          "style": {
+            "fill": "#ff0000",
+            "offset": {
+              "dx": 10,
+              "dy": 0
+            }
+          },
+          "folded": false,
+          "children": [
+            {
+              "id": "b1",
+              "title": "b1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": []
+        }
+      ]
+    },
+    "summaries": [],
+    "boundaries": [],
+    "relationships": [],
+    "floating": [],
+    "layout": {}
+  },
+  "ops": [
+    {
+      "op": "set",
+      "id": "a1",
+      "key": "title",
+      "value": "내 편집"
+    },
+    {
+      "op": "set",
+      "id": "c",
+      "key": "title",
+      "value": "살아남음"
+    },
+    {
+      "op": "mov",
+      "id": "a2",
+      "parent": "c",
+      "after": null
+    }
+  ],
+  "expect": {
+    "documentId": "d_vec",
+    "root": {
+      "id": "R",
+      "title": "R",
+      "note": "",
+      "checked": null,
+      "folded": false,
+      "children": [
+        {
+          "id": "b",
+          "title": "b",
+          "note": "",
+          "checked": null,
+          "style": {
+            "fill": "#ff0000",
+            "offset": {
+              "dx": 10,
+              "dy": 0
+            }
+          },
+          "folded": false,
+          "children": [
+            {
+              "id": "b1",
+              "title": "b1",
+              "note": "",
+              "checked": null,
+              "folded": false,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "title": "살아남음",
+          "note": "",
+          "checked": null,
+          "folded": false,
+          "children": []
+        }
+      ]
+    },
+    "summaries": [],
+    "boundaries": [],
+    "relationships": [],
+    "floating": [],
+    "layout": {}
+  },
+  "skipped": 2
+}
