@@ -5,7 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 flutter() { if command -v fvm >/dev/null 2>&1; then fvm flutter "$@"; else command flutter "$@"; fi; }
 
-(cd app && flutter build web --release --no-web-resources-cdn --base-href /app/)
+# 클라우드·실시간: 같은 출처 /api(서버는 루트 wrangler.jsonc)
+(cd app && flutter build web --release --no-web-resources-cdn --base-href /app/ --dart-define=CLOUD=true --dart-define=LIVE=true)
 
 out=build/site
 rm -rf "$out" && mkdir -p "$out"

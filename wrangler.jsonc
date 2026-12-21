@@ -1,11 +1,21 @@
-// Download page + web app as Workers static assets at woohey-mindmap.woohey-p.com.
+// Download page + web app as Workers static assets at woohey-mindmap.woohey-p.com, plus the cloud API (/api/*).
 // Build first: sh site/build.sh (assembles build/site), then: wrangler deploy
 // No SPA fallback: a missing file is a 404, never index.html.
+// D1 is bound by name only (no database_id in this public repo): wrangler connects to the existing database on deploy.
+// Before the first deploy: create D1 and R2, apply migrations (--remote), onboard the mail domain, set the FCM_SA secret.
 {
   "name": "woohey-mindmap",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./build/site" },
+  "main": "./server/src/index.ts",
+  "assets": { "directory": "./build/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "routes": [{ "pattern": "woohey-mindmap.woohey-p.com", "custom_domain": true }],
   "workers_dev": false,
-  "preview_urls": false
+  "preview_urls": false,
+  "d1_databases": [{ "binding": "DB", "database_name": "woohey-mindmap", "migrations_dir": "server/migrations" }],
+  "r2_buckets": [{ "binding": "MAPS", "bucket_name": "woohey-mindmap-maps" }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "MapRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MapRoom"] }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "send_email": [{ "name": "MAIL" }],
+  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "MAIL_FROM": "mindmap@woohey-p.com", "LIVE": "true" }
 }

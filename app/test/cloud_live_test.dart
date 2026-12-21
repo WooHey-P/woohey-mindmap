@@ -355,6 +355,20 @@ void main() {
     expect(a.live.peers.single.device, '웹');
   });
 
+  test('끊긴 사이 고른 선택도 다시 연결되면 다른 기기에 보인다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room, device: 'Android'), b = await Dev.join(room, device: '웹');
+    room.down = true;
+    room.socks.where((s) => s.device == 'Android').toList().forEach((s) => s.kill());
+    await settle(20);
+    a.live.selected(['c']);
+    await settle(300);
+    room.down = false;
+    await settle(300);
+    expect(b.live.peers.single.device, 'Android');
+    expect(b.live.peers.single.ids, ['c']);
+  });
+
   test('접기는 기기별: 서버로 가지 않고 기록에 남는다', () async {
     final room = FakeRoom(base());
     final store = MemLiveStore();

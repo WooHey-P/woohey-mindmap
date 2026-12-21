@@ -429,14 +429,15 @@ class _TopBar extends StatelessWidget {
       SaveStatus.saved => ('저장됨', col.ok, null),
       SaveStatus.failed => ('저장 실패', col.danger, col.dangerWeak),
     };
-    // 실시간 맵: 저장 버튼 없이 항상 서버와 맞추는 중(3단계)
+    // 실시간 맵: 저장 버튼 없이 항상 서버와 맞추는 중(3단계). 휴대폰은 짧게 — 길면 파일 이름 뒤로 밀려 안 보인다
+    final phone = phoneLayout(context, touch: c.touch);
     if (lv != null) {
       (stText, stFg, stBg) = switch (lv.state) {
         LiveState.connecting => ('연결 중…', col.muted, col.surface2),
-        LiveState.synced => ('클라우드와 맞춤', col.ok, null),
+        LiveState.synced => (phone ? '맞춤' : '클라우드와 맞춤', col.ok, null),
         LiveState.sending => ('보내는 중…', col.muted, col.surface2),
-        LiveState.offline => (lv.unsent > 0 ? '연결 끊김 · 보낼 편집 ${lv.unsent}개' : '연결 끊김', col.warn, col.warnWeak),
-        LiveState.closed => ('실시간 연결 끝남', col.warn, col.warnWeak),
+        LiveState.offline => (lv.unsent > 0 ? (phone ? '끊김 · ${lv.unsent}개' : '연결 끊김 · 보낼 편집 ${lv.unsent}개') : (phone ? '끊김' : '연결 끊김'), col.warn, col.warnWeak),
+        LiveState.closed => (phone ? '끝남' : '실시간 연결 끝남', col.warn, col.warnWeak),
       };
     }
     final bs = c.backupState;
@@ -444,7 +445,6 @@ class _TopBar extends StatelessWidget {
     // 터치 태블릿(큰 글자): 상단 바 전체를 가로로 밀어 본다(넘침 대신). 데스크톱·웹은 그대로.
     // 휴대폰: 파일·이름·저장 상태·아웃라인·⋯만 — 이름·상태 쪽만 밀어 보고 아웃라인·⋯는 늘 화면 안
     // 큰 글자(시스템 글자 크기 확대)에서는 휴대폰의 고정 버튼도 폭을 넘을 수 있어 태블릿처럼 바 전체를 민다
-    final phone = phoneLayout(context, touch: c.touch);
     final touch = c.touch && (!phone || MediaQuery.textScalerOf(context).scale(10) > 10);
     Widget fit(Widget info) => switch ((phone, touch)) {
           (_, true) => info,
@@ -476,6 +476,20 @@ class _TopBar extends StatelessWidget {
       );
     }
 
+    final status = Semantics(
+      liveRegion: true,
+      // 끊겼으면 칩 자체가 「다시 연결」 — 좁은 화면은 뒤쪽 표시부터 잘리므로 따로 버튼을 두지 않는다
+      child: lv != null && (lv.state == LiveState.offline || lv.state == LiveState.closed)
+          ? AppButton(
+              key: const ValueKey('btn-live-retry'),
+              style: BtnStyle.flat,
+              height: 26,
+              tooltip: c.cloud?.signedIn ?? false ? '눌러서 다시 연결' : '눌러서 다시 로그인',
+              onPressed: c.resumeLive,
+              child: StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg),
+            )
+          : StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg, hollowDot: lv == null ? st == SaveStatus.saved : lv.state == LiveState.synced),
+    );
     final outline = tool('btn-outline', Icons.view_sidebar_outlined, '아웃라인', shortcut: '⌘\\', pressed: c.outlineOpen, onPressed: c.toggleOutline);
     Widget bar(List<Widget> kids) => touch ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: kids)) : Row(children: kids);
     return Focus(
@@ -528,6 +542,8 @@ class _TopBar extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        // 휴대폰: 상태를 이름 앞에 — 좁아서 뒤쪽은 밀려 안 보인다
+                        if (phone) ...[status, const SizedBox(width: 4)],
                         const SizedBox(width: 4),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 280),
@@ -538,21 +554,7 @@ class _TopBar extends StatelessWidget {
                             style: TextStyle(fontWeight: FontWeight.w700, color: col.text, fontSize: 15),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Semantics(
-                          liveRegion: true,
-                          // 끊겼으면 칩 자체가 「다시 연결」 — 좁은 화면은 뒤쪽 표시부터 잘리므로 따로 버튼을 두지 않는다
-                          child: lv != null && (lv.state == LiveState.offline || lv.state == LiveState.closed)
-                              ? AppButton(
-                                  key: const ValueKey('btn-live-retry'),
-                                  style: BtnStyle.flat,
-                                  height: 26,
-                                  tooltip: c.cloud?.signedIn ?? false ? '눌러서 다시 연결' : '눌러서 다시 로그인',
-                                  onPressed: c.resumeLive,
-                                  child: StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg),
-                                )
-                              : StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg, hollowDot: lv == null ? st == SaveStatus.saved : lv.state == LiveState.synced),
-                        ),
+                        if (!phone) ...[const SizedBox(width: 8), status],
                         if (lv != null && lv.peers.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           Tooltip(

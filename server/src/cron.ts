@@ -41,6 +41,11 @@ export async function cron(env: Env, now = Date.now(), push: Push | null = pushe
     db.prepare('DELETE FROM sends WHERE at < ?').bind(now - 30 * day),
     // 요청이 없어 만료 정리가 안 돈 세션의 기기
     db.prepare('DELETE FROM devices WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE hash = devices.session AND used_at > ?)').bind(now - sessionIdle),
+    // 지난 기록 — 발송 제한 키에 이메일·IP가 남는다(개인정보 처리방침의 보관 기간)
+    db.prepare('DELETE FROM sessions WHERE used_at <= ?').bind(now - sessionIdle),
+    db.prepare('DELETE FROM limits WHERE window_start < ?').bind(now - day),
+    db.prepare('DELETE FROM codes WHERE expires_at < ?').bind(now),
+    db.prepare('DELETE FROM tickets WHERE exp < ?').bind(now),
   ]);
   if (!push) {
     console.error('push: FCM_SA 없음 — 발송 건너뜀');

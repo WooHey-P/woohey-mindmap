@@ -299,6 +299,7 @@ class CloudLive extends ChangeNotifier {
         _conn = msg['conn'] as String?;
         _ready = true;
         _tries = 0;
+        if (_sel.isNotEmpty) _send({'t': 'sel', 'ids': _sel});
         _flush();
         _fetchMissing();
       case 'ops':
@@ -440,9 +441,12 @@ class CloudLive extends ChangeNotifier {
   /// 선택 알림(200ms 모아). 다른 기기 화면에 테두리
   void selected(Iterable<String> ids) {
     _selT?.cancel();
-    final list = ids.take(50).toList();
-    _selT = Timer(const Duration(milliseconds: 200), () => _send({'t': 'sel', 'ids': list}));
+    _sel = ids.take(50).toList();
+    _selT = Timer(const Duration(milliseconds: 200), () => _send({'t': 'sel', 'ids': _sel}));
   }
+
+  /// 마지막 선택 — 끊긴 사이·연결 전에 고른 것을 ready 뒤 다시 알림
+  List<String> _sel = const [];
 
   // ---------- 보내기 ----------
   Future<void> _flush() async {

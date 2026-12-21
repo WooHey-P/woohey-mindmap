@@ -38,10 +38,10 @@ CloudLive otherDevice(FakeRoom room, m.TreeSession tree) => CloudLive(
       onBye: (_) {},
     )..start();
 
-Future<(AppEnv, FakeCloud, FakeRoom, String)> openLive(WidgetTester t) async {
+Future<(AppEnv, FakeCloud, FakeRoom, String)> openLive(WidgetTester t, {Size size = const Size(1400, 900), bool touch = false}) async {
   liveEnabled = true;
   final cloud = FakeCloud();
-  final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
+  final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'), size: size, touch: touch);
   final id = await savedToCloud(t, e, cloud);
   final room = FakeRoom(m.decodePackage(cloud.maps[id]!.bytes).doc);
   liveOpen = (_) => room.connect('웹');
@@ -72,6 +72,22 @@ void main() {
     expect(find.text('클라우드와 맞춤'), findsOneWidget);
     await close(t, e);
   }, variant: mac);
+
+  testWidgets('휴대폰: 상태 칩이 짧게, 파일 이름 뒤로 밀리지 않고 화면 안(아웃라인 버튼 왼쪽)에 보인다', (t) async {
+    final (e, _, room, _) = await openLive(t, size: const Size(390, 844), touch: true);
+    bool visible() => t.getRect(find.byKey(const ValueKey('status'))).right <= t.getRect(find.byKey(const ValueKey('btn-outline'))).left;
+    expect(find.text('맞춤'), findsOneWidget);
+    expect(visible(), isTrue);
+    room.down = true;
+    room.dropAll();
+    await flushLive(t);
+    await addChild(t, '오프라인');
+    await flushLive(t);
+    expect(find.text('끊김 · 1개'), findsOneWidget);
+    expect(visible(), isTrue);
+    room.down = false;
+    await close(t, e);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('다른 기기 편집이 보이고, 그 기기가 고른 토픽에 기기 이름·「2개 기기」', (t) async {
     final (e, _, room, _) = await openLive(t);

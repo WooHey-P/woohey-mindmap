@@ -20,7 +20,13 @@ if [ -z "${WOOHEY_MINDMAP_KEY_PASSWORD:-}" ]; then
   WOOHEY_MINDMAP_KEY_PASSWORD=$(security find-generic-password -s woohey-mindmap-upload-key -w)
 fi
 export WOOHEY_MINDMAP_KEY_PASSWORD
-flutter build apk --release
+# 클라우드(계정·저장·실시간). 마감 알림은 레포 밖 Firebase 설정이 있을 때만(google-services.json → Gradle 플러그인)
+cloud="--dart-define=CLOUD=true --dart-define=LIVE=true"
+gs="${WOOHEY_MINDMAP_GOOGLE_SERVICES:-$HOME/.config/woohey-mindmap/google-services.json}"
+push=""
+if [ -f "$gs" ]; then cp "$gs" android/app/google-services.json && push="--dart-define=PUSH=true"; fi
+# shellcheck disable=SC2086
+flutter build apk --release $cloud $push
 cp build/app/outputs/flutter-apk/app-release.apk "$out/woohey-mindmap-android.apk"
 
 store=$(sed -n 's/^storeFile=//p' "$props")
@@ -48,7 +54,8 @@ notarize() {
   xcrun notarytool submit "$1" $notary_auth --wait | tee "$notary/$(basename "$1").log"
   grep -q 'status: Accepted' "$notary/$(basename "$1").log" || { echo "notarization failed: $1" >&2; exit 1; }
 }
-flutter build macos --release   # also generates the ephemeral Flutter files the archive needs
+# shellcheck disable=SC2086
+flutter build macos --release $cloud   # 맥은 알림 없음(2단계 범위 밖). also generates the ephemeral Flutter files the archive needs
 notary=build/notary
 rm -rf "$notary" && mkdir -p "$notary"
 # Ship the archive build, not flutter's: flutter's binary keeps plugin source paths (~/.pub-cache) in it.

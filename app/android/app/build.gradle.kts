@@ -55,6 +55,10 @@ android {
     }
 
     buildTypes {
+        // 디버그 빌드는 따로 설치 — 배포 앱(같은 ID, 다른 서명)을 지우지 않고 나란히
+        debug {
+            applicationIdSuffix = ".dev"
+        }
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }

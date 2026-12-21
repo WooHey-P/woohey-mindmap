@@ -9,6 +9,8 @@ PRODUCT_NAME = woohey_mindmap
 
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = com.woohey.mindmap
+// 디버그 빌드는 따로 설치 — 배포 앱의 데이터 폴더를 건드리지 않게
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.woohey.mindmap.dev
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 WooHey-P. MIT License.
