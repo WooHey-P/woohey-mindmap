@@ -8,7 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ValueKey, TextField;
 import 'package:mindmap_core/model.dart' as m;
 import 'package:woohey_mindmap/app/controller.dart';
+import 'package:woohey_mindmap/app/widgets.dart' show AppButton;
 import 'package:woohey_mindmap/cloud/cloud_account.dart';
+import 'package:woohey_mindmap/cloud/cloud_api.dart';
+import 'package:woohey_mindmap/file/access.dart' show AccessError;
 import 'package:woohey_mindmap/cloud/tokens.dart';
 import 'package:woohey_mindmap/file/fake.dart' show FakeStore;
 import 'package:woohey_mindmap/doc/wh_session.dart';
@@ -126,6 +129,42 @@ void main() {
     expect(find.text('0 / 3개 사용'), findsOneWidget);
     await close(t, e);
   }, variant: mac);
+
+  // 웹은 로그인 창이 닫혀도 알 수 없다: 기다리는 동안 버튼이 막히면 대기 시간 내내 막다른 길
+  for (final reopen in [true, false]) {
+    testWidgets('A 로그인 창을 기다리는 동안 「클라우드 로그인…」: ${reopen ? '웹 — 다시 눌러 새로 시작' : '앱 — 막음(시스템 창이 닫힘을 알린다)'}', (t) async {
+      final cloud = FakeCloud();
+      final first = Completer<Uri>();
+      var calls = 0;
+      final a = CloudAccount(CloudApi(Uri.parse('https://cloud.test'), cloud.client()), MemoryTokenStore(), reopenSignIn: reopen, browser: (u, s) {
+        if (++calls == 1) return first.future;
+        if (!first.isCompleted) first.completeError(const AccessError(cancelledError, '새 로그인으로 바뀜')); // auth_web.dart처럼
+        return cloud.browser(u, s);
+      });
+      final e = await pumpApp(t, whmind: true, cloud: a);
+      await settle(t);
+      await t.tap(find.byKey(const ValueKey('cloud-signin')));
+      await settle(t);
+      await t.tap(find.text('Apple 계정으로 계속하기'));
+      await t.pump();
+      expect(a.canSignIn, reopen);
+      if (!reopen) {
+        expect(t.widget<AppButton>(find.byKey(const ValueKey('cloud-signin'))).onPressed, isNull);
+        first.completeError(const AccessError(cancelledError, '창 닫음'));
+        await settle(t);
+        expect(a.canSignIn, true);
+        await close(t, e);
+        return;
+      }
+      await t.tap(find.byKey(const ValueKey('cloud-signin')));
+      await settle(t);
+      await pickLogin(t, cloud, 'me@ex.com');
+      expect(a.signedIn, true);
+      expect(find.textContaining('클라우드 · me@ex.com'), findsOneWidget);
+      expect(find.text('클라우드 로그인'), findsNothing); // 앞 요청은 조용히 끝남
+      await close(t, e);
+    }, variant: mac);
+  }
 
   testWidgets('A 로그인 방식 목록을 못 받음: 다시 시도 → 목록', (t) async {
     final cloud = FakeCloud();

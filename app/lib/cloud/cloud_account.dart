@@ -27,7 +27,9 @@ class CloudAccount extends ChangeNotifier {
   final TokenStore tokens;
   /// 로그인 창(테스트는 가짜)
   final AuthBrowser browser;
-  CloudAccount(this.api, this.tokens, {this.browser = systemAuthBrowser});
+  /// 로그인 창이 닫혀도 알 수 없는 곳(웹): 기다리는 동안에도 로그인을 다시 시작할 수 있다(앞 요청은 [cancelledError])
+  final bool reopenSignIn;
+  CloudAccount(this.api, this.tokens, {this.browser = systemAuthBrowser, this.reopenSignIn = kIsWeb});
   factory CloudAccount.create() => CloudAccount(CloudApi(defaultCloudBase(), http.Client()), createTokenStore());
 
   /// 화면에 보일 계정 이름(이메일 → 이름 → 제공자 이름)
@@ -61,6 +63,12 @@ class CloudAccount extends ChangeNotifier {
 
   /// 계정 요청 진행 중(탭 넘김을 거절한다)
   bool get busy => _busy > 0;
+
+  /// 기다리는 중인 로그인 창 수([reopenSignIn]일 때만 센다)
+  int _browserWait = 0;
+
+  /// 로그인을 시작할 수 있음: 진행 중인 일이 없거나, 닫힘을 알 수 없는 로그인 창만 기다리는 중
+  bool get canSignIn => _busy == _browserWait;
 
   bool get signedIn => api.token != null && userId != null;
 
@@ -170,7 +178,15 @@ class CloudAccount extends ChangeNotifier {
     final gen = ++_signInGen;
     final verifier = _verifier();
     final client = authClient;
-    final back = await browser(api.startUri(provider, client, _challenge(verifier)), authSchemeOf(client));
+    final Uri back;
+    if (reopenSignIn) _browserWait++;
+    notifyListeners();
+    try {
+      back = await browser(api.startUri(provider, client, _challenge(verifier)), authSchemeOf(client));
+    } finally {
+      if (reopenSignIn) _browserWait--;
+      notifyListeners();
+    }
     final q = back.queryParameters;
     switch (q['error']) {
       case null:

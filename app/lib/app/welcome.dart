@@ -450,7 +450,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         _row(c, [
           Expanded(child: Text('로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칩니다.', style: note)),
           const SizedBox(width: 10),
-          AppButton(key: const ValueKey('cloud-signin'), style: BtnStyle.primary, onPressed: a.busy ? null : cl.signIn, child: const Text('클라우드 로그인…')),
+          AppButton(key: const ValueKey('cloud-signin'), style: BtnStyle.primary, onPressed: a.canSignIn ? cl.signIn : null, child: const Text('클라우드 로그인…')),
         ]),
         if (a.revoke.isNotEmpty)
           _row(c, [
