@@ -11,13 +11,18 @@ import 'cloud_api.dart';
 
 /// auth.html이 쓰는 키(flutter_web_auth_2와 같게)
 const _key = 'flutter-web-auth-2';
-const _timeout = Duration(minutes: 5);
+/// 서버 state 수명(auth.ts stateTtl 10분)과 같게: 2단계 인증까지 마칠 시간
+const _timeout = Duration(minutes: 10);
 
 Completer<Uri>? _pending;
+web.Window? _popup;
 
 Future<Uri> webAuthBrowser(Uri start) {
   final prev = _pending;
-  if (prev != null && !prev.isCompleted) prev.completeError(const AccessError(cancelledError, '새 로그인으로 바뀜'));
+  if (prev != null && !prev.isCompleted) {
+    _popup?.close(); // 앞 창에서 로그인을 끝내도 challenge가 달라 버려지므로 닫는다
+    prev.completeError(const AccessError(cancelledError, '새 로그인으로 바뀜'));
+  }
   final challenge = start.queryParameters['challenge'];
   final done = _pending = Completer<Uri>();
 
@@ -41,11 +46,14 @@ Future<Uri> webAuthBrowser(Uri start) {
   }.toJS;
   web.window.addEventListener('message', onMessage);
   web.window.addEventListener('storage', onStorage);
+  final popup = _popup = web.window.open(start.toString(), '_blank');
   final timer = Timer(_timeout, () {
-    if (!done.isCompleted) done.completeError(const AccessError(signInFailedError, '시간 초과'));
+    if (done.isCompleted) return;
+    popup?.close(); // 포기한 뒤 창에서 로그인을 끝내 결과가 버려지지 않게(opener가 끊긴 창은 못 닫는다)
+    done.completeError(const AccessError(signInFailedError, '시간 초과'));
   });
 
-  if (web.window.open(start.toString(), '_blank') == null) done.completeError(const AccessError(popupBlockedError, '팝업 차단'));
+  if (popup == null) done.completeError(const AccessError(popupBlockedError, '팝업 차단'));
   return done.future.whenComplete(() {
     timer.cancel();
     web.window.removeEventListener('message', onMessage);
