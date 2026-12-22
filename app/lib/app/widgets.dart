@@ -26,9 +26,8 @@ class AppButton extends StatefulWidget {
   final double height;
   final double fontSize;
   final EdgeInsets padding;
-  final bool pill; // 소개 페이지 .btn처럼 알약(첫 화면 시작 버튼)
   final (Color bg, Color fg, Color border)? colors; // 정해진 색(로그인 제공자 버튼 등) — style보다 앞선다
-  final bool expand; // 가로 꽉 채움(로그인 제공자 버튼)
+  final bool expand; // 가로 꽉 채움(로그인 제공자·첫 화면 시작 버튼)
   const AppButton({
     super.key,
     required this.child,
@@ -43,7 +42,6 @@ class AppButton extends StatefulWidget {
     this.height = 30,
     this.fontSize = 13,
     this.padding = const EdgeInsets.symmetric(horizontal: 10),
-    this.pill = false,
     this.colors,
     this.expand = false,
   });
@@ -68,12 +66,14 @@ class _AppButtonState extends State<AppButton> {
       BtnStyle.normal => w.pressed == true ? (c.accentWeak, c.text, c.accent) : (c.surface, c.text, c.controlLine),
     };
     final box = Container(
-      height: w.style == BtnStyle.ghost && w.height == 30 ? 26 : w.height,
+      height: w.expand ? null : (w.style == BtnStyle.ghost && w.height == 30 ? 26 : w.height),
+      constraints: w.expand ? BoxConstraints(minHeight: w.height) : null, // 큰 글자에서 줄이 바뀌면 높이가 는다
       width: w.icon ? w.height : (w.expand ? double.infinity : null),
       padding: w.icon ? EdgeInsets.zero : w.padding,
-      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(w.pill ? 999 : 8)),
+      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(8)),
       child: Center(
         widthFactor: w.expand ? null : 1,
+        heightFactor: w.expand ? 1 : null,
         child: DefaultTextStyle.merge(
         style: TextStyle(color: fg, fontSize: w.fontSize, fontWeight: w.style == BtnStyle.primary ? FontWeight.w600 : FontWeight.w400, height: 1.2),
         maxLines: 1,
@@ -90,7 +90,7 @@ class _AppButtonState extends State<AppButton> {
           right: -4.5,
           bottom: -4.5,
           child: IgnorePointer(
-            child: DecoratedBox(decoration: BoxDecoration(border: Border.all(color: c.focus, width: 2.5), borderRadius: BorderRadius.circular(w.pill ? 999 : 12))),
+            child: DecoratedBox(decoration: BoxDecoration(border: Border.all(color: c.focus, width: 2.5), borderRadius: BorderRadius.circular(12))),
           ),
         ),
     ]);
@@ -119,7 +119,8 @@ class _AppButtonState extends State<AppButton> {
 /// 키 표시(kbd)
 class Kbd extends StatelessWidget {
   final String text;
-  const Kbd(this.text, {super.key});
+  final Color? ink; // 색 있는 버튼 위: 바탕 없이 이 색으로
+  const Kbd(this.text, {super.key, this.ink});
 
   @override
   Widget build(BuildContext context) {
@@ -127,12 +128,12 @@ class Kbd extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: c.surface2,
+        color: ink == null ? c.surface2 : null,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: c.line),
-        boxShadow: [BoxShadow(color: c.line, offset: const Offset(0, 1))], // 아래 테두리 2px(소개 페이지 kbd)
+        border: Border.all(color: ink ?? c.line),
+        boxShadow: ink != null ? null : [BoxShadow(color: c.line, offset: const Offset(0, 1))], // 아래 테두리 2px(소개 페이지 kbd)
       ),
-      child: Text(text, style: TextStyle(fontFamily: monoFamily, fontFamilyFallback: monoFallback, fontSize: 11, color: c.text, height: 1.3)),
+      child: Text(text, style: TextStyle(fontFamily: monoFamily, fontFamilyFallback: monoFallback, fontSize: 11, color: ink ?? c.text, height: 1.3)),
     );
   }
 }

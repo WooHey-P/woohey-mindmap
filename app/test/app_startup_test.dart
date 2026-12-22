@@ -22,7 +22,7 @@ void main() {
     final c = e.c;
     expect(c.screen, Screen.welcome);
     expect(find.text('woohey mindmap'), findsOneWidget);
-    expect(find.text('내 .md 파일을 키보드로 펼치는 마인드맵'), findsOneWidget);
+    expect(find.textContaining('내 .md 파일을 키보드로 펼치는 마인드맵'), findsOneWidget);
     expect(focusIn(const ValueKey('welcome-new')), true); // 시작 포커스 = 새 맵
     await press(t, LogicalKeyboardKey.enter);
     expect(c.screen, Screen.editor);

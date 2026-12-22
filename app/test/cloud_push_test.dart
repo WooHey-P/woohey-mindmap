@@ -14,7 +14,7 @@ import 'package:woohey_mindmap/doc/wh_session.dart';
 import 'package:woohey_mindmap/file/cloud_access.dart';
 
 import 'app_harness.dart';
-import 'cloud_app_test.dart' show settle, pickLogin, tapText, savedToCloud, addChild, menu, newMap, mac;
+import 'cloud_app_test.dart' show settle, pickLogin, pickMore, tapText, savedToCloud, addChild, menu, newMap, mac;
 import 'cloud_fake.dart';
 
 class FakePort implements PushPort {
@@ -99,7 +99,7 @@ void main() {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     await settle(t);
-    expect(find.byKey(const ValueKey('cloud-signout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('cloud-menu')), findsOneWidget);
     expect(pushText, findsNothing);
     await close(t, e);
   }, variant: mac);
@@ -194,7 +194,7 @@ void main() {
     final r = await app(t);
     await turnOn(t);
     r.cloud.offline = true;
-    await tapKey(t, 'cloud-signout');
+    await pickMore(t, 'cloud-menu', 'signout');
     expect(r.e.c.toastMsg, contains('마감일 알림은 서버에 닿을 때 멈춥니다'));
     expect(r.cloud.devices, hasLength(1));
     r.cloud.offline = false;
@@ -208,11 +208,11 @@ void main() {
     final cloud = FakeCloud();
     final r = await app(t, cloud: cloud, account: await cloud.signedIn('a@ex.com', tokens));
     await turnOn(t);
-    await tapKey(t, 'cloud-signout');
+    await pickMore(t, 'cloud-menu', 'signout');
     await tapKey(t, 'cloud-signin');
     await pickLogin(t, cloud, 'b@ex.com');
     expect(find.byKey(const ValueKey('push-on')), findsOneWidget);
-    await tapKey(t, 'cloud-signout');
+    await pickMore(t, 'cloud-menu', 'signout');
     await tapKey(t, 'cloud-signin');
     await pickLogin(t, cloud, 'a@ex.com');
     expect(textOfPush(t), startsWith('마감일 알림 켜짐'));
@@ -310,7 +310,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('push-on')));
     await settle(t);
     expect(textOfPush(t), '이 기기의 알림 토큰을 받는 중…');
-    await tapKey(t, 'cloud-signout');
+    await pickMore(t, 'cloud-menu', 'signout');
     r.port.tokenHold!.complete();
     await settle(t);
     expect(r.e.c.push!.state, PushState.off);
@@ -326,7 +326,7 @@ void main() {
     await turnOn(t);
     final session = r.e.c.cloud!.api.token!;
     r.cloud.offline = true;
-    await tapKey(t, 'cloud-signout');
+    await pickMore(t, 'cloud-menu', 'signout');
     expect(find.byKey(const ValueKey('cloud-revoke')), findsOneWidget);
     await resume(t); // 아직 오프라인
     expect(find.byKey(const ValueKey('cloud-revoke')), findsOneWidget);
@@ -417,10 +417,10 @@ void main() {
       final tokens = MemoryTokenStore();
       final first = await app(t, cloud: cloud, account: await cloud.signedIn('me@ex.com', tokens));
       final (id, node) = await mapWithNode(t, first.e, cloud);
-      await tapKey(t, 'cloud-signout');
+      await pickMore(t, 'cloud-menu', 'signout');
       await tapAlert(t, first.port, {'kind': 'd1', 'userId': 'u1', 'mapId': id, 'nodeId': node});
-      expect(find.text('클라우드 로그인'), findsOneWidget);
-      await tapText(t, '취소');
+      expect(find.byKey(const ValueKey('signin-google')), findsOneWidget);
+      await tapKey(t, 'dlg-cancel');
       expect(first.e.c.screen, Screen.welcome);
       await tapAlert(t, first.port, {'kind': 'd1', 'userId': 'u1', 'mapId': id, 'nodeId': node});
       await pickLogin(t, cloud, 'me@ex.com');
@@ -443,7 +443,7 @@ void main() {
       await tapText(t, '다른 계정으로 로그인…');
       expect(find.text('다른 계정으로 로그인할까요?'), findsOneWidget);
       await tapText(t, '로그아웃하고 계속');
-      expect(find.text('클라우드 로그인'), findsOneWidget);
+      expect(find.byKey(const ValueKey('signin-google')), findsOneWidget);
       await pickLogin(t, r.cloud, 'other@ex.com', 'Apple');
       expect(r.e.c.cloud!.userId, 'u2');
       expect(r.e.c.cloud!.provider, 'apple');

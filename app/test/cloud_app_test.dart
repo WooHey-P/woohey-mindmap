@@ -5,9 +5,10 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show ValueKey, TextField, CustomPaint;
+import 'package:material_ui/material_ui.dart' show ValueKey, TextField, CustomPaint, Text;
 import 'package:mindmap_core/model.dart' as m;
 import 'package:woohey_mindmap/app/controller.dart';
+import 'package:woohey_mindmap/app/dialogs.dart' show SignInDialog;
 import 'package:woohey_mindmap/app/widgets.dart' show AppButton;
 import 'package:woohey_mindmap/cloud/cloud_account.dart';
 import 'package:woohey_mindmap/cloud/cloud_api.dart';
@@ -44,9 +45,20 @@ Future<void> answer(WidgetTester t, String v) async {
 
 /// 로그인 방식 고르기 대화상자에서 [provider]를 누르고 로그인 창에서 [who]로 로그인
 Future<void> pickLogin(WidgetTester t, FakeCloud cloud, String who, [String provider = 'Google']) async {
-  expect(find.text('클라우드 로그인'), findsOneWidget);
+  expect(find.byType(SignInDialog), findsOneWidget);
   cloud.nextWho = who;
   await t.tap(find.byKey(ValueKey('signin-${provider.toLowerCase()}')));
+  await settle(t);
+}
+
+/// 첫 화면에 보이는 클라우드 계정 이름
+String accountName(WidgetTester t) => t.widget<Text>(find.byKey(const ValueKey('cloud-account'))).data!;
+
+/// 첫 화면 「⋯」([more])를 열어 [item]을 고른다
+Future<void> pickMore(WidgetTester t, String more, String item) async {
+  await t.tap(find.byKey(ValueKey(more)));
+  await settle(t);
+  await t.tap(find.byKey(ValueKey('ctx-$item')));
   await settle(t);
 }
 
@@ -104,7 +116,7 @@ void main() {
     expect(find.byKey(const ValueKey('cloud-signin')), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('cloud-signin')));
     await settle(t);
-    expect(find.text('클라우드 로그인'), findsOneWidget);
+    expect(find.byType(SignInDialog), findsOneWidget);
     expect(find.textContaining('방식이 다르면 다른 계정입니다'), findsOneWidget);
     expect(find.text('Apple로 계속하기'), findsOneWidget);
     expect(find.text('Google 계정으로 계속하기'), findsOneWidget);
@@ -112,7 +124,7 @@ void main() {
     cloud.nextWho = null;
     await t.tap(find.byKey(const ValueKey('signin-google')));
     await settle(t);
-    expect(find.text('클라우드 로그인'), findsNothing);
+    expect(find.byType(SignInDialog), findsNothing);
     expect(e.c.cloud!.signedIn, false);
     // 제공자 거부: 같은 대화상자에 안내
     await t.tap(find.byKey(const ValueKey('cloud-signin')));
@@ -121,14 +133,13 @@ void main() {
     cloud.browserError = 'cancelled';
     await t.tap(find.byKey(const ValueKey('signin-google')));
     await settle(t);
-    expect(find.text('로그인이 취소됐거나 실패했습니다. 다시 시도하세요.'), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('signin-note')), matching: find.text('로그인이 취소됐거나 실패했습니다. 다시 시도하세요.')), findsOneWidget); // 버튼 위 빨간 띠
+    expect(find.descendant(of: find.byKey(const ValueKey('signin-note')), matching: find.text('로그인하지 못했습니다')), findsOneWidget); // 제목이 실패 안내로
     expect(find.descendant(of: find.byKey(const ValueKey('signin-google')), matching: find.byType(CustomPaint)), findsOneWidget); // G 로고
     cloud.browserError = null;
     await pickLogin(t, cloud, 'me@ex.com');
     expect(e.c.cloud!.signedIn, true);
     expect(e.c.toastMsg, contains('클라우드에 로그인했습니다 · me@ex.com'));
-    expect(find.textContaining('클라우드 · me@ex.com'), findsOneWidget);
+    expect(accountName(t), 'me@ex.com');
     expect(find.textContaining('아직 클라우드 맵이 없습니다'), findsOneWidget);
     expect(find.text('0 / 3개 사용'), findsOneWidget);
     await close(t, e);
@@ -164,8 +175,8 @@ void main() {
       await settle(t);
       await pickLogin(t, cloud, 'me@ex.com');
       expect(a.signedIn, true);
-      expect(find.textContaining('클라우드 · me@ex.com'), findsOneWidget);
-      expect(find.text('클라우드 로그인'), findsNothing); // 앞 요청은 조용히 끝남
+      expect(accountName(t), 'me@ex.com');
+      expect(find.byType(SignInDialog), findsNothing); // 앞 요청은 조용히 끝남
       await close(t, e);
     }, variant: mac);
   }
@@ -388,7 +399,7 @@ void main() {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     await settle(t);
-    expect(find.byKey(const ValueKey('cloud-signout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('cloud-menu')), findsOneWidget);
     cloud.sessions.clear();
     await t.runAsync(() => e.c.cloud!.refresh());
     await settle(t);
@@ -402,8 +413,7 @@ void main() {
     final e = await pumpApp(t, whmind: true, cloud: a);
     await savedToCloud(t, e, cloud);
     await menu(t, '시작 화면');
-    await t.tap(find.byKey(const ValueKey('cloud-signout')));
-    await settle(t);
+    await pickMore(t, 'cloud-menu', 'signout');
     await t.runAsync(() async {
       cloud.nextWho = 'b@ex.com';
       await a.signIn('google');
@@ -422,8 +432,7 @@ void main() {
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud);
     await menu(t, '시작 화면');
-    await t.tap(find.byKey(ValueKey('cloud-delete-$id')));
-    await settle(t);
+    await pickMore(t, 'cloud-more-$id', 'delete');
     await tapText(t, '지우기');
     expect(cloud.maps, isEmpty);
     expect(find.text('0 / 3개 사용'), findsOneWidget);
@@ -435,9 +444,8 @@ void main() {
     await tapText(t, '목록에서 지우기');
     await savedToCloud(t, e, cloud, '둘');
     await menu(t, '시작 화면');
-    await t.tap(find.byKey(const ValueKey('cloud-delete-account')));
-    await settle(t);
-    await t.tap(find.text('계정 삭제…').last); // 첫 화면 버튼과 같은 이름 — 대화상자 쪽(위에 그려짐)
+    await pickMore(t, 'cloud-menu', 'delete-account');
+    await t.tap(find.text('계정 삭제…'));
     await settle(t);
     await tapText(t, '삭제');
     expect(cloud.users, isEmpty);
@@ -538,8 +546,7 @@ void main() {
     await pickLogin(t, cloud, 'me@ex.com');
     final id = cloud.maps.keys.single;
     cloud.sessions.clear();
-    await t.tap(find.byKey(ValueKey('cloud-delete-$id')));
-    await settle(t);
+    await pickMore(t, 'cloud-more-$id', 'delete');
     await tapText(t, '지우기');
     expect(e.c.toastMsg, contains('로그인이 끝났습니다'));
     expect(find.byKey(const ValueKey('cloud-signin')), findsOneWidget);

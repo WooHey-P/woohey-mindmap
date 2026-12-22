@@ -6,12 +6,13 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import '../cloud/cloud_api.dart' show CloudProvider;
+import '../cloud/cloud_api.dart' show CloudProvider, expiredError, popupBlockedError, rateError, signInFailedError;
 import '../file/flow.dart' show Btn, BtnKind;
 import '../input/keymap.dart';
 import '../input/router.dart' show appleKeys;
 import '../ui/brand_logo.dart';
 import '../ui/help_table.dart';
+import 'map_sketch.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -131,11 +132,22 @@ class AskDialog extends StatelessWidget {
   }
 }
 
-/// 클라우드 로그인: 방식마다 로고 버튼(위아래로, 서버가 준 순서), 실패하면 [note]를 버튼 위 빨간 띠로. 고른 방식 id(취소·Esc면 null)
+/// 로그인 실패 안내: 무엇이 잘못됐나(제목) + 무엇을 하면 되나(본문). [name] = AccessError.name, null = 로그인은 됐지만 이 기기에 저장 못 함
+({String title, String body}) signInFailure(String? name) => switch (name) {
+      null => (title: '이 기기에 로그인을 저장하지 못했습니다', body: '저장 공간을 확인하고 다시 고르세요.'),
+      expiredError => (title: '로그인 시간이 지났습니다', body: '아래에서 다시 고르면 새로 시작합니다.'),
+      rateError => (title: '시도가 너무 잦습니다', body: '잠시 기다렸다가 다시 고르세요.'),
+      signInFailedError => (title: '로그인하지 못했습니다', body: '취소됐거나 실패했습니다. 아래에서 다시 고르세요.'),
+      popupBlockedError => (title: '로그인 창이 막혔습니다', body: '브라우저에서 이 사이트의 팝업을 허용한 뒤 다시 고르세요.'),
+      _ => (title: '클라우드에 연결하지 못했습니다', body: '인터넷 연결을 확인하고 다시 고르세요.'),
+    };
+
+/// 클라우드 로그인: 맵 그림 → 질문 → 방식 버튼(서버가 준 순서) → 계정 안내. 실패하면 그림의 가지가 끊기고 [failure]가 제목·본문이 된다.
+/// 고른 방식 id(닫기·Esc면 null)
 class SignInDialog extends StatelessWidget {
   final List<CloudProvider> providers;
-  final String? note;
-  const SignInDialog({super.key, required this.providers, this.note});
+  final ({String title, String body})? failure;
+  const SignInDialog({super.key, required this.providers, this.failure});
 
   /// 브랜드 규정 색(Apple: 바탕과 반대인 검정·흰색, Google: 흰 바탕·회색 테두리 / 다크 #131314)
   static (Color, Color, Color)? _brand(String id, Brightness b) => switch ((id, b)) {
@@ -156,58 +168,81 @@ class SignInDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final b = Theme.of(context).brightness;
-    const body = '여러 기기와 웹에서 같은 맵을 열고 고칠 수 있습니다.';
+    final f = failure;
+    final (title, body) = f == null ? ('어떤 계정으로 로그인할까요?', '로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칩니다.') : (f.title, f.body);
+    // 낮은 화면·큰 글자에서는 그림을 빼 버튼이 먼저 보이게 한다
+    final art = MediaQuery.sizeOf(context).height >= 540 && MediaQuery.textScalerOf(context).scale(10) <= 13;
+    final narrow = MediaQuery.sizeOf(context).width < 400;
     return _Frame(
       maxWidth: 380,
       child: Semantics(
         scopesRoute: true,
         namesRoute: true,
-        label: '클라우드 로그인',
-        hint: note ?? body,
+        label: '클라우드 로그인: $title',
+        hint: body,
         explicitChildNodes: true,
         // 큰 글자·낮은 화면에서는 안을 굴린다
-        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _title(context, '클라우드 로그인'),
-          const SizedBox(height: 6),
-          _body(context, body),
-          if (note != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              key: const ValueKey('signin-note'),
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-              decoration: BoxDecoration(color: c.dangerWeak, borderRadius: BorderRadius.circular(8)),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.error_outline, size: 16, color: c.danger)),
-                const SizedBox(width: 8),
-                Expanded(child: Text(note!, style: TextStyle(fontSize: 12.5, color: c.text, height: 1.45))),
+        child: SingleChildScrollView(
+          child: Stack(children: [
+            Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (art) ...[
+                const SizedBox(height: 8),
+                Center(child: MapSketch(key: const ValueKey('signin-art'), root: '내 맵', kids: [for (final t in const ['컴퓨터', '휴대폰', '웹']) (t, c.accent)], broken: f != null, width: narrow ? 172 : 234)),
+                const SizedBox(height: 18),
+              ],
+              Column(key: f == null ? null : const ValueKey('signin-note'), children: [
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: art ? 0 : 36), // 그림이 없으면 닫기 버튼과 같은 줄
+                  child: Semantics(header: true, child: Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, height: 1.35, color: f == null ? c.text : c.danger))),
+                ),
+                const SizedBox(height: 6),
+                Text(body, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.5, color: c.muted)),
               ]),
+              const SizedBox(height: 18),
+              for (final (i, p) in providers.indexed) ...[
+                if (i > 0) const SizedBox(height: 10),
+                AppButton(
+                  key: ValueKey('signin-${p.id}'),
+                  autofocus: i == 0,
+                  height: 48,
+                  padding: EdgeInsets.zero,
+                  colors: _brand(p.id, b),
+                  expand: true,
+                  onPressed: () => Navigator.of(context).pop(p.id),
+                  // 로고는 왼쪽 같은 자리, 문구는 가운데. 넘치면 자르거나 줄이지 않고 줄을 바꾼다
+                  child: Row(children: [
+                    SizedBox.square(dimension: 46, child: Center(child: providerLogo(p.id, ink: _brand(p.id, b)?.$2 ?? c.text))),
+                    Expanded(child: Text(label(p), maxLines: 4, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+                    SizedBox(width: narrow ? 12 : 46), // 좁으면 가운데보다 글자 크기를 지킨다
+                  ]),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: '방식이 다르면 다른 계정입니다.', style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
+                  const TextSpan(text: ' 전에 로그인한 적이 있으면 같은 방식을 고르세요.'),
+                ]),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: c.muted, height: 1.5),
+              ),
+              const SizedBox(height: 4),
+            ]),
+            Positioned(
+              top: 0,
+              right: 0,
+              child: AppButton(
+                key: const ValueKey('dlg-cancel'),
+                icon: true,
+                height: 32,
+                style: BtnStyle.flat,
+                semanticsLabel: '닫기',
+                onPressed: () => Navigator.of(context).pop(),
+                child: Icon(Icons.close, size: 18, color: c.muted),
+              ),
             ),
-          ],
-          const SizedBox(height: 16),
-          for (final (i, p) in providers.indexed) ...[
-            if (i > 0) const SizedBox(height: 8),
-            AppButton(
-              key: ValueKey('signin-${p.id}'),
-              autofocus: i == 0,
-              height: 44,
-              colors: _brand(p.id, b),
-              expand: true,
-              style: BtnStyle.normal,
-              onPressed: () => Navigator.of(context).pop(p.id),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (providerLogo(p.id) case final logo?) ...[logo, const SizedBox(width: 10)],
-                Flexible(child: Text(label(p), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))), // 큰 글자·좁은 화면
-              ]),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Text('처음 로그인한 방식으로 다시 로그인하세요. 방식이 다르면 다른 계정입니다.', style: TextStyle(fontSize: 12, color: c.faint, height: 1.45)),
-          const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerRight,
-            child: AppButton(key: const ValueKey('dlg-cancel'), onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
-          ),
-        ])),
+          ]),
+        ),
       ),
     );
   }

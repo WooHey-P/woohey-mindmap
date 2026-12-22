@@ -19,6 +19,11 @@ void main() {
         (c.accentText, c.accent, 4.5, 'accentText/accent'),
         (c.warn, c.bg, 4.5, 'warn/bg'),
         (c.danger, c.dangerWeak, 4.5, 'danger chip'),
+        (c.danger, c.surface, 4.5, 'danger/surface'),
+        (c.danger, c.bg, 4.5, 'danger/bg'),
+        (c.warn, c.warnWeak, 4.5, 'warn card title'),
+        (c.muted, c.warnWeak, 4.5, 'warn card text'),
+        (c.warn, c.surface, 4.5, 'warn/surface'),
         (c.controlLine, c.surface, 3.0, 'control line'),
         (c.focus, c.bg, 3.0, 'focus ring'),
       ]) {

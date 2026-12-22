@@ -1080,7 +1080,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   WelcomeCloud? get welcomeCloud {
     final c = cloud;
     if (c == null) return null;
-    return WelcomeCloud(account: c, signIn: signInCloud, open: openCloudMap, delete: deleteCloudMap, signOut: signOutCloud, deleteAccount: deleteCloudAccount, retry: c.refresh, push: push);
+    return WelcomeCloud(account: c, signIn: signInCloud, open: openCloudMap, delete: deleteCloudMap, signOut: signOutCloud, deleteAccount: deleteCloudAccount, retry: c.refresh, menu: (at, items) => _modal<String>(ContextMenu(at: at, items: items), dim: false), push: push);
   }
 
   /// 로그인 대화상자: 로그인 방식 → 브라우저. 로그인하면 true(취소·실패면 false, 화면은 그대로).
@@ -1097,7 +1097,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       if (ok != 'ok') return false;
       await signOutCloud();
     }
-    String? note;
+    ({String title, String body})? failure;
     for (;;) {
       final List<CloudProvider> ps;
       try {
@@ -1114,7 +1114,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         toast('지금은 클라우드에 로그인할 수 없습니다. 잠시 뒤에 다시 시도하세요.');
         return false;
       }
-      final pick = await _modal<String>(SignInDialog(providers: ps, note: note));
+      final pick = await _modal<String>(SignInDialog(providers: ps, failure: failure));
       if (pick == null) return false;
       toast('브라우저에서 로그인을 마치세요…');
       try {
@@ -1124,16 +1124,10 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         return true;
       } on AccessError catch (e) {
         if (e.name == cancelledError) return false; // 로그인 창을 닫음: 원래 화면 그대로
-        note = switch (e.name) {
-          expiredError => '로그인 시간이 지났습니다. 다시 시도하세요.',
-          rateError => '시도가 너무 잦습니다. 잠시 뒤에 다시 시도하세요.',
-          signInFailedError => '로그인이 취소됐거나 실패했습니다. 다시 시도하세요.',
-          popupBlockedError => '브라우저가 로그인 창을 막았습니다. 이 사이트의 팝업을 허용한 뒤 다시 누르세요.',
-          _ => '클라우드에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
-        };
+        failure = signInFailure(e.name);
       } catch (_) {
         // 이 기기에 로그인을 남기지 못함(세션은 서버에서 폐기했다)
-        note = '로그인했지만 이 기기에 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.';
+        failure = signInFailure(null);
       }
     }
   }
