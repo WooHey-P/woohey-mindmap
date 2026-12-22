@@ -37,6 +37,9 @@ included — and Markdown (`.md`) can be imported and exported.
 - **Outline panel** kept in sync with the map both ways, sharing one undo history.
 - **Notes** for the body text under a node (`⌥Enter`).
 - **Paste** Markdown or XMind-style indented text as subtrees.
+- **Cloud (optional)** — sign in with Google or Apple to keep up to 3 maps in the cloud and open and edit the
+  same map live from the apps and the web. The Android app can also notify you of deadlines. Without signing
+  in, maps are never uploaded.
 - **Safe saving** — maps opened from a file auto-save after 3 seconds, external changes are detected
   before writing, unsaved work is backed up, and a copy of the original is kept if a write fails midway.
 - **Korean IME aware** — commands never fire while a character is being composed.
@@ -44,7 +47,7 @@ included — and Markdown (`.md`) can be imported and exported.
 
 ## Platforms
 
-Get the current release (v0.1.6) from the [download page](https://woohey-mindmap.woohey-p.com/download)
+Get the current release (v0.2.0) from the [download page](https://woohey-mindmap.woohey-p.com/download)
 or [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest).
 
 | Platform | Status |
