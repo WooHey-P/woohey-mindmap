@@ -45,6 +45,7 @@ wt=/tmp/woohey-mindmap-release
 git -C "$repo" worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
 git -C "$repo" worktree add --detach "$wt" "$head"
 trap 'git -C "$repo" worktree remove --force "$wt"' EXIT
+(cd "$wt/server" && npm ci --silent)   # the server is deployed with the wrangler version it pins
 (cd "$wt/app" && sh tool/build_release.sh)
 (cd "$wt" && sh site/build.sh)
 
@@ -67,7 +68,7 @@ else
   # shellcheck disable=SC2086
   gh release create "$tag" --repo WooHey-P/woohey-mindmap --target "$head" --title "$tag" --notes-file "$notes" --latest $files
 fi
-(cd "$wt" && wrangler deploy)
+(cd "$wt" && WRANGLER_HIDE_BANNER=true server/node_modules/.bin/wrangler deploy --config wrangler.jsonc)
 
 # --- what users get ---
 for f in woohey-mindmap-macos.dmg woohey-mindmap-android.apk; do
