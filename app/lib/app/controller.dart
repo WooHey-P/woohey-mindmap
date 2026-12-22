@@ -1114,11 +1114,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         toast('지금은 클라우드에 로그인할 수 없습니다. 잠시 뒤에 다시 시도하세요.');
         return false;
       }
-      final pick = await ask('클라우드 로그인', note ?? '로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칠 수 있습니다. 처음 로그인한 방식과 같은 방식을 고르세요. 방식이 다르면 다른 계정입니다.', [
-        const Btn('취소', 'cancel'),
-        for (final (i, p) in ps.indexed) Btn('${p.name} 계정으로 계속하기', p.id, kind: BtnKind.primary, start: i == 0),
-      ]);
-      if (pick == null || pick == 'cancel') return false;
+      final pick = await _modal<String>(SignInDialog(providers: ps, note: note));
+      if (pick == null) return false;
       toast('브라우저에서 로그인을 마치세요…');
       try {
         await c.signIn(pick);

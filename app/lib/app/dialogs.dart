@@ -6,9 +6,11 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../cloud/cloud_api.dart' show CloudProvider;
 import '../file/flow.dart' show Btn, BtnKind;
 import '../input/keymap.dart';
 import '../input/router.dart' show appleKeys;
+import '../ui/brand_logo.dart';
 import '../ui/help_table.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -124,6 +126,88 @@ class AskDialog extends StatelessWidget {
               ),
           ]),
         ]),
+      ),
+    );
+  }
+}
+
+/// 클라우드 로그인: 방식마다 로고 버튼(위아래로, 서버가 준 순서), 실패하면 [note]를 버튼 위 빨간 띠로. 고른 방식 id(취소·Esc면 null)
+class SignInDialog extends StatelessWidget {
+  final List<CloudProvider> providers;
+  final String? note;
+  const SignInDialog({super.key, required this.providers, this.note});
+
+  /// 브랜드 규정 색(Apple: 바탕과 반대인 검정·흰색, Google: 흰 바탕·회색 테두리 / 다크 #131314)
+  static (Color, Color, Color)? _brand(String id, Brightness b) => switch ((id, b)) {
+    ('apple', Brightness.light) => (const Color(0xFF000000), const Color(0xFFFFFFFF), const Color(0xFF000000)),
+    ('apple', Brightness.dark) => (const Color(0xFFFFFFFF), const Color(0xFF000000), const Color(0xFFFFFFFF)),
+    ('google', Brightness.light) => (const Color(0xFFFFFFFF), const Color(0xFF1F1F1F), const Color(0xFF747775)),
+    ('google', Brightness.dark) => (const Color(0xFF131314), const Color(0xFFE3E3E3), const Color(0xFF8E918F)),
+    _ => null,
+  };
+
+  /// 제공자가 정한 문구(Apple「Apple로 계속하기」· Google「Google 계정으로 계속하기」)
+  static String label(CloudProvider p) => switch (p.id) {
+    'apple' => 'Apple로 계속하기',
+    _ => '${p.name} 계정으로 계속하기',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final b = Theme.of(context).brightness;
+    const body = '여러 기기와 웹에서 같은 맵을 열고 고칠 수 있습니다.';
+    return _Frame(
+      maxWidth: 380,
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        label: '클라우드 로그인',
+        hint: note ?? body,
+        explicitChildNodes: true,
+        // 큰 글자·낮은 화면에서는 안을 굴린다
+        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _title(context, '클라우드 로그인'),
+          const SizedBox(height: 6),
+          _body(context, body),
+          if (note != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const ValueKey('signin-note'),
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(color: c.dangerWeak, borderRadius: BorderRadius.circular(8)),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.error_outline, size: 16, color: c.danger)),
+                const SizedBox(width: 8),
+                Expanded(child: Text(note!, style: TextStyle(fontSize: 12.5, color: c.text, height: 1.45))),
+              ]),
+            ),
+          ],
+          const SizedBox(height: 16),
+          for (final (i, p) in providers.indexed) ...[
+            if (i > 0) const SizedBox(height: 8),
+            AppButton(
+              key: ValueKey('signin-${p.id}'),
+              autofocus: i == 0,
+              height: 44,
+              colors: _brand(p.id, b),
+              expand: true,
+              style: BtnStyle.normal,
+              onPressed: () => Navigator.of(context).pop(p.id),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (providerLogo(p.id) case final logo?) ...[logo, const SizedBox(width: 10)],
+                Flexible(child: Text(label(p), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))), // 큰 글자·좁은 화면
+              ]),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Text('처음 로그인한 방식으로 다시 로그인하세요. 방식이 다르면 다른 계정입니다.', style: TextStyle(fontSize: 12, color: c.faint, height: 1.45)),
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerRight,
+            child: AppButton(key: const ValueKey('dlg-cancel'), onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
+          ),
+        ])),
       ),
     );
   }

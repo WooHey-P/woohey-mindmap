@@ -5,7 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show ValueKey, TextField;
+import 'package:material_ui/material_ui.dart' show ValueKey, TextField, CustomPaint;
 import 'package:mindmap_core/model.dart' as m;
 import 'package:woohey_mindmap/app/controller.dart';
 import 'package:woohey_mindmap/app/widgets.dart' show AppButton;
@@ -46,7 +46,7 @@ Future<void> answer(WidgetTester t, String v) async {
 Future<void> pickLogin(WidgetTester t, FakeCloud cloud, String who, [String provider = 'Google']) async {
   expect(find.text('클라우드 로그인'), findsOneWidget);
   cloud.nextWho = who;
-  await t.tap(find.text('$provider 계정으로 계속하기'));
+  await t.tap(find.byKey(ValueKey('signin-${provider.toLowerCase()}')));
   await settle(t);
 }
 
@@ -106,11 +106,12 @@ void main() {
     await settle(t);
     expect(find.text('클라우드 로그인'), findsOneWidget);
     expect(find.textContaining('방식이 다르면 다른 계정입니다'), findsOneWidget);
-    expect(find.text('Apple 계정으로 계속하기'), findsOneWidget);
+    expect(find.text('Apple로 계속하기'), findsOneWidget);
     expect(find.text('Google 계정으로 계속하기'), findsOneWidget);
     // 로그인 창을 닫음: 대화상자 없이 원래 화면
     cloud.nextWho = null;
-    await tapText(t, 'Google 계정으로 계속하기');
+    await t.tap(find.byKey(const ValueKey('signin-google')));
+    await settle(t);
     expect(find.text('클라우드 로그인'), findsNothing);
     expect(e.c.cloud!.signedIn, false);
     // 제공자 거부: 같은 대화상자에 안내
@@ -118,8 +119,11 @@ void main() {
     await settle(t);
     cloud.nextWho = 'me@ex.com';
     cloud.browserError = 'cancelled';
-    await tapText(t, 'Google 계정으로 계속하기');
+    await t.tap(find.byKey(const ValueKey('signin-google')));
+    await settle(t);
     expect(find.text('로그인이 취소됐거나 실패했습니다. 다시 시도하세요.'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('signin-note')), matching: find.text('로그인이 취소됐거나 실패했습니다. 다시 시도하세요.')), findsOneWidget); // 버튼 위 빨간 띠
+    expect(find.descendant(of: find.byKey(const ValueKey('signin-google')), matching: find.byType(CustomPaint)), findsOneWidget); // G 로고
     cloud.browserError = null;
     await pickLogin(t, cloud, 'me@ex.com');
     expect(e.c.cloud!.signedIn, true);
@@ -145,7 +149,7 @@ void main() {
       await settle(t);
       await t.tap(find.byKey(const ValueKey('cloud-signin')));
       await settle(t);
-      await t.tap(find.text('Apple 계정으로 계속하기'));
+      await t.tap(find.byKey(const ValueKey('signin-apple')));
       await t.pump();
       expect(a.canSignIn, reopen);
       if (!reopen) {

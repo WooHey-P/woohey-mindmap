@@ -27,6 +27,8 @@ class AppButton extends StatefulWidget {
   final double fontSize;
   final EdgeInsets padding;
   final bool pill; // 소개 페이지 .btn처럼 알약(첫 화면 시작 버튼)
+  final (Color bg, Color fg, Color border)? colors; // 정해진 색(로그인 제공자 버튼 등) — style보다 앞선다
+  final bool expand; // 가로 꽉 채움(로그인 제공자 버튼)
   const AppButton({
     super.key,
     required this.child,
@@ -42,6 +44,8 @@ class AppButton extends StatefulWidget {
     this.fontSize = 13,
     this.padding = const EdgeInsets.symmetric(horizontal: 10),
     this.pill = false,
+    this.colors,
+    this.expand = false,
   });
 
   @override
@@ -56,7 +60,7 @@ class _AppButtonState extends State<AppButton> {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final w = widget;
-    final (bg, fg, border) = switch (w.style) {
+    final (bg, fg, border) = w.colors ?? switch (w.style) {
       BtnStyle.primary => (c.accent, c.accentText, c.accent),
       BtnStyle.danger => (c.surface, c.danger, c.danger),
       BtnStyle.ghost => (Colors.transparent, c.text, _hover ? c.controlLine : Colors.transparent),
@@ -65,11 +69,11 @@ class _AppButtonState extends State<AppButton> {
     };
     final box = Container(
       height: w.style == BtnStyle.ghost && w.height == 30 ? 26 : w.height,
-      width: w.icon ? w.height : null,
+      width: w.icon ? w.height : (w.expand ? double.infinity : null),
       padding: w.icon ? EdgeInsets.zero : w.padding,
       decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(w.pill ? 999 : 8)),
       child: Center(
-        widthFactor: 1,
+        widthFactor: w.expand ? null : 1,
         child: DefaultTextStyle.merge(
         style: TextStyle(color: fg, fontSize: w.fontSize, fontWeight: w.style == BtnStyle.primary ? FontWeight.w600 : FontWeight.w400, height: 1.2),
         maxLines: 1,
