@@ -43,14 +43,14 @@
     </ul>
     <h2>클라우드 기능</h2>
     <ul>
-      <li><strong>이메일 주소</strong>: 계정을 만들고 로그인 코드를 보내는 데 씁니다. 로그인 코드는 해시로만 저장하고 10분 뒤 만료됩니다.</li>
+      <li><strong>Google·Apple 로그인</strong>: 로그인한 서비스에서 받은 고유 ID로 계정을 구분하고, 함께 받은 이메일 주소와 이름은 앱에 계정을 표시하는 데만 씁니다(Apple의 「나의 이메일 가리기」를 고르면 Apple이 만든 주소를 받습니다). 비밀번호는 받지 않습니다. Apple로 로그인하면 계정 삭제 때 Apple에 로그인 취소를 요청하려고 Apple이 준 토큰을 암호화해 보관합니다.</li>
       <li><strong>클라우드에 저장한 맵</strong>: 맵 이름, 내용(그림 포함)을 저장해 내 다른 기기에서 열고 함께 편집할 수 있게 합니다. 실시간 편집 중에는 내 다른 기기에 기기 종류(예: 「iPhone」「웹」)와 선택한 토픽이 보입니다.</li>
       <li><strong>마감 알림</strong>: 알림을 켠 기기의 알림 토큰, 기기 종류, 시간대와, 마감이 있는 토픽의 제목·날짜를 저장합니다. 알림 내용(토픽 제목·맵 이름)은 Google Firebase Cloud Messaging과 Apple 푸시 알림 서비스를 거쳐 전달됩니다.</li>
       <li><strong>로그인 상태</strong>: 로그인 토큰은 해시로만 저장합니다. 180일 동안 쓰지 않으면 지웁니다.</li>
-      <li><strong>남용 방지</strong>: 로그인 코드 요청 횟수를 세려고 IP 주소와 이메일 주소를 최대 하루 보관한 뒤 지웁니다.</li>
+      <li><strong>남용 방지</strong>: 로그인 시도 횟수를 세려고 IP 주소를 최대 하루 보관한 뒤 지웁니다.</li>
       <li>이 정보는 위 기능을 제공하는 데만 쓰고, 팔거나 광고에 쓰지 않습니다. 서비스 운영과 장애 대응 외에는 맵 내용을 열어 보지 않습니다.</li>
-      <li>서버와 저장소는 Cloudflare(Workers·D1·R2·Email)가 운영하며, 정보는 Cloudflare의 데이터 센터에 저장됩니다.</li>
-      <li><strong>삭제</strong>: 앱에서 맵을 지우면 그 맵이, 「계정 삭제」를 누르면 계정과 클라우드 맵·알림 정보가 모두 지워집니다. 로그아웃하면 그 기기의 알림 토큰을 지웁니다.</li>
+      <li>서버와 저장소는 Cloudflare(Workers·D1·R2)가 운영하며, 정보는 Cloudflare의 데이터 센터에 저장됩니다.</li>
+      <li><strong>삭제</strong>: 앱에서 맵을 지우면 그 맵이, 「계정 삭제」를 누르면 계정과 클라우드 맵·알림 정보·로그인 정보가 모두 지워지고, Apple로 로그인했다면 Apple에 로그인 취소를 요청합니다. Apple 계정 설정에서 이 앱의 Apple 로그인을 끊으면 모든 기기에서 로그아웃되고, Apple 계정을 삭제하면 이 앱의 계정도 지웁니다(다른 로그인 방식이 없을 때). 로그아웃하면 그 기기의 알림 토큰을 지웁니다.</li>
     </ul>
     <h2>이 사이트</h2>
     <ul>
@@ -74,14 +74,14 @@
     </ul>
     <h2>Cloud features</h2>
     <ul>
-      <li><strong>Email address</strong>: used to create your account and send sign-in codes. Codes are stored only as hashes and expire after 10 minutes.</li>
+      <li><strong>Sign in with Google or Apple</strong>: your account is identified by the unique ID from the service you sign in with. The email address and name it shares are used only to show your account in the app (if you choose Apple’s “Hide My Email”, we receive an address Apple creates). We never receive your password. If you sign in with Apple, the token Apple provides is stored encrypted so we can ask Apple to revoke the sign-in when you delete your account.</li>
       <li><strong>Maps saved to the cloud</strong>: the map name and contents (including images) are stored so you can open and edit them together from your other devices. During live editing, your other devices see the device type (for example “iPhone” or “Web”) and the selected topic.</li>
       <li><strong>Deadline notifications</strong>: for devices with notifications on, the notification token, device type and time zone are stored, along with the title and date of topics that have a deadline. Notification content (topic title and map name) is delivered through Google Firebase Cloud Messaging and the Apple Push Notification service.</li>
       <li><strong>Sign-in state</strong>: sign-in tokens are stored only as hashes and deleted after 180 days without use.</li>
-      <li><strong>Abuse prevention</strong>: to count sign-in code requests, IP addresses and email addresses are kept for up to one day and then deleted.</li>
+      <li><strong>Abuse prevention</strong>: to count sign-in attempts, IP addresses are kept for up to one day and then deleted.</li>
       <li>This information is used only to provide these features. It is never sold or used for advertising. Map contents are not looked at except to operate the service and fix problems.</li>
-      <li>The server and storage are run on Cloudflare (Workers, D1, R2, Email), and the data is stored in Cloudflare’s data centers.</li>
-      <li><strong>Deletion</strong>: deleting a map in the app deletes it; “Delete account” deletes your account and all of your cloud maps and notification data. Signing out deletes that device’s notification token.</li>
+      <li>The server and storage are run on Cloudflare (Workers, D1, R2), and the data is stored in Cloudflare’s data centers.</li>
+      <li><strong>Deletion</strong>: deleting a map in the app deletes it; “Delete account” deletes your account and all of your cloud maps, notification data and sign-in data, and asks Apple to revoke the sign-in if you used Apple. If you stop using Sign in with Apple for this app in your Apple Account settings, you are signed out on all devices; if you delete your Apple Account, your account here is deleted too (unless it has another sign-in method). Signing out deletes that device’s notification token.</li>
     </ul>
     <h2>This site</h2>
     <ul>

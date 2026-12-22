@@ -1,5 +1,5 @@
-// 클라우드 API(/api/*) — 이메일 코드 로그인, 맵 저장(R2 바이트 + D1 rev). /api 밖은 정적 자산
-import { auth, deleteAccount, logout, me, requestCode, verifyCode } from './auth';
+// 클라우드 API(/api/*) — 제공자 로그인(Google·Apple…), 맵 저장(R2 바이트 + D1 rev). /api 밖은 정적 자산
+import { appleNotify, auth, callback, deleteAccount, exchange, listProviders, logout, me, start } from './auth';
 import { cron } from './cron';
 import { deleteDevice, putDevice } from './devices';
 import { connect, getRes, putRes, ticket } from './live';
@@ -28,8 +28,13 @@ export default {
 async function route(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const p = url.pathname;
   const m = req.method;
-  if (p === '/api/auth/code' && m === 'POST') return requestCode(req, env);
-  if (p === '/api/auth/verify' && m === 'POST') return verifyCode(req, env);
+  // 로그인 입구는 Bearer 검사 앞(로그인 전 요청). Apple 콜백은 교차 사이트 form POST
+  if (p === '/api/auth/providers' && m === 'GET') return listProviders(env);
+  if (p === '/api/auth/exchange' && m === 'POST') return exchange(req, env);
+  if (p === '/api/auth/apple/notify' && m === 'POST') return appleNotify(req, env, ctx);
+  const ap = /^\/api\/auth\/([a-z0-9]+)\/(start|callback)$/.exec(p);
+  if (ap?.[2] === 'start' && m === 'GET') return start(req, url, ap[1], env);
+  if (ap?.[2] === 'callback' && (m === 'GET' || m === 'POST')) return callback(req, url, ap[1], env);
   const live = env.LIVE === 'true';
   // 실시간 연결은 Bearer 대신 입장권(브라우저 WebSocket은 헤더를 못 붙인다)
   const lv = /^\/api\/maps\/([0-9a-f-]{36})\/live$/.exec(p)?.[1];

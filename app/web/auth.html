@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- 로그인 창이 돌아오는 곳(서버 /api/auth/*/callback → /app/auth.html?h=…). 같은 출처의 앱 창에 주소를 넘기고 닫는다(flutter_web_auth_2).
+     h는 앱 창이 가진 verifier 없이는 쓸 수 없다. 외부 자원을 불러오지 않는다(Referer로 주소가 새지 않게) -->
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width">
+<title>woohey-mindmap 로그인</title>
+<p style="font:16px system-ui;margin:2em">로그인을 마쳤습니다. 창이 저절로 닫히지 않으면 닫고 앱으로 돌아가세요.</p>
+<script>
+  (function () {
+    var message = { 'flutter-web-auth-2': window.location.href };
+    if (window.opener) {
+      window.opener.postMessage(message, window.location.origin);
+      window.close();
+    } else if (window.parent && window.parent !== window) {
+      window.parent.postMessage(message, window.location.origin);
+    } else {
+      localStorage.setItem('flutter-web-auth-2', window.location.href);
+      window.close();
+    }
+  })();
+</script>

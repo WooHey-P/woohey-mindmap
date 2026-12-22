@@ -2,7 +2,7 @@
 // Build first: sh site/build.sh (assembles build/site), then: wrangler deploy
 // No SPA fallback: a missing file is a 404, never index.html.
 // D1 is bound by name only (no database_id in this public repo): wrangler connects to the existing database on deploy.
-// Before the first deploy: create D1 and R2, apply migrations (--remote), onboard the mail domain, set the FCM_SA secret.
+// Before the first deploy: create D1 and R2, apply migrations (--remote), set secrets: FCM_SA, GOOGLE_CLIENT_ID/SECRET, APPLE_TEAM_ID/SERVICES_ID/KEY_ID/PRIVATE_KEY, AUTH_ENC_KEYS/KEY_ID.
 {
   "name": "woohey-mindmap",
   "compatibility_date": "2026-12-01",
@@ -16,6 +16,5 @@
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "MapRoom" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MapRoom"] }],
   "triggers": { "crons": ["*/15 * * * *"] },
-  "send_email": [{ "name": "MAIL" }],
-  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "MAIL_FROM": "mindmap@woohey-p.com", "LIVE": "true" }
+  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "AUTH_ORIGIN": "https://woohey-mindmap.woohey-p.com", "LIVE": "true" }
 }

@@ -674,7 +674,8 @@ class FileFlow {
   }
 
   /// 클라우드 로그인 대화상자(컨트롤러가 꽂는다). 로그인하면 true
-  Future<bool> Function()? cloudSignIn;
+  /// 로그인(이미 로그인했으면 true). [switchAccount]면 지금 계정에서 로그아웃하고 다른 계정으로
+  Future<bool> Function({bool switchAccount})? cloudSignIn;
 
   /// 클라우드 오류를 사람 말로(문장 끝 마침표까지)
   static String _cloudWhy(Object e) => switch (errName(e)) {
@@ -697,12 +698,19 @@ class FileFlow {
     ]);
     if (c == 'saveas') return _isCurrent(s) && await _saveAsNow(s, true);
     if (c != 'login' || !_isCurrent(s)) return false;
-    if (!await (cloudSignIn?.call() ?? Future.value(false))) return false;
-    if (await fa.permission(req.h!, write: true, request: false) != Perm.granted) {
-      await _info('이 맵에 저장할 수 없습니다', '「${req.h!.name}」은(는) 다른 클라우드 계정의 맵입니다. 다른 이름으로 저장하세요. 편집 내용은 그대로 있습니다.');
-      return false;
+    // 다른 계정이면 계정을 바꿔 다시(막다른 길 없이): 바꾸기·다른 이름 저장·취소
+    for (var swap = false;; swap = true) {
+      if (!await (cloudSignIn?.call(switchAccount: swap) ?? Future.value(false))) return false;
+      if (!_isCurrent(s)) return false;
+      if (await fa.permission(req.h!, write: true, request: false) == Perm.granted) return _saveTo(_capture(s, req.h));
+      final again = await h.ask('이 맵에 저장할 수 없습니다', '「${req.h!.name}」은(는) 다른 클라우드 계정의 맵입니다. 그 맵을 만든 계정으로 로그인하거나 다른 이름으로 저장하세요. 편집 내용은 그대로 있습니다.', const [
+        Btn('취소', 'cancel'),
+        Btn('다른 이름으로 저장', 'saveas'),
+        Btn('다른 계정으로 로그인…', 'switch', kind: BtnKind.primary, start: true),
+      ]);
+      if (again == 'saveas') return _isCurrent(s) && await _saveAsNow(s, true);
+      if (again != 'switch' || !_isCurrent(s)) return false;
     }
-    return _saveTo(_capture(s, req.h));
   }
 
   Future<String?> _info(String title, String body) => h.ask(title, body, const [Btn('확인', 'ok', kind: BtnKind.primary, start: true)]);

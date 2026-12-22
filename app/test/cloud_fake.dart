@@ -3,11 +3,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:woohey_mindmap/cloud/cloud_account.dart';
 import 'package:woohey_mindmap/cloud/cloud_api.dart';
 import 'package:woohey_mindmap/cloud/tokens.dart';
+import 'package:woohey_mindmap/file/access.dart';
 
 class FakeMap {
   final String id;
@@ -20,9 +22,20 @@ class FakeMap {
 }
 
 class FakeCloud {
-  final users = <String, String>{}; // email → userId
+  final users = <String, String>{}; // 'provider:subject' → userId (같은 이메일도 제공자가 다르면 다른 계정)
   final sessions = <String, String>{}; // token → userId
-  final codes = <String, String>{}; // email → code
+  final displays = <String, ({String display, String provider})>{}; // userId → 최근 로그인 신원
+  final handoffs = <String, ({String uid, String challenge, String display, String provider})>{};
+
+  /// 서버가 켠 로그인 방식
+  var providers = <(String, String)>[('apple', 'Apple'), ('google', 'Google')];
+
+  /// 다음 로그인 창에서 고를 신원(subject). null = 사용자가 창을 닫음
+  String? nextWho = 'me@ex.com';
+
+  /// 있으면 로그인 창이 서버 오류로 돌아온다(?error=…)
+  String? browserError;
+  final starts = <Uri>[];
   final maps = <String, FakeMap>{};
 
   /// 알림 기기: FCM 토큰 → (세션 토큰, tz). 서버처럼 로그아웃·계정 삭제와 함께 사라진다
@@ -66,13 +79,26 @@ class FakeCloud {
 
   http.Client client() => MockClient(_handle);
 
-  CloudAccount account([TokenStore? tokens]) => CloudAccount(CloudApi(Uri.parse('https://cloud.test'), client()), tokens ?? MemoryTokenStore());
+  CloudAccount account([TokenStore? tokens]) => CloudAccount(CloudApi(Uri.parse('https://cloud.test'), client()), tokens ?? MemoryTokenStore(), browser: browser);
 
-  /// 로그인한 계정을 바로 만든다(코드 단계 생략)
-  Future<CloudAccount> signedIn(String email, [TokenStore? tokens]) async {
+  /// 로그인 창 흉내: 서버가 제공자와 끝낸 것처럼 handoff를 만들어 돌아온 주소를 준다
+  Future<Uri> browser(Uri start, String scheme) async {
+    starts.add(start);
+    final who = nextWho;
+    if (who == null) throw const AccessError(cancelledError, '창을 닫음');
+    if (browserError case final e?) return Uri.parse('$scheme://auth?error=$e');
+    final provider = start.pathSegments[2];
+    final uid = users.putIfAbsent('$provider:$who', () => 'u${users.length + 1}');
+    final h = 'h${handoffs.length + 1}_${starts.length}';
+    handoffs[h] = (uid: uid, challenge: start.queryParameters['challenge']!, display: who, provider: provider);
+    return Uri.parse('$scheme://auth?h=$h');
+  }
+
+  /// 로그인한 계정을 바로 만든다
+  Future<CloudAccount> signedIn(String who, [TokenStore? tokens, String provider = 'google']) async {
     final a = account(tokens);
-    await a.requestCode(email);
-    await a.signIn(email, codes[email]!);
+    nextWho = who;
+    await a.signIn(provider);
     return a;
   }
 
@@ -86,21 +112,17 @@ class FakeCloud {
     if (holdMethod == null || holdMethod == r.method) await hold?.future;
     if (offline) throw http.ClientException('offline');
     final p = r.url.path;
-    if (p == '/api/auth/code') {
-      final email = (jsonDecode(r.body) as Map)['email'] as String;
-      codes[email] = '123456';
-      return _json({'ok': true});
-    }
-    if (p == '/api/auth/verify') {
+    if (p == '/api/auth/providers') return _json({'providers': [for (final (id, name) in providers) {'id': id, 'name': name}]});
+    if (p == '/api/auth/exchange') {
       final b = jsonDecode(r.body) as Map;
-      final email = b['email'] as String;
-      if (codes[email] == null) return _err(410, 'expired');
-      if (codes[email] != b['code']) return _err(401, 'wrong');
-      codes.remove(email);
-      final uid = users.putIfAbsent(email, () => 'u${users.length + 1}');
+      final ho = handoffs[b['h']];
+      final challenge = base64Url.encode(sha256.convert(utf8.encode(b['verifier'] as String)).bytes).replaceAll('=', '');
+      if (ho == null || ho.challenge != challenge || !users.containsValue(ho.uid)) return _err(410, 'expired');
+      handoffs.remove(b['h']);
       final token = 'tok_${sessions.length + 1}_${'x' * 24}';
-      sessions[token] = uid;
-      return _json({'token': token, 'email': email, 'userId': uid});
+      sessions[token] = ho.uid;
+      displays[ho.uid] = (display: ho.display, provider: ho.provider);
+      return _json({'token': token, 'userId': ho.uid, 'display': ho.display, 'provider': ho.provider});
     }
     final auth = r.headers['Authorization'];
     final uid = auth == null ? null : sessions[auth.substring(7)];
@@ -112,8 +134,8 @@ class FakeCloud {
       return _json({'ok': true});
     }
     if (p == '/api/me' && r.method == 'GET') {
-      final email = users.entries.firstWhere((e) => e.value == uid).key;
-      return _json({'email': email, 'userId': uid, 'maps': mine.length, 'limit': limit, 'maxBytes': maxBytes});
+      final d = displays[uid];
+      return _json({'display': d?.display ?? '', 'provider': d?.provider ?? '', 'userId': uid, 'maps': mine.length, 'limit': limit, 'maxBytes': maxBytes});
     }
     if (p == '/api/me' && r.method == 'DELETE') {
       maps.removeWhere((_, m) => m.user == uid);

@@ -1,6 +1,6 @@
 // 15분마다: 정리 → 옛 맵 색인 → 기기별로 현지 9~15시면 마감 하루 전(d1)·당일(d0) 알림.
 // 기기별 발송 기록(sends)을 먼저 선점하고 보낸다 — 최소 한 번(드물게 두 번), 동시 실행에도 한 번 선점
-import { sessionIdle } from './auth';
+import { runRevokes, sessionIdle } from './auth';
 import { indexStmts } from './maps';
 import { type Msg, type Push, pusher } from './push';
 import { type Env, purge } from './util';
@@ -41,12 +41,19 @@ export async function cron(env: Env, now = Date.now(), push: Push | null = pushe
     db.prepare('DELETE FROM sends WHERE at < ?').bind(now - 30 * day),
     // 요청이 없어 만료 정리가 안 돈 세션의 기기
     db.prepare('DELETE FROM devices WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE hash = devices.session AND used_at > ?)').bind(now - sessionIdle),
-    // 지난 기록 — 발송 제한 키에 이메일·IP가 남는다(개인정보 처리방침의 보관 기간)
+    // 지난 기록 — 요청 제한 키에 IP가 남는다(개인정보 처리방침의 보관 기간)
     db.prepare('DELETE FROM sessions WHERE used_at <= ?').bind(now - sessionIdle),
     db.prepare('DELETE FROM limits WHERE window_start < ?').bind(now - day),
-    db.prepare('DELETE FROM codes WHERE expires_at < ?').bind(now),
+    db.prepare('DELETE FROM auth_states WHERE exp < ?').bind(now),
+    db.prepare('DELETE FROM handoffs WHERE exp < ?').bind(now),
     db.prepare('DELETE FROM tickets WHERE exp < ?').bind(now),
   ]);
+  // 제공자 토큰 취소는 푸시 설정과 무관하게
+  try {
+    await runRevokes(env, now);
+  } catch (e) {
+    console.error('revokes', e instanceof Error ? e.message : 'error');
+  }
   if (!push) {
     console.error('push: FCM_SA 없음 — 발송 건너뜀');
     return;

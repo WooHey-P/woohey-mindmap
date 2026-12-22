@@ -157,17 +157,19 @@ describe('시간대', () => {
 });
 
 describe('지난 기록 정리', () => {
-  it('cron이 하루 지난 발송 제한·만료 코드·입장권·오래 안 쓴 세션을 지운다', async () => {
+  it('cron이 하루 지난 요청 제한·만료 로그인 상태·handoff·입장권·오래 안 쓴 세션을 지운다', async () => {
     const now = seoul0930, old = now - 2 * 86_400_000;
     await E.DB.batch([
       E.DB.prepare('INSERT INTO limits VALUES (?, ?, 1), (?, ?, 1)').bind('send:ip:192.0.2.1', old, 'send:ip:192.0.2.2', now),
-      E.DB.prepare('INSERT INTO codes VALUES (?, ?, ?, 0), (?, ?, ?, 0)').bind('gone@ex.com', 'h', now - 1, 'keep@ex.com', 'h', now + 60_000),
+      E.DB.prepare("INSERT INTO auth_states VALUES ('st-gone', 'dev', 'app', 'c', NULL, 'n', ?), ('st-keep', 'dev', 'app', 'c', NULL, 'n', ?)").bind(now - 1, now + 60_000),
+      E.DB.prepare("INSERT INTO handoffs VALUES ('h-gone', 'u', 'c', 'dev', ?), ('h-keep', 'u', 'c', 'dev', ?)").bind(now - 1, now + 60_000),
       E.DB.prepare('INSERT INTO tickets VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)').bind('t1', 'm', 'u', 's', now - 1, 't2', 'm', 'u', 's', now + 60_000),
       E.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?), (?, ?, ?, ?)').bind('s-old', 'u', 0, now - 181 * 86_400_000, 's-new', 'u', 0, now),
     ]);
     await cron(E, now, fake().push);
     expect((await rows("SELECT key FROM limits WHERE key LIKE 'send:ip:192.0.2.%'")).map((r) => r.key)).toEqual(['send:ip:192.0.2.2']);
-    expect((await rows("SELECT email FROM codes WHERE email IN ('gone@ex.com', 'keep@ex.com')")).map((r) => r.email)).toEqual(['keep@ex.com']);
+    expect((await rows("SELECT hash FROM auth_states WHERE hash LIKE 'st-%'")).map((r) => r.hash)).toEqual(['st-keep']);
+    expect((await rows("SELECT hash FROM handoffs WHERE hash LIKE 'h-%'")).map((r) => r.hash)).toEqual(['h-keep']);
     expect((await rows("SELECT hash FROM tickets WHERE hash IN ('t1', 't2')")).map((r) => r.hash)).toEqual(['t2']);
     expect((await rows("SELECT hash FROM sessions WHERE hash IN ('s-old', 's-new')")).map((r) => r.hash)).toEqual(['s-new']);
   });

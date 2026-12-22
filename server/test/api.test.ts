@@ -1,19 +1,10 @@
 import { casWrite } from '../src/maps';
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../src/index';
-import { normEmail } from '../src/auth';
 import { validName } from '../src/maps';
-import { E, bytesOf, codeOf, call, create, login, r2Keys, textOf } from './helpers';
+import { E, bytesOf, call, create, login, r2Keys, textOf } from './helpers';
 
 describe('입력 검사', () => {
-  it('이메일 정규화', () => {
-    expect(normEmail('  A@B.co ')).toBe('a@b.co');
-    expect(normEmail('a@@b')).toBeNull();
-    expect(normEmail('@b')).toBeNull();
-    expect(normEmail('a@')).toBeNull();
-    expect(normEmail('a b@c')).toBeNull();
-    expect(normEmail(3)).toBeNull();
-  });
   it('맵 이름', () => {
     expect(validName(' 계획.whmind ')).toBe('계획.whmind');
     expect(validName('a/b')).toBeNull();
@@ -24,55 +15,21 @@ describe('입력 검사', () => {
 });
 
 describe('인증', () => {
-  it('코드로 로그인, 같은 이메일은 같은 사용자, 로그아웃하면 401', async () => {
-    const a = await login('User@Ex.com');
+  it('같은 제공자·같은 subject는 같은 사용자, 로그아웃하면 401', async () => {
+    const a = await login('user@ex.com');
+    expect(a).toMatchObject({ display: 'user@ex.com', provider: 'dev' });
     const me = await call('GET', '/api/me', { token: a.token });
-    expect(await me.json()).toMatchObject({ email: 'user@ex.com', userId: a.userId, maps: 0, limit: 3 });
+    expect(await me.json()).toMatchObject({ display: 'user@ex.com', provider: 'dev', userId: a.userId, maps: 0, limit: 3 });
     await call('POST', '/api/auth/logout', { token: a.token });
     expect((await call('GET', '/api/me', { token: a.token })).status).toBe(401);
-    // 60초 제한을 피하려고 창을 비운다
-    await E.DB.prepare("DELETE FROM limits WHERE key LIKE 'send:e1:%'").run();
     const b = await login('user@ex.com');
     expect(b.userId).toBe(a.userId);
+    expect(b.token).not.toBe(a.token);
   });
 
   it('토큰 없음·이상한 토큰 401', async () => {
     expect((await call('GET', '/api/maps')).status).toBe(401);
     expect((await call('GET', '/api/maps', { token: 'x'.repeat(43) })).status).toBe(401);
-  });
-
-  it('틀린 코드 5번이면 맞는 코드도 만료', async () => {
-    const email = 'brute@ex.com';
-    await call('POST', '/api/auth/code', { json: { email } });
-    const good = codeOf(email);
-    const bad = good === '000000' ? '111111' : '000000';
-    for (let i = 0; i < 5; i++) expect((await call('POST', '/api/auth/verify', { json: { email, code: bad } })).status).toBe(401);
-    expect((await call('POST', '/api/auth/verify', { json: { email, code: good } })).status).toBe(410);
-  });
-
-  it('동시 검증은 하나만 세션을 받는다', async () => {
-    const email = 'race@ex.com';
-    await call('POST', '/api/auth/code', { json: { email } });
-    const code = codeOf(email);
-    const rs = await Promise.all([1, 2, 3].map(() => call('POST', '/api/auth/verify', { json: { email, code } })));
-    expect(rs.filter((r) => r.status === 200)).toHaveLength(1);
-  });
-
-  it('같은 이메일 60초 안 재요청 429, IP당 시간 20회', async () => {
-    const email = 'rate@ex.com';
-    expect((await call('POST', '/api/auth/code', { json: { email } })).status).toBe(200);
-    expect((await call('POST', '/api/auth/code', { json: { email } })).status).toBe(429);
-    const ip = '192.0.2.9';
-    const st: number[] = [];
-    for (let i = 0; i < 21; i++) st.push((await call('POST', '/api/auth/code', { ip, json: { email: `ip${i}@ex.com` } })).status);
-    expect(st.slice(0, 20).every((s) => s === 200)).toBe(true);
-    expect(st[20]).toBe(429);
-  });
-
-  it('형식이 틀린 요청 400', async () => {
-    expect((await call('POST', '/api/auth/code', { json: { email: 'nope' } })).status).toBe(400);
-    expect((await call('POST', '/api/auth/code', { body: 'not json' })).status).toBe(400);
-    expect((await call('POST', '/api/auth/verify', { json: { email: 'a@b.c', code: '12' } })).status).toBe(400);
   });
 });
 
@@ -167,14 +124,14 @@ describe('맵', () => {
     expect((await E.DB.prepare('SELECT count(*) AS n FROM purge').first<{ n: number }>())?.n).toBe(0);
   });
 
-  it('계정 삭제: 맵·세션·객체가 사라지고 같은 이메일은 새 사용자', async () => {
+  it('계정 삭제: 맵·세션·객체·신원이 사라지고 같은 제공자로 다시 들어오면 새 빈 계정', async () => {
     const a = await login('gone@ex.com');
     await create(a.token, '1.whmind');
     await create(a.token, '2.whmind');
     expect((await call('DELETE', '/api/me', { token: a.token })).status).toBe(200);
     expect((await call('GET', '/api/maps', { token: a.token })).status).toBe(401);
     expect(await r2Keys(`maps/${a.userId}/`)).toHaveLength(0);
-    await E.DB.prepare("DELETE FROM limits WHERE key LIKE 'send:e1:%'").run();
+    expect((await E.DB.prepare('SELECT count(*) AS n FROM identities WHERE user_id = ?').bind(a.userId).first<{ n: number }>())?.n).toBe(0);
     const b = await login('gone@ex.com');
     expect(b.userId).not.toBe(a.userId);
     expect(await (await call('GET', '/api/maps', { token: b.token })).json()).toEqual([]);

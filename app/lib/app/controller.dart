@@ -1040,7 +1040,14 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     await _cloudLoaded.future;
     final uid = d['userId'];
     if (!c.signedIn && !await signInCloud()) return;
-    if (uid != null && c.userId != uid) return toast('다른 클라우드 계정의 알림입니다. 그 계정으로 로그인하면 열 수 있습니다.');
+    if (uid != null && c.userId != uid) {
+      final r = await ask('다른 클라우드 계정의 알림입니다', '지금 계정 「${c.display ?? ''}」이 아닌 다른 계정의 마감 알림입니다. 그 계정으로 로그인하면 열 수 있습니다.', const [
+        Btn('취소', 'cancel', start: true),
+        Btn('다른 계정으로 로그인…', 'switch', kind: BtnKind.primary),
+      ]);
+      if (r != 'switch' || !await signInCloud(switchAccount: true)) return;
+      if (c.userId != uid) return toast('이번에도 다른 계정입니다. 알림을 받은 계정과 같은 방식으로 로그인하세요.');
+    }
     final mapId = d['mapId'];
     if (mapId == null) {
       // 묶음 알림: 맵이 여러 개일 수 있어 첫 화면 목록으로(편집 중이면 그대로)
@@ -1076,51 +1083,60 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     return WelcomeCloud(account: c, signIn: signInCloud, open: openCloudMap, delete: deleteCloudMap, signOut: signOutCloud, deleteAccount: deleteCloudAccount, retry: c.refresh, push: push);
   }
 
-  /// 로그인 대화상자: 이메일 → 6자리 코드. 로그인하면 true(취소·실패면 false, 화면은 그대로)
-  Future<bool> signInCloud() async {
+  /// 로그인 대화상자: 로그인 방식 → 브라우저. 로그인하면 true(취소·실패면 false, 화면은 그대로).
+  /// [switchAccount]면 확인 뒤 지금 계정에서 로그아웃하고 다른 방식으로(편집은 그대로)
+  Future<bool> signInCloud({bool switchAccount = false}) async {
     final c = cloud;
     if (c == null) return false;
-    if (c.signedIn) return true;
-    var email = c.email ?? '';
+    if (c.signedIn && !switchAccount) return true;
+    if (c.signedIn) {
+      final ok = await ask('다른 계정으로 로그인할까요?', '지금 계정 「${c.display ?? ''}」에서 로그아웃하고 다른 계정으로 로그인합니다. 편집 내용과 이 기기의 파일은 그대로 있습니다.', const [
+        Btn('취소', 'cancel', start: true),
+        Btn('로그아웃하고 계속', 'ok', kind: BtnKind.primary),
+      ]);
+      if (ok != 'ok') return false;
+      await signOutCloud();
+    }
     String? note;
     for (;;) {
-      final input = await askText('클라우드 로그인', note ?? '이메일로 6자리 코드를 보냅니다. 로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칠 수 있습니다.', email, '코드 보내기');
-      if (input == null) return false;
-      email = input.trim();
-      toast('코드를 보내는 중… · $email'); // 대화상자는 닫혔고 응답(최대 30초)을 기다린다
+      final List<CloudProvider> ps;
       try {
-        await c.requestCode(email);
-      } on AccessError catch (e) {
-        note = switch (e.name) {
-          badInputError => '이메일 주소를 확인하세요.',
-          rateError => '요청이 너무 잦습니다. 1분 뒤에 다시 시도하세요.',
-          _ => '클라우드에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
-        };
+        ps = await c.providers();
+      } on AccessError catch (_) {
+        final r = await ask('클라우드에 연결하지 못했습니다', '인터넷 연결을 확인하고 다시 시도하세요.', const [
+          Btn('취소', 'cancel'),
+          Btn('다시 시도', 'retry', kind: BtnKind.primary, start: true),
+        ]);
+        if (r != 'retry') return false;
         continue;
       }
-      note = null;
-      String? codeNote;
-      for (;;) {
-        final code = await askText('코드 입력', codeNote ?? '「$email」(으)로 보낸 6자리 코드를 입력하세요. 10분 동안 쓸 수 있습니다. 메일이 없으면 스팸함을 확인하세요.', '', '로그인');
-        if (code == null) return false;
-        toast('로그인하는 중…');
-        try {
-          await c.signIn(email, code.replaceAll(RegExp(r'\s'), ''));
-          toast('클라우드에 로그인했습니다 · $email');
-          if (screen == Screen.welcome) renderWelcome();
-          return true;
-        } on AccessError catch (e) {
-          if (e.name == expiredError) {
-            note = '코드가 만료됐거나 시도 횟수를 넘었습니다. 코드를 다시 받으세요.';
-            break;
-          }
-          codeNote = switch (e.name) {
-            wrongCodeError => '코드가 맞지 않습니다. 다시 입력하세요.',
-            badInputError => '6자리 숫자를 입력하세요.',
-            rateError => '시도가 너무 잦습니다. 잠시 뒤에 다시 시도하세요.',
-            _ => '클라우드에 연결하지 못했습니다. 다시 시도하세요.',
-          };
-        }
+      if (ps.isEmpty) {
+        toast('지금은 클라우드에 로그인할 수 없습니다. 잠시 뒤에 다시 시도하세요.');
+        return false;
+      }
+      final pick = await ask('클라우드 로그인', note ?? '로그인하면 여러 기기와 웹에서 같은 맵을 열고 고칠 수 있습니다. 처음 로그인한 방식과 같은 방식을 고르세요. 방식이 다르면 다른 계정입니다.', [
+        const Btn('취소', 'cancel'),
+        for (final (i, p) in ps.indexed) Btn('${p.name} 계정으로 계속하기', p.id, kind: BtnKind.primary, start: i == 0),
+      ]);
+      if (pick == null || pick == 'cancel') return false;
+      toast('브라우저에서 로그인을 마치세요…');
+      try {
+        await c.signIn(pick);
+        toast('클라우드에 로그인했습니다 · ${c.display ?? ''}');
+        if (screen == Screen.welcome) renderWelcome();
+        return true;
+      } on AccessError catch (e) {
+        if (e.name == cancelledError) return false; // 로그인 창을 닫음: 원래 화면 그대로
+        note = switch (e.name) {
+          expiredError => '로그인 시간이 지났습니다. 다시 시도하세요.',
+          rateError => '시도가 너무 잦습니다. 잠시 뒤에 다시 시도하세요.',
+          signInFailedError => '로그인이 취소됐거나 실패했습니다. 다시 시도하세요.',
+          popupBlockedError => '브라우저가 로그인 창을 막았습니다. 이 사이트의 팝업을 허용한 뒤 다시 누르세요.',
+          _ => '클라우드에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
+        };
+      } catch (_) {
+        // 이 기기에 로그인을 남기지 못함(세션은 서버에서 폐기했다)
+        note = '로그인했지만 이 기기에 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.';
       }
     }
   }
@@ -1208,7 +1224,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       Btn('계정 삭제…', 'next', kind: BtnKind.danger),
     ]);
     if (first != 'next') return;
-    final second = await ask('정말 삭제할까요?', '「${c.email ?? ''}」 계정과 클라우드 맵이 지금 지워집니다.', const [
+    final second = await ask('정말 삭제할까요?', '「${c.display ?? ''}」 계정과 클라우드 맵이 지금 지워집니다.', const [
       Btn('취소', 'cancel', start: true),
       Btn('삭제', 'ok', kind: BtnKind.danger),
     ]);

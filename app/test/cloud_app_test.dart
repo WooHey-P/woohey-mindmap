@@ -39,6 +39,14 @@ Future<void> answer(WidgetTester t, String v) async {
   await settle(t);
 }
 
+/// 로그인 방식 고르기 대화상자에서 [provider]를 누르고 로그인 창에서 [who]로 로그인
+Future<void> pickLogin(WidgetTester t, FakeCloud cloud, String who, [String provider = 'Google']) async {
+  expect(find.text('클라우드 로그인'), findsOneWidget);
+  cloud.nextWho = who;
+  await t.tap(find.text('$provider 계정으로 계속하기'));
+  await settle(t);
+}
+
 Future<void> tapText(WidgetTester t, String s) async {
   await t.tap(find.text(s));
   await settle(t);
@@ -86,7 +94,7 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
-  testWidgets('A 로그아웃 → 첫 화면 로그인: 이메일 → 틀린 코드 안내 → 맞는 코드 → 빈 목록 안내·0/3', (t) async {
+  testWidgets('A 로그아웃 → 첫 화면 로그인: 방식 고르기 → 창 닫음(조용히) → 실패 안내 → 다시 → 빈 목록 안내·0/3', (t) async {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: cloud.account());
     await settle(t);
@@ -94,14 +102,43 @@ void main() {
     await t.tap(find.byKey(const ValueKey('cloud-signin')));
     await settle(t);
     expect(find.text('클라우드 로그인'), findsOneWidget);
-    await answer(t, 'me@ex.com');
-    expect(find.text('코드 입력'), findsOneWidget);
-    await answer(t, '000000');
-    expect(find.text('코드가 맞지 않습니다. 다시 입력하세요.'), findsOneWidget);
-    await answer(t, '123456');
+    expect(find.textContaining('방식이 다르면 다른 계정입니다'), findsOneWidget);
+    expect(find.text('Apple 계정으로 계속하기'), findsOneWidget);
+    expect(find.text('Google 계정으로 계속하기'), findsOneWidget);
+    // 로그인 창을 닫음: 대화상자 없이 원래 화면
+    cloud.nextWho = null;
+    await tapText(t, 'Google 계정으로 계속하기');
+    expect(find.text('클라우드 로그인'), findsNothing);
+    expect(e.c.cloud!.signedIn, false);
+    // 제공자 거부: 같은 대화상자에 안내
+    await t.tap(find.byKey(const ValueKey('cloud-signin')));
+    await settle(t);
+    cloud.nextWho = 'me@ex.com';
+    cloud.browserError = 'cancelled';
+    await tapText(t, 'Google 계정으로 계속하기');
+    expect(find.text('로그인이 취소됐거나 실패했습니다. 다시 시도하세요.'), findsOneWidget);
+    cloud.browserError = null;
+    await pickLogin(t, cloud, 'me@ex.com');
     expect(e.c.cloud!.signedIn, true);
+    expect(e.c.toastMsg, contains('클라우드에 로그인했습니다 · me@ex.com'));
+    expect(find.textContaining('클라우드 · me@ex.com'), findsOneWidget);
     expect(find.textContaining('아직 클라우드 맵이 없습니다'), findsOneWidget);
     expect(find.text('0 / 3개 사용'), findsOneWidget);
+    await close(t, e);
+  }, variant: mac);
+
+  testWidgets('A 로그인 방식 목록을 못 받음: 다시 시도 → 목록', (t) async {
+    final cloud = FakeCloud();
+    final e = await pumpApp(t, whmind: true, cloud: cloud.account());
+    await settle(t);
+    cloud.offline = true;
+    await t.tap(find.byKey(const ValueKey('cloud-signin')));
+    await settle(t);
+    expect(find.text('클라우드에 연결하지 못했습니다'), findsOneWidget);
+    cloud.offline = false;
+    await tapText(t, '다시 시도');
+    await pickLogin(t, cloud, 'me@ex.com');
+    expect(e.c.cloud!.signedIn, true);
     await close(t, e);
   }, variant: mac);
 
@@ -110,8 +147,7 @@ void main() {
     final e = await pumpApp(t, whmind: true, cloud: cloud.account());
     await newMap(t, '여행');
     await menu(t, '클라우드에 저장…');
-    await answer(t, 'me@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'me@ex.com');
     expect(find.text('저장할 파일 이름'), findsOneWidget); // 로그인 뒤 바로 이름
     expect(t.widget<TextField>(find.byKey(const ValueKey('dlg-name'))).controller!.text, '여행.whmind');
     await t.testTextInput.receiveAction(TextInputAction.done);
@@ -280,9 +316,28 @@ void main() {
     await settle(t);
     expect(find.text('클라우드 로그인이 필요합니다'), findsOneWidget);
     await tapText(t, '로그인…');
-    await answer(t, 'me@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'me@ex.com');
     expect(kidsOf(cloud, id), ['나중 편집']);
+    await close(t, e);
+  }, variant: mac);
+
+  testWidgets('F 다른 계정으로 로그인해 저장 못 함: 「다른 계정으로 로그인…」 → 확인 → 원래 계정 → 같은 저장(막다른 길 없음)', (t) async {
+    final cloud = FakeCloud();
+    final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
+    final id = await savedToCloud(t, e, cloud);
+    cloud.sessions.clear();
+    await addChild(t, '돌아와 저장');
+    await press(t, LogicalKeyboardKey.keyS, meta: true);
+    await settle(t);
+    await tapText(t, '로그인…');
+    await pickLogin(t, cloud, 'me@ex.com', 'Apple'); // 다른 방식 = 다른 계정
+    expect(find.text('이 맵에 저장할 수 없습니다'), findsOneWidget);
+    expect(kidsOf(cloud, id), isEmpty);
+    await tapText(t, '다른 계정으로 로그인…');
+    await tapText(t, '로그아웃하고 계속');
+    await pickLogin(t, cloud, 'me@ex.com');
+    expect(kidsOf(cloud, id), ['돌아와 저장']);
+    expect(e.c.cloud!.provider, 'google');
     await close(t, e);
   }, variant: mac);
 
@@ -307,8 +362,8 @@ void main() {
     await t.tap(find.byKey(const ValueKey('cloud-signout')));
     await settle(t);
     await t.runAsync(() async {
-      await a.requestCode('b@ex.com');
-      await a.signIn('b@ex.com', '123456');
+      cloud.nextWho = 'b@ex.com';
+      await a.signIn('google');
     });
     await settle(t);
     final recent = (await e.st.recent()).single;
@@ -437,8 +492,7 @@ void main() {
     await tapText(t, '버리기');
     await t.tap(find.byKey(const ValueKey('cloud-signin')));
     await settle(t);
-    await answer(t, 'me@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'me@ex.com');
     final id = cloud.maps.keys.single;
     cloud.sessions.clear();
     await t.tap(find.byKey(ValueKey('cloud-delete-$id')));

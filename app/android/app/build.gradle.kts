@@ -39,6 +39,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 클라우드 로그인 콜백 스킴(서버 server/src/auth.ts targets와 같게)
+        manifestPlaceholders["authScheme"] = "wooheymindmap"
     }
 
     signingConfigs {
@@ -58,6 +60,7 @@ android {
         // 디버그 빌드는 따로 설치 — 배포 앱(같은 ID, 다른 서명)을 지우지 않고 나란히
         debug {
             applicationIdSuffix = ".dev"
+            manifestPlaceholders["authScheme"] = "wooheymindmap-dev"
         }
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")

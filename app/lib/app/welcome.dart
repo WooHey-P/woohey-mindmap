@@ -463,7 +463,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     final maps = a.maps;
     final push = cl.push;
     final alerting = push != null && a.pushOn;
-    return group(barH('클라우드 · ${a.email ?? ''}', count: maps?.length), [
+    return group(barH((a.display ?? '').isEmpty ? '클라우드' : '클라우드 · ${a.display}', count: maps?.length), [
       ?_pushRow(c, push, note),
       if (a.listFailed)
         _row(c, [

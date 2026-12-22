@@ -1,17 +1,23 @@
-export interface Mailer {
-  send(m: { to: string; from: string; subject: string; text: string }): Promise<unknown>;
-}
-
 export interface Env {
   DB: D1Database;
   MAPS: R2Bucket;
   ASSETS: Fetcher;
-  MAIL?: Mailer;
   FREE_MAPS: string;
   MAX_MAP_BYTES: string;
-  MAIL_FROM: string;
-  /** "log" = 코드를 콘솔에만(로컬 개발). 운영에는 두지 않는다 */
-  MAIL_MODE?: string;
+  /** 제공자 redirect_uri의 앞부분(https://도메인, 로컬은 http://localhost:8787) */
+  AUTH_ORIGIN: string;
+  /** "true"이고 AUTH_ORIGIN이 로컬일 때만 개발용 로그인(제공자 없이) */
+  AUTH_DEV?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  APPLE_TEAM_ID?: string;
+  APPLE_SERVICES_ID?: string;
+  APPLE_KEY_ID?: string;
+  /** Sign in with Apple 키(.p8 PEM). APNs 키와 별개 */
+  APPLE_PRIVATE_KEY?: string;
+  /** 제공자 토큰 암호화 키 {"id":"base64 32B"}와 지금 쓰는 id */
+  AUTH_ENC_KEYS?: string;
+  AUTH_ENC_KEY_ID?: string;
   /** "log" = 알림을 보내지 않고 토큰 해시·종류·개수만 콘솔에(로컬 개발) */
   PUSH_MODE?: string;
   /** FCM 서비스 계정 JSON(secret). 없고 PUSH_MODE도 없으면 발송을 건너뛴다 */

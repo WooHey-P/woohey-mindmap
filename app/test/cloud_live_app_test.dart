@@ -12,7 +12,7 @@ import 'package:woohey_mindmap/doc/wh_session.dart';
 import 'package:woohey_mindmap/file/cloud_access.dart' show CloudFile;
 
 import 'app_harness.dart';
-import 'cloud_app_test.dart' show menu, savedToCloud, settle, addChild, answer;
+import 'cloud_app_test.dart' show menu, savedToCloud, settle, addChild, answer, pickLogin;
 import 'cloud_fake.dart';
 import 'cloud_live_test.dart' show FakeRoom, MemLiveStore;
 
@@ -270,8 +270,7 @@ void main() {
     expect(cloud.log.where((x) => x.startsWith('PUT /api/maps/$id')), isEmpty);
     await t.tap(find.byKey(const ValueKey('btn-live-retry')));
     await settle(t);
-    await answer(t, 'me@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'me@ex.com');
     await flushLive(t);
     expect(find.text('클라우드와 맞춤'), findsOneWidget);
     expect([for (final n in room.doc.root.children) n.title], contains('로그인 끝난 뒤'));
@@ -292,8 +291,7 @@ void main() {
     expect(e.c.cloud!.signedIn, false);
     await t.tap(find.byKey(const ValueKey('btn-live-retry')));
     await settle(t);
-    await answer(t, 'me@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'me@ex.com');
     await flushLive(t);
     expect(find.text('클라우드와 맞춤'), findsOneWidget);
     expect([for (final n in room.doc.root.children) n.title], contains('끊긴 동안'));

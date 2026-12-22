@@ -11,7 +11,7 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         wrangler: { configPath: './wrangler.jsonc' },
-        miniflare: { bindings: { TEST_MIGRATIONS: migrations, MAIL_MODE: 'log', PUSH_MODE: 'log', LIVE: 'true', OPS_VECTORS: JSON.stringify(vectors), PLAN_WHMIND: readFileSync(path.join(import.meta.dirname, 'test/fixtures/plan.whmind')).toString('base64') } },
+        miniflare: { bindings: { TEST_MIGRATIONS: migrations, AUTH_DEV: 'true', PUSH_MODE: 'log', LIVE: 'true', OPS_VECTORS: JSON.stringify(vectors), PLAN_WHMIND: readFileSync(path.join(import.meta.dirname, 'test/fixtures/plan.whmind')).toString('base64') } },
       }),
     ],
     test: { setupFiles: ['./test/apply-migrations.ts'] },

@@ -1,10 +1,13 @@
-// 클라우드 계정 상태(이 기기): 로그인 토큰·이메일·맵 목록. 서버가 401을 주면 로그아웃 상태로 바뀐다
+// 클라우드 계정 상태(이 기기): 로그인 토큰·표시 이름·맵 목록. 서버가 401을 주면 로그아웃 상태로 바뀐다
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../file/access.dart';
+import 'auth_browser.dart';
 import 'cloud_api.dart';
 import 'serial.dart';
 import 'tokens.dart';
@@ -22,10 +25,16 @@ Uri defaultCloudBase() {
 class CloudAccount extends ChangeNotifier {
   final CloudApi api;
   final TokenStore tokens;
-  CloudAccount(this.api, this.tokens);
+  /// 로그인 창(테스트는 가짜)
+  final AuthBrowser browser;
+  CloudAccount(this.api, this.tokens, {this.browser = systemAuthBrowser});
   factory CloudAccount.create() => CloudAccount(CloudApi(defaultCloudBase(), http.Client()), createTokenStore());
 
-  String? email;
+  /// 화면에 보일 계정 이름(이메일 → 이름 → 제공자 이름)
+  String? display;
+
+  /// 로그인 방식(google·apple…)
+  String? provider;
   String? userId;
   int limit = 3;
   int maxBytes = 25 * 1024 * 1024;
@@ -63,7 +72,8 @@ class CloudAccount extends ChangeNotifier {
 
   void _apply(String? raw) {
     api.token = null;
-    email = null;
+    display = null;
+    provider = null;
     userId = null;
     maps = null;
     listFailed = false;
@@ -88,7 +98,9 @@ class CloudAccount extends ChangeNotifier {
       if (j['token'] is! String || j['userId'] is! String) return;
       api.token = j['token'] as String;
       userId = j['userId'] as String;
-      email = j['email'] is String ? j['email'] as String : null;
+      // 'email' = 이메일 코드 로그인 때 기록(읽기만)
+      display = j['display'] is String ? j['display'] as String : (j['email'] is String ? j['email'] as String : null);
+      provider = j['provider'] is String ? j['provider'] as String : null;
       // 마지막 목록: 오프라인으로 시작해도 행이 보여 그 맵의 이 기기 백업에 닿는다(최근 파일에서 밀려났어도)
       if (j['maps'] case final List l) {
         maps = [
@@ -112,7 +124,8 @@ class CloudAccount extends ChangeNotifier {
     final j = <String, Object?>{
       if (t != null && u != null) ...{
         'token': t,
-        'email': email,
+        'display': display,
+        'provider': provider,
         'userId': u,
         'maps': [for (final m in maps ?? const <CloudMap>[]) {'id': m.id, 'name': m.name, 'rev': m.rev, 'size': m.size, 'at': m.updatedAt.millisecondsSinceEpoch}],
       },
@@ -141,24 +154,85 @@ class CloudAccount extends ChangeNotifier {
     }
   }
 
-  Future<void> requestCode(String email) => _run(() => api.requestCode(email));
+  /// 서버가 켠 로그인 방식
+  Future<List<CloudProvider>> providers() => _run(api.providers);
 
-  Future<void> signIn(String email, String code) => _run(() async {
-    final s = await api.verify(email, code);
+  /// [provider]로 로그인: 브라우저 → 서버가 제공자와 끝냄 → 일회용 handoff + 이 기기 verifier로 세션.
+  /// verifier는 이 호출의 메모리에만(앱을 끄면 진행 중 로그인은 버린다 — 다시 누르면 처음부터).
+  /// 닫음·거부는 [cancelledError], 실패는 [signInFailedError]·[expiredError], 기기 저장 실패는 저장 예외(세션은 서버에서 폐기).
+  /// 웹에서 다시 누르면 앞 로그인은 [cancelledError]로 끝난다(창 닫힘을 알 수 없어서)
+  Future<void> signIn(String provider) => _run(() => _signIn(provider));
+
+  /// 마지막 로그인 요청 번호. 앞 요청이 늦게 끝나면 그 세션은 버린다(나중 요청·로그아웃이 이긴다)
+  int _signInGen = 0;
+
+  Future<void> _signIn(String provider) async {
+    final gen = ++_signInGen;
+    final verifier = _verifier();
+    final client = authClient;
+    final back = await browser(api.startUri(provider, client, _challenge(verifier)), authSchemeOf(client));
+    final q = back.queryParameters;
+    switch (q['error']) {
+      case null:
+        break;
+      // 제공자 화면에서 거부·취소도 안내한다(창을 닫은 것만 조용히 — [cancelledError])
+      case final e:
+        throw AccessError(signInFailedError, e);
+    }
+    final h = q['h'];
+    if (h == null || h.isEmpty) throw const AccessError(signInFailedError, '돌아온 주소에 handoff 없음');
+    final s = await api.exchange(h, verifier);
+    if (gen != _signInGen) {
+      await _discard(s.token);
+      throw const AccessError(cancelledError, '새 로그인·로그아웃으로 바뀜');
+    }
     api.token = s.token;
-    this.email = s.email;
+    display = s.display;
+    this.provider = s.provider;
     userId = s.userId;
     maps = null;
     await _retryRevoke();
     try {
       await _persist(strict: true);
     } catch (_) {
-      api.token = null;
-      userId = null;
+      // 이 기기에 못 남긴 세션은 바로 폐기(다음 실행에 쓸 수 없는 세션을 서버에 남기지 않는다). 그 사이 다른 로그인이 들어왔으면 그 상태는 둔다
+      if (api.token == s.token) {
+        api.token = null;
+        userId = null;
+        display = null;
+        this.provider = null;
+      }
+      await _discard(s.token);
       rethrow;
     }
+    // 저장하는 동안 다른 로그인·로그아웃이 들어왔으면 이 세션은 버린다
+    if (gen != _signInGen) {
+      await _discard(s.token);
+      throw const AccessError(cancelledError, '새 로그인·로그아웃으로 바뀜');
+    }
     await _refresh();
-  });
+  }
+
+  /// 이 기기가 쓰지 않을 세션을 서버에서 폐기. 연결 실패면 [revoke]에 남겨 다시 보낸다
+  Future<void> _discard(String token) async {
+    try {
+      await api.logout(as: token);
+      return;
+    } on AccessError catch (e) {
+      if (e.name == 'NotAllowedError') return; // 이미 없는 세션
+    }
+    revoke.add(token);
+    try {
+      await _persist();
+    } catch (_) {} // 저장도 못 하면 이번 실행 동안만 기억(서버 세션은 유휴 만료로 정리)
+  }
+
+  static String _verifier() {
+    final r = Random.secure();
+    return base64Url.encode(List<int>.generate(32, (_) => r.nextInt(256))).replaceAll('=', '');
+  }
+
+  static String _challenge(String verifier) => base64Url.encode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
 
   /// 목록·한도를 다시 받는다. 실패는 [listFailed]로(예외를 내지 않는다). 남겨 둔 세션 폐기도 다시 시도
   Future<void> refresh() async {
@@ -172,7 +246,8 @@ class CloudAccount extends ChangeNotifier {
     if (!signedIn) return;
     try {
       final m = await api.me();
-      email = m.email;
+      display = m.display;
+      provider = m.provider;
       limit = m.limit;
       maxBytes = m.maxBytes;
       maps = await api.list();
@@ -186,6 +261,7 @@ class CloudAccount extends ChangeNotifier {
 
   /// 서버 세션 폐기는 실패해도 이 기기의 로그인은 지운다. 실패한 세션은 [revoke]에 남겨 다시 보낸다. 서버에 닿았으면 true
   Future<bool> signOut() => _run(() async {
+    _signInGen++; // 진행 중인 로그인이 돌아와도 다시 로그인되지 않게
     final t = api.token;
     var reached = true;
     try {
@@ -259,7 +335,8 @@ class CloudAccount extends ChangeNotifier {
     // 세션이 끝나면 그 세션의 기기는 서버가 지운다(로그아웃이 실패했으면 revoke가 지운다) — 끄기 대기도 끝
     _offPending.remove(userId);
     api.token = null;
-    email = null;
+    display = null;
+    provider = null;
     userId = null;
     maps = null;
     listFailed = false;

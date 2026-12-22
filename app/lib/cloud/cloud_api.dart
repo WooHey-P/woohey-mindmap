@@ -12,8 +12,16 @@ const quotaError = 'QuotaExceededError';
 const tooLargeError = 'TooLargeError';
 const networkError = 'NetworkError';
 const rateError = 'RateLimitError';
-const wrongCodeError = 'WrongCodeError';
 const expiredError = 'ExpiredError';
+
+/// 로그인 창을 사용자가 닫음·제공자에서 거부
+const cancelledError = 'CancelledError';
+
+/// 제공자·서버 로그인 실패(다시 시도)
+const signInFailedError = 'SignInFailedError';
+
+/// 웹: 브라우저가 로그인 창(팝업)을 막음
+const popupBlockedError = 'PopupBlockedError';
 const badInputError = 'BadInputError';
 
 bool isCloudError(Object e, String name) => e is AccessError && e.name == name;
@@ -31,13 +39,18 @@ class CloudMap {
 }
 
 class CloudMe {
-  final String email;
+  /// 화면에 보일 계정 이름(이메일 → 이름 → 제공자 이름)
+  final String display;
+  final String provider;
   final String userId;
   final int maps;
   final int limit;
   final int maxBytes;
-  const CloudMe({required this.email, required this.userId, required this.maps, required this.limit, required this.maxBytes});
+  const CloudMe({required this.display, required this.provider, required this.userId, required this.maps, required this.limit, required this.maxBytes});
 }
+
+/// 로그인 방식(서버가 켠 것만, 버튼 순서 그대로)
+typedef CloudProvider = ({String id, String name});
 
 class CloudApi {
   final Uri base;
@@ -46,20 +59,28 @@ class CloudApi {
   String? token;
   CloudApi(this.base, this.client, {this.timeout = const Duration(seconds: 30)});
 
-  Future<void> requestCode(String email) async {
-    await _send('POST', '/api/auth/code', json: {'email': email});
+  Future<List<CloudProvider>> providers() async {
+    final l = _obj(await _send('GET', '/api/auth/providers'))['providers'];
+    if (l is! List) throw const AccessError(networkError, '응답 형식');
+    return [
+      for (final p in l.whereType<Map>())
+        if (p['id'] case final String id)
+          if (p['name'] case final String name) (id: id, name: name),
+    ];
   }
 
-  /// 로그인. 틀린 코드는 [wrongCodeError], 만료·시도 초과는 [expiredError]
-  Future<({String token, String email, String userId})> verify(String email, String code) async {
-    final r = await _send('POST', '/api/auth/verify', json: {'email': email, 'code': code}, verifying: true);
-    final j = _obj(r);
-    return (token: j['token'] as String, email: j['email'] as String, userId: j['userId'] as String);
+  /// 브라우저로 열 로그인 시작 주소. [client] = app · app-dev · web(서버가 돌아갈 곳을 고른다)
+  Uri startUri(String provider, String client, String challenge) => base.replace(path: '/api/auth/$provider/start', queryParameters: {'client': client, 'challenge': challenge});
+
+  /// 일회용 handoff + 이 기기 verifier → 세션. 만료·이미 씀·verifier 불일치는 [expiredError]
+  Future<({String token, String userId, String display, String provider})> exchange(String h, String verifier) async {
+    final j = _obj(await _send('POST', '/api/auth/exchange', json: {'h': h, 'verifier': verifier}));
+    return (token: j['token'] as String, userId: j['userId'] as String, display: _str(j['display']), provider: _str(j['provider']));
   }
 
   Future<CloudMe> me() async {
     final j = _obj(await _send('GET', '/api/me'));
-    return CloudMe(email: j['email'] as String, userId: j['userId'] as String, maps: _int(j['maps']), limit: _int(j['limit']), maxBytes: _int(j['maxBytes']));
+    return CloudMe(display: _str(j['display']), provider: _str(j['provider']), userId: j['userId'] as String, maps: _int(j['maps']), limit: _int(j['limit']), maxBytes: _int(j['maxBytes']));
   }
 
   /// [as]를 주면 그 토큰으로(로그아웃이 실패해 남겨 둔 세션 다시 폐기)
@@ -109,7 +130,7 @@ class CloudApi {
   Future<void> putRes(String id, String name, Uint8List bytes) async => _send('PUT', '/api/maps/$id/res/$name', body: bytes);
   Future<Uint8List> getRes(String id, String name) async => (await _send('GET', '/api/maps/$id/res/$name')).bodyBytes;
 
-  Future<http.Response> _send(String method, String path, {Object? json, Uint8List? body, Map<String, String>? headers, Map<String, String>? query, bool verifying = false, String? bearer}) async {
+  Future<http.Response> _send(String method, String path, {Object? json, Uint8List? body, Map<String, String>? headers, Map<String, String>? query, String? bearer}) async {
     final req = http.Request(method, base.replace(path: path, queryParameters: query));
     final t = bearer ?? token;
     if (t != null) req.headers['Authorization'] = 'Bearer $t';
@@ -128,10 +149,10 @@ class CloudApi {
       throw AccessError(networkError, '$e');
     }
     if (r.statusCode >= 200 && r.statusCode < 300) return r;
-    throw _error(r, verifying);
+    throw _error(r);
   }
 
-  static AccessError _error(http.Response r, bool verifying) {
+  static AccessError _error(http.Response r) {
     String? code;
     try {
       final j = jsonDecode(utf8.decode(r.bodyBytes));
@@ -140,7 +161,7 @@ class CloudApi {
     final s = r.statusCode;
     final name = switch (s) {
       400 => badInputError,
-      401 => verifying ? wrongCodeError : 'NotAllowedError',
+      401 => 'NotAllowedError',
       403 when code == 'quota' => quotaError,
       404 => 'NotFoundError',
       409 || 412 || 428 => 'InvalidModificationError',
@@ -165,4 +186,5 @@ class CloudApi {
   }
 
   static int _int(Object? v) => v is num ? v.toInt() : 0;
+  static String _str(Object? v) => v is String ? v : '';
 }

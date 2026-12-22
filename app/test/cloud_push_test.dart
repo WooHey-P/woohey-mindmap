@@ -14,7 +14,7 @@ import 'package:woohey_mindmap/doc/wh_session.dart';
 import 'package:woohey_mindmap/file/cloud_access.dart';
 
 import 'app_harness.dart';
-import 'cloud_app_test.dart' show settle, answer, tapText, savedToCloud, addChild, menu, newMap, mac;
+import 'cloud_app_test.dart' show settle, pickLogin, tapText, savedToCloud, addChild, menu, newMap, mac;
 import 'cloud_fake.dart';
 
 class FakePort implements PushPort {
@@ -210,13 +210,11 @@ void main() {
     await turnOn(t);
     await tapKey(t, 'cloud-signout');
     await tapKey(t, 'cloud-signin');
-    await answer(t, 'b@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'b@ex.com');
     expect(find.byKey(const ValueKey('push-on')), findsOneWidget);
     await tapKey(t, 'cloud-signout');
     await tapKey(t, 'cloud-signin');
-    await answer(t, 'a@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, cloud, 'a@ex.com');
     expect(textOfPush(t), startsWith('마감일 알림 켜짐'));
     expect(jsonDecode(tokens.value!)['push'], {'u1': true});
     await close(t, r.e);
@@ -318,8 +316,7 @@ void main() {
     expect(r.e.c.push!.state, PushState.off);
     expect(r.cloud.devices, isEmpty);
     await tapKey(t, 'cloud-signin');
-    await answer(t, 'me@ex.com');
-    await answer(t, '123456');
+    await pickLogin(t, r.cloud, 'me@ex.com');
     expect(textOfPush(t), startsWith('마감일 알림 켜짐'));
     await close(t, r.e);
   }, variant: mac);
@@ -426,8 +423,7 @@ void main() {
       await tapText(t, '취소');
       expect(first.e.c.screen, Screen.welcome);
       await tapAlert(t, first.port, {'kind': 'd1', 'userId': 'u1', 'mapId': id, 'nodeId': node});
-      await answer(t, 'me@ex.com');
-      await answer(t, '123456');
+      await pickLogin(t, cloud, 'me@ex.com');
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await settle(t);
       expect((first.e.c.flow.handle as CloudFile).id, id);
@@ -435,12 +431,22 @@ void main() {
       await close(t, first.e);
     }, variant: mac);
 
-    testWidgets('다른 계정의 알림: 안내만, 계정 그대로', (t) async {
+    testWidgets('다른 계정의 알림: 취소하면 계정 그대로, 「다른 계정으로 로그인…」 → 확인 → 로그아웃 → 방식 고르기 → 그 계정', (t) async {
       final r = await app(t);
-      await tapAlert(t, r.port, {'kind': 'd1', 'userId': 'someone-else', 'mapId': '00000000-0000-4000-8000-000000000099', 'nodeId': 'n'});
-      expect(r.e.c.toastMsg, contains('다른 클라우드 계정의 알림'));
-      expect(r.e.c.cloud!.signedIn, isTrue);
+      final me = r.e.c.cloud!.userId;
+      await tapAlert(t, r.port, {'kind': 'd1', 'userId': 'u2', 'mapId': '00000000-0000-4000-8000-000000000099', 'nodeId': 'n'});
+      expect(find.text('다른 클라우드 계정의 알림입니다'), findsOneWidget);
+      await tapText(t, '취소');
+      expect(r.e.c.cloud!.userId, me);
       expect(r.e.c.screen, Screen.welcome);
+      await tapAlert(t, r.port, {'kind': 'd1', 'userId': 'u2', 'mapId': '00000000-0000-4000-8000-000000000099', 'nodeId': 'n'});
+      await tapText(t, '다른 계정으로 로그인…');
+      expect(find.text('다른 계정으로 로그인할까요?'), findsOneWidget);
+      await tapText(t, '로그아웃하고 계속');
+      expect(find.text('클라우드 로그인'), findsOneWidget);
+      await pickLogin(t, r.cloud, 'other@ex.com', 'Apple');
+      expect(r.e.c.cloud!.userId, 'u2');
+      expect(r.e.c.cloud!.provider, 'apple');
       await close(t, r.e);
     }, variant: mac);
 

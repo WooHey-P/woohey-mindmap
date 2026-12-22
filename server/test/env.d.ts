@@ -5,8 +5,8 @@ declare namespace Cloudflare {
     ASSETS: Fetcher;
     FREE_MAPS: string;
     MAX_MAP_BYTES: string;
-    MAIL_FROM: string;
-    MAIL_MODE?: string;
+    AUTH_ORIGIN: string;
+    AUTH_DEV?: string;
     PUSH_MODE?: string;
     FCM_SA?: string;
     PLAN_WHMIND: string;
