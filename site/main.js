@@ -57,8 +57,11 @@
       all.hidden = false;
       break;
     case 'ios':
-      main.innerHTML = both('모든 플랫폼 보기', 'See all platforms');
-      meta.innerHTML = both('iOS·iPadOS 앱 준비 중 · ', 'iOS and iPadOS apps planned · ') + tail;
+      main.href = 'https://apps.apple.com/app/id6847382387';
+      main.innerHTML = both('App Store에서 받기', 'Get it on the App Store');
+      // 버전은 적지 않는다: App Store는 심사 때문에 다른 플랫폼보다 늦을 수 있다
+      meta.innerHTML = both('iPhone·iPad · 무료 · 오픈소스(MIT)', 'iPhone and iPad · Free · Open source (MIT) · Korean-only interface');
+      all.hidden = false;
       break;
     case 'mac':
       main.href = REL + 'woohey-mindmap-macos.dmg';

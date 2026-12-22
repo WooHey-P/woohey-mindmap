@@ -42,7 +42,7 @@
 | macOS 12 이상 | `.dmg`, Apple 공증. Apple Silicon·Intel. |
 | Android 7.0 이상 | `.apk` |
 | 웹(데스크톱 Chrome·Edge) | 설치 없음. File System Access API가 필요하며 다른 브라우저는 안내를 띄웁니다. |
-| iOS·iPadOS | 준비 중 |
+| iOS·iPadOS | [App Store](https://apps.apple.com/app/id6847382387). 새 버전은 심사 뒤에 올라옵니다. |
 | Windows | 준비 중 — 그동안 웹 버전을 씁니다 |
 
 ## 빌드

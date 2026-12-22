@@ -55,7 +55,7 @@ or [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest)
 | macOS 12+ | `.dmg`, notarized by Apple. Apple Silicon and Intel. |
 | Android 7.0+ | `.apk` |
 | Web (desktop Chrome / Edge) | No install. Needs the File System Access API; other browsers show a notice. |
-| iOS / iPadOS | Planned |
+| iOS / iPadOS | [App Store](https://apps.apple.com/app/id6847382387). New versions arrive after review. |
 | Windows | Planned — use the web version for now |
 
 ## Build
