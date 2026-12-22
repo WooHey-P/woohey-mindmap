@@ -59,8 +59,9 @@ flutter build macos --release $cloud   # 맥은 알림 없음(2단계 범위 밖
 notary=build/notary
 rm -rf "$notary" && mkdir -p "$notary"
 # Ship the archive build, not flutter's: flutter's binary keeps plugin source paths (~/.pub-cache) in it.
+# Swift packages (Firebase) embed their checkout path too, so derived data stays in this tree, not in ~/Library.
 xcodebuild archive -quiet -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release \
-  -archivePath "$notary/app.xcarchive" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+  -derivedDataPath "$notary/dd" -archivePath "$notary/app.xcarchive" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
 app="$notary/woohey-mindmap.app"
 ditto "$notary"/app.xcarchive/Products/Applications/*.app "$app"
 # Plugin resource bundles hold no code but keep a development signature; drop it, the app seal covers them.
