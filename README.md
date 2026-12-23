@@ -47,7 +47,7 @@ included — and Markdown (`.md`) can be imported and exported.
 
 ## Platforms
 
-Get the current release (v0.2.0) from the [download page](https://woohey-mindmap.woohey-p.com/download)
+Get the current release (v0.2.1) from the [download page](https://woohey-mindmap.woohey-p.com/download)
 or [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest).
 
 | Platform | Status |

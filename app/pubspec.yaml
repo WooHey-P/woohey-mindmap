@@ -1,7 +1,7 @@
 name: woohey_mindmap
 description: "woohey-mindmap — 마크다운 원본 마인드맵(웹·macOS·Windows·iOS·Android)"
 publish_to: 'none'
-version: 0.2.0+9
+version: 0.2.1+10
 
 environment:
   sdk: ^3.11.1
