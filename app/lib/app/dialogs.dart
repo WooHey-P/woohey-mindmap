@@ -94,6 +94,8 @@ class AskDialog extends StatelessWidget {
         hint: body,
         explicitChildNodes: true,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // 낮은 화면: 글만 밀리고 버튼은 늘 보인다
+          Flexible(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _title(context, title),
           const SizedBox(height: 6),
           _body(context, body),
@@ -116,6 +118,7 @@ class AskDialog extends StatelessWidget {
             ),
             const SizedBox(height: 14),
           ],
+          ]))),
           Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
             for (var i = 0; i < buttons.length; i++)
               AppButton(
@@ -977,7 +980,7 @@ class _DatePickDialogState extends State<DatePickDialog> {
       onKey: _key,
       child: Focus(
         focusNode: _focus,
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1042,7 +1045,7 @@ class _DatePickDialogState extends State<DatePickDialog> {
               ],
             ),
           ],
-        ),
+        )),
       ),
     );
   }

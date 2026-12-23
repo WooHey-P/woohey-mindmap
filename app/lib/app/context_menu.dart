@@ -61,6 +61,9 @@ class ContextMenu extends StatelessWidget {
           left: left,
           top: top,
           width: w,
+          // 낮은 창: 화면 높이 안에 묶고 목록을 민다
+          child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: math.max(0, size.height - 16)),
           child: Material(
             color: col.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: col.controlLine)),
@@ -70,7 +73,7 @@ class ContextMenu extends StatelessWidget {
               label: '메뉴',
               explicitChildNodes: true,
               child: FocusTraversalGroup(
-                child: Padding(
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.all(4),
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     for (final e in items)
@@ -96,6 +99,7 @@ class ContextMenu extends StatelessWidget {
                 ),
               ),
             ),
+          ),
           ),
         ),
       ]),

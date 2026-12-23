@@ -237,7 +237,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
               child: Semantics(
-                label: '첫 화면',
+                label: '홈',
                 explicitChildNodes: true,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   brand,
@@ -278,7 +278,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     return ColoredBox(
       color: c.bg,
       child: Semantics(
-        label: '첫 화면',
+        label: '홈',
         explicitChildNodes: true,
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Container(

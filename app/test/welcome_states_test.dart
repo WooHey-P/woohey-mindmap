@@ -112,7 +112,7 @@ void main() {
     final cloud = FakeCloud()..limit = 1;
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud);
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     expect(find.text('1 / 1개 사용'), findsOneWidget);
     expect(find.text('새로 올리려면 클라우드 맵 하나를 지우세요.'), findsOneWidget);
     Focus.of(t.element(find.descendant(of: k('cloud-menu'), matching: find.byIcon(Icons.more_horiz)))).requestFocus();

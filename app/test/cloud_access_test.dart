@@ -8,6 +8,7 @@ import 'package:woohey_mindmap/cloud/auth_browser.dart';
 import 'package:woohey_mindmap/cloud/cloud_account.dart';
 import 'package:woohey_mindmap/cloud/cloud_api.dart';
 import 'package:woohey_mindmap/cloud/tokens.dart';
+import 'package:woohey_mindmap/doc/wh_session.dart';
 import 'package:woohey_mindmap/file/access.dart';
 import 'package:woohey_mindmap/file/cloud_access.dart';
 import 'package:woohey_mindmap/file/fake.dart';
@@ -298,6 +299,15 @@ void main() {
       expect((back.id, back.name, back.owner), ('id1', 'n.whmind', 'u1'));
       expect(CloudFile.fromJson({'cloud': 1}), isNull);
     });
+  });
+
+  test('IoStore: 새 .whmind 맵의 문서 ID로 백업이 써지고 다시 읽힌다', () async {
+    final tmp = await Directory.systemTemp.createTemp('new-map-store');
+    addTearDown(() => tmp.delete(recursive: true));
+    final id = WhSession.blank().docId;
+    final st = IoStore(() async => tmp)..allowWrites();
+    await st.putBackup({'docId': id, 'rev': 1, 'text': '# 계획', 'baseHash': '', 'name': '제목 없음', 'untitled': true, 'savedAt': 1});
+    expect((await IoStore(() async => tmp).getBackup(id))?['text'], '# 계획');
   });
 
   test('IoStore: 클라우드 맵 최근·문서 기록 왕복', () async {

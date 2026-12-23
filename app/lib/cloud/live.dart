@@ -191,7 +191,7 @@ class CloudLive extends ChangeNotifier {
     _disposed = true;
     _unsub?.call();
     _retryT?.cancel();
-    if (_writeT?.isActive ?? false) unawaited(_write()); // 모아 둔 기록 쓰기를 버리지 않는다(시작 화면·다른 맵으로)
+    if (_writeT?.isActive ?? false) unawaited(_write()); // 모아 둔 기록 쓰기를 버리지 않는다(홈·다른 맵으로)
     _writeT?.cancel();
     _selT?.cancel();
     _sub?.cancel();
@@ -584,7 +584,7 @@ class BackupLiveStore implements LiveStore {
   final Store store;
   final String mapId;
   BackupLiveStore(this.store, this.mapId);
-  String get _key => 'live-$mapId'; // io 백업 파일 이름 규칙([0-9A-Za-z-])
+  String get _key => 'live-$mapId'; // io 백업 파일 이름 규칙([0-9A-Za-z_-])
   @override
   Future<Map<String, Object?>?> read() async => (await store.getBackup(_key))?['live'] as Map<String, Object?>?;
   @override

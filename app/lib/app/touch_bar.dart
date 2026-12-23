@@ -184,12 +184,13 @@ class TouchMenu extends StatelessWidget {
   }
 }
 
-/// 휴대폰 상단 바 「⋯」: 길게 누르기 메뉴처럼 화면 아래쪽 목록이지만 대화상자(모달)로 연다.
+/// 휴대폰·아주 좁은 창 상단 바 「⋯」: 길게 누르기 메뉴처럼 화면 아래쪽 목록이지만 대화상자(모달)로 연다.
 /// 고른 항목 키를 돌려준다(Esc·바깥 탭 = null). 첫 항목에 포커스 — 외장 키보드 ↑↓·Tab·Enter
 class MoreSheet extends StatelessWidget {
   final String layoutName;
   final void Function(Route<Object?> sheet) onHelp; // 도움말은 이 목록 위에 연다(controller.moreMenu)
-  const MoreSheet({super.key, required this.layoutName, required this.onHelp});
+  final bool touch; // 휴대폰: 상단 바에 없는 일정. 마우스(아주 좁은 창): 도구줄이 없으니 실행 취소, 벌릴 수 없으니 확대·축소
+  const MoreSheet({super.key, required this.layoutName, required this.onHelp, required this.touch});
 
   @override
   Widget build(BuildContext context) {
@@ -235,12 +236,15 @@ class MoreSheet extends StatelessWidget {
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(4),
                       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        item('layout', '레이아웃: $layoutName → 전환', first: true),
+                        if (!touch) ...[item('undo', '실행 취소', first: true), item('redo', '다시 실행')],
+                        item('layout', '레이아웃: $layoutName → 전환', first: touch),
+                        if (!touch) ...[item('zoom-in', '확대'), item('zoom-out', '축소')],
                         item('fit', '전체 맞춤'),
                         item('help', '단축키 도움말', run: () {
                           final route = ModalRoute.of(context);
                           if (route != null && route.isCurrent) onHelp(route);
                         }),
+                        if (touch) item('gantt', '일정'),
                       ]),
                     ),
                   ),

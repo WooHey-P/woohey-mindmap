@@ -98,7 +98,7 @@ class _GanttPanelState extends State<GanttPanel> {
           child: rows.isEmpty && !_calendar
               ? Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text(keyLabel('날짜가 있는 토픽이 없습니다.\n토픽을 고르고 꾸밈 패널(⇧⌘K) 「일정」에서 시작·종료 날짜를 넣으면 여기에 모입니다.'),
+                  child: Text(keyLabel('날짜가 있는 토픽이 없습니다.\n토픽을 고르고 꾸밈 패널${c.touch ? '' : '(⇧⌘K)'} 「일정」에서 시작·종료 날짜를 넣으면 여기에 모입니다.'),
                       key: const ValueKey('gantt-empty'), style: TextStyle(fontSize: 13, color: col.muted, height: 1.6)),
                 )
               : _calendar

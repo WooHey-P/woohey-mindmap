@@ -680,7 +680,7 @@ class FileFlow {
   /// 클라우드 오류를 사람 말로(문장 끝 마침표까지)
   static String _cloudWhy(Object e) => switch (errName(e)) {
     networkError => '클라우드에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
-    quotaError => '클라우드에 저장할 수 있는 맵 수를 다 썼습니다. 시작 화면에서 클라우드 맵을 지우거나 이 기기에 저장하세요.',
+    quotaError => '클라우드에 저장할 수 있는 맵 수를 다 썼습니다. 홈에서 클라우드 맵을 지우거나 이 기기에 저장하세요.',
     tooLargeError => '이 맵은 클라우드에 올릴 수 있는 크기보다 큽니다. 그림을 줄이거나 이 기기에 저장하세요.',
     'NotAllowedError' => '클라우드 로그인이 끝났습니다. 다시 로그인하세요.',
     'InvalidModificationError' => '클라우드에 같은 이름의 맵이 있습니다. 다른 이름을 고르세요.',
@@ -1119,7 +1119,7 @@ class FileFlow {
           for (final id in ids) {
             moved = await _orphanBackup(id, f.name) || moved;
           }
-          await _info('클라우드 맵을 찾을 수 없습니다', '「${f.name}」이(가) 클라우드에 없습니다. 다른 기기에서 지웠을 수 있습니다.${moved ? ' 이 기기의 편집 백업은 첫 화면 「복구할 수 있는 새 맵」에 있습니다.' : ''}');
+          await _info('클라우드 맵을 찾을 수 없습니다', '「${f.name}」이(가) 클라우드에 없습니다. 다른 기기에서 지웠을 수 있습니다.${moved ? ' 이 기기의 편집 백업은 홈의 「복구할 수 있는 새 맵」에 있습니다.' : ''}');
           return CloudOpen.failed;
         }
         return _cloudUnreachable(ids, f.name, e);
@@ -1166,7 +1166,7 @@ class FileFlow {
     return CloudOpen.failed;
   }
 
-  /// 파일 메뉴 「시작 화면」: 저장 안 된 변경을 묻고(저장·버리기), 백업을 끝낸 뒤 true — 컨트롤러가 첫 화면으로 바꾼다
+  /// 상단 바·파일 메뉴 「홈」: 저장 안 된 변경을 묻고(저장·버리기), 백업을 끝낸 뒤 true — 컨트롤러가 첫 화면으로 바꾼다
   Future<bool> leaveToWelcome() => _exclusive(() async {
     if (!await confirmLeave()) return false;
     await _leaveCurrent();
@@ -1192,7 +1192,7 @@ class FileFlow {
   /// 백업·연결 정보를 다루지 못할 때: 그래도 열지 묻는다(조용히 건너뛰지 않는다). 열면 이 편집의 백업은 새 키(첫 화면
   /// 「복구할 수 있는 새 맵」에 나옴)로 쓰고, 읽지 못한 기존 백업은 건드리지 않는다
   Future<bool> _storeTrouble(String what) async {
-    final c = await h.ask(fa.wording.storeTroubleTitle, '$what 복구할 편집이 있는지 지금은 알 수 없습니다. 그래도 열면 이 편집의 백업은 첫 화면 「복구할 수 있는 새 맵」에 남고, 파일과 기존 백업은 바뀌지 않습니다.', const [
+    final c = await h.ask(fa.wording.storeTroubleTitle, '$what 복구할 편집이 있는지 지금은 알 수 없습니다. 그래도 열면 이 편집의 백업은 홈의 「복구할 수 있는 새 맵」에 남고, 파일과 기존 백업은 바뀌지 않습니다.', const [
       Btn('취소', 'cancel', start: true),
       Btn('그래도 열기', 'open'),
     ]);
@@ -1648,7 +1648,7 @@ class FileFlow {
         try {
           await store.putBackup({...b, 'docId': randomUuid(), 'untitled': true, 'name': '${b['name'] ?? s.name} (되살리지 못한 백업)'});
           h.welcomeChanged();
-          h.toast('백업을 되살리지 못했습니다. 지금 문서는 그대로이고, 백업은 첫 화면 「복구할 수 있는 새 맵」에 남겨 두었습니다.');
+          h.toast('백업을 되살리지 못했습니다. 지금 문서는 그대로이고, 백업은 홈의 「복구할 수 있는 새 맵」에 남겨 두었습니다.');
         } catch (_) {
           _frozen[s] = _guarded[s] = true; // 옮기지 못했으면 이 세션이 원래 백업을 덮거나 지우지 않게(백업·저장 정리 모두)
           h.toast('백업을 되살리지 못했고 따로 옮기지도 못했습니다. 백업을 지키려고 이 문서는 자동 백업을 멈춥니다. 편집했다면 직접 저장하세요.');

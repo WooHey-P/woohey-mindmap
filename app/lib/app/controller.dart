@@ -3,6 +3,7 @@
 //  - 입력란·+ 버튼 위치(place·position·reserve·settle)는 EditField·AddHandles가 맵 변환을 직접 구독한다
 //  - EditHost·OutlineHost·NoteHost는 session()이 null이 아니어야 해서 작은 어댑터(_EditHost 등)로 넘긴다(Router·Flow는 null 허용)
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:file_selector/file_selector.dart' as fs;
@@ -79,6 +80,9 @@ int _depth(MNode n) {
 }
 
 final _blankDraft = RegExp(r'^[ \t\n]*$');
+
+/// 맵 옆 자리: 아웃라인·메모(한 자리), 꾸밈, 일정
+enum SidePanel { side, deco, gantt }
 
 class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   AppController({required this.files, HostPlatform? platform, bool? apple, MapClipboard? clipboard, bool? browserPaste, bool? touch})
@@ -191,6 +195,9 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
 
   /// 터치 휴대폰 화면(짧은 변 600 미만, 편집 화면이 그릴 때 정한다): 아웃라인·메모가 맵을 덮는 전체 화면
   bool phone = false;
+
+  /// 편집 화면 폭(그릴 때 정한다): 옆 패널을 몇 개까지 나란히 둘지
+  double width = double.infinity;
   final UiWording ui;
   final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -676,6 +683,9 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (s == null) return;
     if (!outlineOpen && !decoRelease()) return; // 휴대폰은 아웃라인이 꾸밈 시트를 걷는다 — 쓰던 글자를 먼저
     final open = !outlineOpen;
+    // 닫으면 입력란이 숨는다 — 쓰던 제목은 먼저 확정(숨은 채 남으면 나중에 맵에서 고친 제목을 덮는다)
+    if (!open && s is WhSession && !outlineTree.commitPending()) return;
+    if (open && !_makeRoom(SidePanel.side)) return;
     flushOutline();
     if (!open && outline.hasFocus) {
       outline.focusNode.unfocus(); // 진행 중 조합 확정
@@ -689,6 +699,88 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     } else if (!note.open || !note.hasFocus) {
       focusMap();
     }
+  }
+
+  /// 옆 패널 폭: 아웃라인·메모는 고정 폭(좁은 창은 40%까지), 일정은 날짜 칸이 보이게 넓게(창의 45%, 320–640)
+  double panelWidth(SidePanel p) => switch (p) {
+    SidePanel.side => (width * 0.4).clamp(0, 380),
+    SidePanel.deco => math.min(300, width),
+    SidePanel.gantt => (width * 0.45).clamp(math.min(320, width), 640),
+  };
+
+  bool panelOpen(SidePanel p) => switch (p) {
+    SidePanel.side => outlineOpen || note.open,
+    SidePanel.deco => decoOpen,
+    SidePanel.gantt => ganttOpen,
+  };
+
+  /// [keep]와 함께 둘 수 없는 열린 패널(닫을 순서). 휴대폰은 하나씩, 그 밖에는 맵이 200px 넘게 남을 때까지
+  List<SidePanel> crowded(SidePanel keep) {
+    final others = [for (final p in const [SidePanel.gantt, SidePanel.deco, SidePanel.side]) if (p != keep && panelOpen(p)) p];
+    if (phone) return [for (final p in others) if (p == SidePanel.gantt || keep == SidePanel.gantt) p]; // 꾸밈 시트와 아웃라인은 원래 서로 비킨다
+    var left = width - panelWidth(keep) - others.fold<double>(0, (a, p) => a + panelWidth(p));
+    return [for (final p in others) if (left < 200) () { left += panelWidth(p); return p; }()];
+  }
+
+  /// [keep]을 열 자리를 만든다. 쓰던 글을 반영할 수 없는 패널이 있으면 false(열지 않는다 — 입력 보존)
+  bool _makeRoom(SidePanel keep) {
+    for (final p in crowded(keep)) {
+      if (!_closePanel(p)) return false;
+    }
+    return true;
+  }
+
+  bool _closePanel(SidePanel p) {
+    switch (p) {
+      case SidePanel.gantt:
+        if (ganttOpen) toggleGantt();
+      case SidePanel.deco:
+        if (decoOpen) closeDeco();
+      case SidePanel.side:
+        if (note.open && !note.apply(false)) return false;
+        if (outlineOpen) toggleOutline();
+    }
+    return !panelOpen(p);
+  }
+
+  /// 창이 좁아져 나란히 둘 수 없게 됐다: 쓰던 글이 있는 쪽(아웃라인·메모 → 꾸밈)을 남긴다
+  void fitPanels() {
+    if (s == null) return;
+    for (final p in const [SidePanel.side, SidePanel.deco, SidePanel.gantt]) {
+      if (!panelOpen(p)) continue;
+      _makeRoom(p);
+      return;
+    }
+  }
+
+  /// Android·브라우저 「뒤로」: 메뉴 → 쓰던 제목 → 패널 → 홈 순으로 한 겹씩
+  void back() {
+    if (locked) return;
+    if (touchMenuOpen) return closeTouchMenu();
+    if (menuOpen) return closeMenu(false);
+    if (edit.editing) {
+      edit.finish(FinishHow.blur);
+      return;
+    }
+    if (relFrom != null) return _cancelRelation();
+    if (note.open) {
+      note.apply(true);
+      return;
+    }
+    for (final p in phone ? const [SidePanel.side, SidePanel.gantt, SidePanel.deco] : const [SidePanel.gantt, SidePanel.deco, SidePanel.side]) {
+      if (!panelOpen(p)) continue;
+      _closePanel(p);
+      return;
+    }
+    goWelcome();
+  }
+
+  /// 상단 바 실행 취소·다시 실행: ⌘Z·⇧⌘Z와 같은 경로. 쓰던 제목은 먼저 확정한다
+  void history(TouchAct a) {
+    if (s == null || locked) return;
+    if (edit.editing && !edit.finish(FinishHow.blur)) return;
+    if (!outlineTree.commitPending()) return;
+    router.touch(a);
   }
 
   /// 옆 패널(아웃라인·메모·꾸밈)이 열리고 닫히면 맵 폭이 바뀐다 — 다시 그린 뒤 선택 노드가 가려졌으면 보이게
@@ -724,6 +816,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       final t = s.nodeOf(note.targetId);
       return toast('열린 메모${t != null ? '(「${plainTitle(t).replaceAll('\n', ' ')}」)' : ''}를 먼저 적용하세요 — Esc·⌥Enter·적용 버튼');
     }
+    if (!phone && !outlineOpen && !_makeRoom(SidePanel.side)) return;
     note.show(s.selection, from);
   }
 
@@ -1052,7 +1145,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (mapId == null) {
       // 묶음 알림: 맵이 여러 개일 수 있어 첫 화면 목록으로(편집 중이면 그대로)
       if (screen == Screen.welcome) return c.refresh();
-      return toast('마감 항목이 여러 개입니다. 첫 화면 클라우드 목록에서 맵을 열고 일정(⇧⌘G)에서 봅니다.');
+      return toast('마감 항목이 여러 개입니다. 홈의 클라우드 목록에서 맵을 열고 ${phone ? '⋯ 「일정」' : touch ? '「일정」' : keyLabel('일정(⇧⌘G)')}에서 봅니다.');
     }
     final nodeId = d['nodeId'];
     final cur = flow.handle;
@@ -1146,7 +1239,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     _relive();
   }
 
-  /// 파일 메뉴 「시작 화면」: 저장 안 된 변경을 확인한 뒤 첫 화면으로(클라우드 목록·계정 관리)
+  /// 상단 바·파일 메뉴 「홈」: 저장 안 된 변경을 확인한 뒤 첫 화면으로(클라우드 목록·계정 관리)
   Future<void> goWelcome() async {
     if (screen != Screen.editor) return;
     if (!await flow.leaveToWelcome()) return;
@@ -1171,12 +1264,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   Future<void> openMenuRecent(Recent r) async {
     if (await flow.openRecent(r) != RecentOpen.missing) return;
     final where = r.handle is CloudFile ? '클라우드에 없습니다' : '찾을 수 없습니다';
-    toast('「${r.name}」이(가) $where. 이 기기의 편집 백업은 첫 화면 「복구할 수 있는 새 맵」에 있습니다.');
+    toast('「${r.name}」이(가) $where. 이 기기의 편집 백업은 홈의 「복구할 수 있는 새 맵」에 있습니다.');
   }
 
   /// 클라우드 계정 작업 실패 안내 — 401이면 계정이 이미 로그아웃 상태로 바뀌어 있다
   static String _cloudFail(AccessError e, String what) => switch (e.name) {
-    'NotAllowedError' => '$what 못했습니다. 로그인이 끝났습니다. 첫 화면에서 다시 로그인하세요.',
+    'NotAllowedError' => '$what 못했습니다. 로그인이 끝났습니다. 홈에서 다시 로그인하세요.',
     'NotFoundError' => '이미 지워졌습니다.',
     _ => '$what 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
   };
@@ -1260,12 +1353,22 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       });
     }
 
-    final pick = await _modal<String>(MoreSheet(layoutName: layoutName, onHelp: onHelp), fallback: focusMap, handoff: (_) => handed);
+    final pick = await _modal<String>(MoreSheet(layoutName: layoutName, onHelp: onHelp, touch: touch), fallback: focusMap, handoff: (_) => handed);
     // 레이아웃·맞춤은 곧바로(프레임을 기다리면 그 사이 키가 뒤 화면에 닿는다)
     edit.resume(focusLeft: topFocus.hasFocus);
     switch (pick) {
       case 'layout':
         toggleLayout();
+      case 'gantt':
+        toggleGantt();
+      case 'undo':
+        history(TouchAct.undo);
+      case 'redo':
+        history(TouchAct.redo);
+      case 'zoom-in':
+        view.zoom(0.1);
+      case 'zoom-out':
+        view.zoom(-0.1);
       case 'fit':
         view.fit();
     }
@@ -1351,7 +1454,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (s == null) return;
     if (touch) return toggleDeco(); // 터치 도구줄 「꾸밈」
     if (decoOpen && decoFocus.hasFocus) return closeDeco();
-    if (!decoOpen && locked) return;
+    if (!decoOpen && (locked || !_makeRoom(SidePanel.deco))) return;
     decoOpen = true;
     _layoutSide();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1367,6 +1470,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   @override
   void toggleGantt() {
     if (s is! WhSession) return toast('일정은 .whmind 맵에서만 됩니다.');
+    if (!ganttOpen && (!decoRelease() || !_makeRoom(SidePanel.gantt))) return;
     ganttOpen = !ganttOpen;
     _layoutSide();
   }
@@ -1377,6 +1481,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (s == null || s.nodeOf(id) == null || locked || modalOpen() || busy()) return;
     if (edit.editing && !edit.finish(FinishHow.blur)) return;
     if (!decoRelease()) return;
+    if (phone && ganttOpen) toggleGantt(); // 일정이 맵을 덮고 있다
     _leaveMapSel();
     clearMulti();
     s.select(id);
@@ -1425,7 +1530,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   void toggleDeco() {
     if (s == null) return;
     if (decoOpen) return closeDeco();
-    if (locked) return;
+    if (locked || !_makeRoom(SidePanel.deco)) return;
     decoOpen = true;
     _layoutSide();
   }
@@ -2122,9 +2227,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     // 수정 키 없는 방향키만 평소대로(노드 고르기). ⌥방향키(옮기기)·⇧방향키(범위) 등은 막는다
     if (!mods && {LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight}.contains(k)) return false;
     if (k == LogicalKeyboardKey.escape) {
-      _rel = null;
-      toast('관계선 잇기를 그만뒀습니다');
-      chrome();
+      _cancelRelation();
       return true;
     }
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
@@ -2132,6 +2235,12 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       return true;
     }
     return true; // 고르는 동안 다른 편집 키는 받지 않는다
+  }
+
+  void _cancelRelation() {
+    _rel = null;
+    toast('관계선 잇기를 그만뒀습니다');
+    chrome();
   }
 
   Future<void> _finishRelation(String from) async {

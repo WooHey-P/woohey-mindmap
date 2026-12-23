@@ -45,7 +45,7 @@ Future<(AppEnv, FakeCloud, FakeRoom, String)> openLive(WidgetTester t, {Size siz
   final id = await savedToCloud(t, e, cloud);
   final room = FakeRoom(m.decodePackage(cloud.maps[id]!.bytes).doc);
   liveOpen = (_) => room.connect('웹');
-  await menu(t, '시작 화면');
+  await menu(t, '홈');
   await t.tap(find.byKey(ValueKey('cloud-$id')));
   await settle(t);
   await flushLive(t);
@@ -226,14 +226,14 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
-  testWidgets('오프라인 편집 뒤 「시작 화면」: 묻지 않고 떠나고, 다시 열면(온라인) 그 편집을 보낸다', (t) async {
+  testWidgets('오프라인 편집 뒤 「홈」: 묻지 않고 떠나고, 다시 열면(온라인) 그 편집을 보낸다', (t) async {
     final (e, _, room, id) = await openLive(t);
     room.down = true;
     room.dropAll();
     await flushLive(t);
     await addChild(t, '떠나기 전');
     await flushLive(t);
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     expect(find.textContaining('저장하지 않은 변경'), findsNothing);
     expect(e.c.screen, Screen.welcome);
     room.down = false;
@@ -355,7 +355,7 @@ void main() {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud);
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await t.tap(find.byKey(ValueKey('cloud-$id')));
     await settle(t);
     expect(e.c.cloudLive, isNull);

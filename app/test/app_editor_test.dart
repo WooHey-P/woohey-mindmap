@@ -372,8 +372,9 @@ void main() {
     expect(find.text('단축키'), findsNothing);
     c.fileButton.requestFocus();
     await t.pump();
-    await webEnter(); // 파일 메뉴 열기 → 첫 항목 「새 맵」
+    await webEnter(); // 파일 메뉴 열기 → 첫 항목 「홈」, 다음 「새 맵」
     expect(c.menuOpen, true);
+    await press(t, LogicalKeyboardKey.arrowDown);
     await webEnter();
     expect(c.menuOpen, false);
     expect(c.fileName, '제목 없음');

@@ -13,7 +13,7 @@ import '../mobile/mobile_access.dart';
 import '../store.dart';
 import 'io_access.dart';
 
-final _docIdOk = RegExp(r'^[0-9A-Za-z-]{1,64}$');
+final _docIdOk = RegExp(r'^[0-9A-Za-z_-]{1,64}$');
 final _rand = Random.secure();
 
 /// 이 플랫폼이 모르는 핸들 모양(예전 형식·다른 플랫폼 기록): 접근 구현은 없는 파일로 다룬다(최근 파일이면 「사라진 파일」 →

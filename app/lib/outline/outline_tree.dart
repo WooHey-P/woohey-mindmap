@@ -8,6 +8,7 @@
 import 'dart:async' show scheduleMicrotask;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:mindmap_core/commands.dart' as cmd;
 import 'package:mindmap_core/mindmap_core.dart' hide Clip, titleLines;
@@ -403,7 +404,8 @@ class OutlineTree extends ChangeNotifier implements OutlineSurface {
 
 /// 트리 아웃라인 패널: 머리말 + 행 목록. 포커스가 안에 있으면 테두리
 class OutlineTreePanel extends StatelessWidget {
-  const OutlineTreePanel({super.key, required this.view, this.onClose});
+  const OutlineTreePanel({super.key, required this.view, this.onClose, this.touch = false});
+  final bool touch; // 화면 키보드 「완료」로 확정(하드웨어 Enter는 OutlineTree._onKey)
   final OutlineTree view;
   final VoidCallback? onClose;
 
@@ -478,6 +480,10 @@ class OutlineTreePanel extends StatelessWidget {
     );
   }
 
+  ValueChanged<String>? get _submit => !touch ? null : (_) {
+        if (!view.commitPending()) view.editFocus.requestFocus(); // 거부되면 입력란에 그대로
+      };
+
   Widget _row(BuildContext context, MdPalette p, DocSession s, OutlineRow r) {
     final isCur = r.id == view.cursor;
     final e = view.editing;
@@ -503,6 +509,7 @@ class OutlineTreePanel extends StatelessWidget {
       cursorColor: p.text,
       autocorrect: false,
       enableSuggestions: false,
+      onSubmitted: _submit,
       decoration: const InputDecoration.collapsed(hintText: null),
     );
     final rowWidget = GestureDetector(
@@ -531,6 +538,9 @@ class OutlineTreePanel extends StatelessWidget {
       selected: isCur,
       label: '${ck == null ? '' : ck ? '완료한 할 일, ' : '할 일, '}$title, ${r.depth + 1}단계${folded ? ', 접힘' : ''}${note.isNotEmpty ? ', 메모 있음' : ''}',
       excludeSemantics: !editingThis,
+      button: !editingThis,
+      onTap: editingThis ? null : () => view.tapRow(r.id),
+      customSemanticsActions: editingThis ? null : {const CustomSemanticsAction(label: '제목 고치기'): () => view.tapRow(r.id, edit: true)},
       child: rowWidget,
     );
   }
@@ -555,6 +565,7 @@ class OutlineTreePanel extends StatelessWidget {
           cursorColor: p.text,
           autocorrect: false,
           enableSuggestions: false,
+          onSubmitted: _submit,
           decoration: const InputDecoration.collapsed(hintText: null),
         ),
       ),

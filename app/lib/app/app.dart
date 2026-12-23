@@ -1,5 +1,7 @@
 // 앱 화면(index.html 구조): 미지원 안내 · 다른 창 사용 중 안내 · 첫 화면 · 편집 화면(상단 바 · 맵 | 아웃라인·메모 · 하단 힌트) + 알림·화면 읽기.
 // 키 흐름: 맵 Focus(라우터 onMapKey) → 앱 루트 Focus(onGlobalKey, MaterialApp.builder) → 기본 단축키 → 입력란.
+import 'dart:math' as math;
+
 import '../cloud/live.dart' show LiveState;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,7 @@ import '../note/note_panel.dart';
 import '../doc/wh_session.dart';
 import '../outline/outline_tree.dart';
 import '../outline/outline_view.dart';
+import '../input/router.dart' show TouchAct;
 import '../ui/help_table.dart' show keyLabel;
 import 'controller.dart';
 import 'deco_panel.dart';
@@ -205,8 +208,8 @@ class _EditorScreenState extends State<EditorScreen> {
   late final Widget _map = MapStage(view: c.view, edit: c.edit, router: c.router, touch: c.touch);
   late final Widget _outline = OutlinePanel(view: c.outlineText);
   late final Widget _outlinePhone = OutlinePanel(view: c.outlineText, onClose: c.toggleOutline);
-  late final Widget _tree = OutlineTreePanel(view: c.outlineTree);
-  late final Widget _treePhone = OutlineTreePanel(view: c.outlineTree, onClose: c.toggleOutline);
+  late final Widget _tree = OutlineTreePanel(view: c.outlineTree, touch: c.touch);
+  late final Widget _treePhone = OutlineTreePanel(view: c.outlineTree, onClose: c.toggleOutline, touch: c.touch);
   late final Widget _note = NotePanelView(note: c.note);
   bool _hidden = false; // 휴대폰: 전체 화면 패널이 맵을 덮었다
 
@@ -215,7 +218,14 @@ class _EditorScreenState extends State<EditorScreen> {
     final col = AppColors.of(context);
     final side = c.outlineOpen || c.note.open;
     final phone = c.phone = phoneLayout(context, touch: c.touch);
-    final hide = phone && side;
+    c.width = MediaQuery.sizeOf(context).width;
+    // 창이 좁아져 넘치는 패널은 이번에 그리지 않고, 그린 뒤 닫는다
+    final open = SidePanel.values.where(c.panelOpen).toList();
+    final crowd = open.isEmpty ? const <SidePanel>[] : c.crowded(open.first);
+    if (crowd.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? c.fitPanels() : null);
+    bool show(SidePanel p) => c.panelOpen(p) && !crowd.contains(p);
+    final cover = side || c.ganttOpen; // 휴대폰: 맵을 덮는 전체 화면 패널
+    final hide = phone && cover;
     // 대화상자가 열린 동안 크기가 바뀌면 포커스 이동을 미뤘다가 닫힌 뒤 다시 그릴 때 한다(닫으면 가려진 맵으로 돌아가 키를 잃던 결함)
     if (hide != _hidden && !c.modalOpen()) {
       _hidden = hide;
@@ -254,7 +264,10 @@ class _EditorScreenState extends State<EditorScreen> {
             _note,
           ]),
         );
-    return Title(
+    return PopScope(
+      canPop: false, // 뒤로 = 앱 나가기가 아니라 한 겹씩 닫고 홈으로(controller.back)
+      onPopInvokedWithResult: (did, _) => did ? null : c.back(),
+      child: Title(
       title: c.windowTitle,
       color: col.accent,
       child: Stack(
@@ -271,25 +284,24 @@ class _EditorScreenState extends State<EditorScreen> {
                     // 휴대폰: 맵은 그대로 두고(상태·포커스 유지) 패널이 위를 덮는다
                     child: phone
                         ? Stack(fit: StackFit.expand, children: [
-                            ExcludeFocus(excluding: side, child: ExcludeSemantics(excluding: side, child: map)),
+                            ExcludeFocus(excluding: cover, child: ExcludeSemantics(excluding: cover, child: map)),
+                            if (c.ganttOpen && !side) GanttPanel(c: c),
                             if (side) Listener(behavior: HitTestBehavior.opaque, child: panel()),
                           ])
                         : Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Expanded(child: map),
-                              // 아웃라인·메모: 고정 폭(넓은 창에서 맵을 40%씩 가리지 않게), 좁은 창은 화면의 40%까지
-                              if (side) SizedBox(width: (MediaQuery.sizeOf(context).width * 0.4).clamp(0, 380), child: panel()),
-                              if (c.decoOpen) SizedBox(width: 300, child: DecoPanel(c: c)),
-                              // 일정 간트: 날짜 칸이 보이게 넓게(창의 45%, 320–640)
-                              if (c.ganttOpen) SizedBox(width: (MediaQuery.sizeOf(context).width * 0.45).clamp(320, 640), child: GanttPanel(c: c)),
+                              if (show(SidePanel.side)) SizedBox(width: c.panelWidth(SidePanel.side), child: panel()),
+                              if (show(SidePanel.deco)) SizedBox(width: c.panelWidth(SidePanel.deco), child: DecoPanel(c: c)),
+                              if (show(SidePanel.gantt)) SizedBox(width: c.panelWidth(SidePanel.gantt), child: GanttPanel(c: c)),
                             ],
                           ),
                   ),
                 ),
               ),
               // 휴대폰: 꾸밈 패널은 맵 아래·도구줄 위 시트(맵은 보이고 눌러서 대상을 바꾼다, 도구줄도 그대로)
-              if (phone && c.decoOpen && !side)
+              if (phone && c.decoOpen && !cover)
                 IgnorePointer(
                   ignoring: c.locked,
                   child: ConstrainedBox(
@@ -298,12 +310,13 @@ class _EditorScreenState extends State<EditorScreen> {
                   ),
                 ),
               if (c.hintOn) HintBar(state: c.hint),
-              if (c.touch && !(phone && side)) TouchBar(c: c) else if (c.touch) const SafeArea(top: false, child: SizedBox(width: double.infinity)),
+              if (c.touch && !(phone && cover)) TouchBar(c: c) else if (c.touch) const SafeArea(top: false, child: SizedBox(width: double.infinity)),
             ],
           ),
-          if (c.menuOpen) Positioned(left: 10, top: 40, child: _FileMenu(c: c)),
+          if (c.menuOpen) Positioned(left: phone ? 42 : 48, top: 40, child: _FileMenu(c: c)),
           if (c.touchMenuOpen) Positioned.fill(child: TouchMenu(c: c)),
         ],
+      ),
       ),
     );
   }
@@ -453,7 +466,9 @@ class _TopBar extends StatelessWidget {
           (false, false) => Expanded(child: ClipRect(child: SingleChildScrollView(scrollDirection: Axis.horizontal, physics: const NeverScrollableScrollPhysics(), child: info))),
         };
     // 좁은 데스크톱 창: 도구 버튼은 아이콘만(이름·저장 상태·「파일로 저장…」이 잘리지 않게)
-    final narrow = !phone && !touch && MediaQuery.sizeOf(context).width < 1000;
+    final narrow = !phone && !touch && MediaQuery.sizeOf(context).width < 1100;
+    // 아주 좁은 창(옆에 붙인 브라우저 등): 배율·맞춤·도움말은 ⋯로 — 다 두면 바가 넘치고 저장 상태가 안 보인다
+    final tight = narrow && MediaQuery.sizeOf(context).width < 800;
     // 도구 버튼: 아이콘 + 이름, 단축키는 올리면 보이는 설명으로(바를 가볍게)
     Widget tool(String key, IconData icon, String label, {String? shortcut, VoidCallback? onPressed, bool? pressed, String? sem, FocusNode? focusNode, bool iconOnly = false}) {
       final bare = iconOnly || narrow;
@@ -484,12 +499,39 @@ class _TopBar extends StatelessWidget {
               key: const ValueKey('btn-live-retry'),
               style: BtnStyle.flat,
               height: 26,
+              padding: EdgeInsets.symmetric(horizontal: phone ? 6 : 10),
               tooltip: c.cloud?.signedIn ?? false ? '눌러서 다시 연결' : '눌러서 다시 로그인',
               onPressed: c.resumeLive,
               child: StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg),
             )
           : StatusChip(key: const ValueKey('status'), text: stText, fg: stFg, bg: stBg, hollowDot: lv == null ? st == SaveStatus.saved : lv.state == LiveState.synced),
     );
+    // 지금 해야 할 일: 아주 좁은 창에서는 바 아래 한 줄로 — 바 안에 두면 잘려서 누를 수 없다
+    final actions = <Widget>[
+                        // 새 맵·가져온 .md: 파일 위치를 한 번 정하면 그다음부터 자동 저장
+                        if (noFile) ...[
+                          const SizedBox(width: 8),
+                          AppButton(
+                            key: const ValueKey('btn-save-file'),
+                            style: BtnStyle.primary,
+                            height: 26,
+                            fontSize: 12,
+                            tooltip: '저장 위치를 정하면 그다음부터 자동 저장  ${keyLabel('⌘S')}',
+                            onPressed: () {
+                              c.flow.save();
+                              c.keyTip('저장', '⌘S');
+                            },
+                            child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.save_alt_rounded, size: 14), SizedBox(width: 4), Text('파일로 저장…')]),
+                          ),
+                        ],
+                        if (st == SaveStatus.failed) ...[const SizedBox(width: 8), AppButton(onPressed: () => c.flow.save(), child: const Text('다시 시도'))],
+                        if (c.warn != null) ...[const SizedBox(width: 8), StatusChip(text: c.warn!, fg: col.danger, bg: col.dangerWeak)],
+                        if (c.orphans.isNotEmpty) ...[const SizedBox(width: 8), AppButton(onPressed: () => c.showOrphans(), child: Text('보존한 입력 ${c.orphans.length}'))],
+                        if (c.imagesNeedPermission) ...[
+                          const SizedBox(width: 8),
+                          AppButton(key: const ValueKey('btn-images'), onPressed: c.allowImages, child: const Text('그림 폴더 연결')),
+                        ],
+    ];
     final outline = tool('btn-outline', Icons.view_sidebar_outlined, '아웃라인', shortcut: '⌘\\', pressed: c.outlineOpen, onPressed: c.toggleOutline);
     Widget bar(List<Widget> kids) => touch ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: kids)) : Row(children: kids);
     return Focus(
@@ -503,7 +545,8 @@ class _TopBar extends StatelessWidget {
         return KeyEventResult.ignored;
       },
       child: FocusTraversalGroup(
-        child: Container(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
           height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
@@ -512,6 +555,8 @@ class _TopBar extends StatelessWidget {
           ),
           child: bar(
             [
+              tool('btn-home', Icons.home_outlined, '홈', onPressed: c.goWelcome, iconOnly: true),
+              if (!phone) gap,
               Focus(
                 canRequestFocus: false,
                 skipTraversal: true,
@@ -532,7 +577,8 @@ class _TopBar extends StatelessWidget {
                     height: 32,
                     pressed: c.menuOpen ? true : null,
                     onPressed: () => c.menuOpen ? c.closeMenu(true) : c.openMenu(),
-                    child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.menu_rounded, size: 18), SizedBox(width: 6), Text('파일'), Icon(Icons.expand_more_rounded, size: 16)]),
+                    // 휴대폰은 ▾ 없이 — 저장 상태 칩 자리
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.menu_rounded, size: 18), const SizedBox(width: 6), const Text('파일'), if (!phone) const Icon(Icons.expand_more_rounded, size: 16)]),
                   ),
                 ),
               ),
@@ -542,8 +588,8 @@ class _TopBar extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // 휴대폰: 상태를 이름 앞에 — 좁아서 뒤쪽은 밀려 안 보인다
-                        if (phone) ...[status, const SizedBox(width: 4)],
+                        // 휴대폰·좁은 창: 상태를 이름 앞에 — 좁아서 뒤쪽은 밀려 안 보인다
+                        if (phone || narrow) ...[status, const SizedBox(width: 4)],
                         const SizedBox(width: 4),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 280),
@@ -554,7 +600,7 @@ class _TopBar extends StatelessWidget {
                             style: TextStyle(fontWeight: FontWeight.w700, color: col.text, fontSize: 15),
                           ),
                         ),
-                        if (!phone) ...[const SizedBox(width: 8), status],
+                        if (!phone && !narrow) ...[const SizedBox(width: 8), status],
                         if (lv != null && lv.peers.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           Tooltip(
@@ -563,22 +609,7 @@ class _TopBar extends StatelessWidget {
                             child: Text('${lv.peers.length + 1}개 기기', key: const ValueKey('live-peers'), style: TextStyle(color: col.muted, fontSize: 12)),
                           ),
                         ],
-                        // 새 맵·가져온 .md: 파일 위치를 한 번 정하면 그다음부터 자동 저장
-                        if (noFile) ...[
-                          const SizedBox(width: 8),
-                          AppButton(
-                            key: const ValueKey('btn-save-file'),
-                            style: BtnStyle.primary,
-                            height: 26,
-                            fontSize: 12,
-                            tooltip: '저장 위치를 정하면 그다음부터 자동 저장  ${keyLabel('⌘S')}',
-                            onPressed: () {
-                              c.flow.save();
-                              c.keyTip('저장', '⌘S');
-                            },
-                            child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.save_alt_rounded, size: 14), SizedBox(width: 4), Text('파일로 저장…')]),
-                          ),
-                        ],
+                        if (!narrow) ...actions,
                         if (bs != null) ...[
                           const SizedBox(width: 8),
                           Semantics(
@@ -613,13 +644,6 @@ class _TopBar extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (st == SaveStatus.failed) ...[const SizedBox(width: 8), AppButton(onPressed: () => c.flow.save(), child: const Text('다시 시도'))],
-                        if (c.warn != null) ...[const SizedBox(width: 8), StatusChip(text: c.warn!, fg: col.danger, bg: col.dangerWeak)],
-                        if (c.orphans.isNotEmpty) ...[const SizedBox(width: 8), AppButton(onPressed: () => c.showOrphans(), child: Text('보존한 입력 ${c.orphans.length}'))],
-                        if (c.imagesNeedPermission) ...[
-                          const SizedBox(width: 8),
-                          AppButton(key: const ValueKey('btn-images'), onPressed: c.allowImages, child: const Text('그림 폴더 연결')),
-                        ],
                         if (c.locked) ...[
                           const SizedBox(width: 8),
                           Semantics(
@@ -637,6 +661,12 @@ class _TopBar extends StatelessWidget {
                 tool('btn-more', Icons.more_horiz_rounded, '더 보기', focusNode: c.helpButton, onPressed: c.moreMenu, iconOnly: true),
               ] else ...[
               touch ? const SizedBox(width: 12) : const SizedBox(width: 8),
+              if (!touch && !tight) ...[
+                tool('btn-undo', Icons.undo_rounded, '실행 취소', shortcut: '⌘Z', onPressed: () => c.history(TouchAct.undo), iconOnly: true),
+                gap,
+                tool('btn-redo', Icons.redo_rounded, '다시 실행', shortcut: '⇧⌘Z', onPressed: () => c.history(TouchAct.redo), iconOnly: true),
+                const _Sep(),
+              ],
               tool('btn-deco', Icons.palette_outlined, '꾸밈', shortcut: '⇧⌘K', sem: '꾸밈 패널', pressed: c.decoOpen, onPressed: c.toggleDeco),
               gap,
               // 구조: 순환이 아니라 꾸밈 패널의 구조 썸네일을 연다(순환은 ⇧⌘L로 남김)
@@ -645,6 +675,10 @@ class _TopBar extends StatelessWidget {
               tool('btn-gantt', Icons.view_timeline_outlined, '일정', shortcut: '⇧⌘G', sem: '일정 간트 패널', pressed: c.ganttOpen, onPressed: c.toggleGantt),
               gap,
               outline,
+              if (tight) ...[
+                gap,
+                tool('btn-more', Icons.more_horiz_rounded, '더 보기', focusNode: c.helpButton, onPressed: c.moreMenu, iconOnly: true),
+              ] else ...[
               const _Sep(),
               // 배율: − 지금 배율 +
               Container(
@@ -667,9 +701,19 @@ class _TopBar extends StatelessWidget {
               const _Sep(),
               tool('btn-help', Icons.keyboard_outlined, '단축키 도움말', shortcut: '⌘/', focusNode: c.helpButton, onPressed: c.help, iconOnly: true),
               ],
+              ],
             ],
           ),
         ),
+        // 좁은 창(Mac 기본 창 800 포함): 「파일로 저장…」이 이름에 밀려 잘리지 않게 아랫줄로
+        if (narrow && actions.isNotEmpty)
+          Container(
+            key: const ValueKey('top-actions'),
+            padding: const EdgeInsets.fromLTRB(8, 6, 16, 6),
+            decoration: BoxDecoration(color: col.bg, border: Border(bottom: BorderSide(color: col.line))),
+            child: Wrap(runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+          ),
+        ]),
       ),
     );
   }
@@ -716,7 +760,7 @@ class _FileMenuState extends State<_FileMenu> {
     final flow = c.flow;
     final cloud = c.cloud != null;
     final fixed = <(String, String, VoidCallback)>[
-      if (cloud) ('시작 화면', '', () => c.goWelcome()),
+      ('홈', '', () => c.goWelcome()),
       ('새 맵', '', () => flow.newMap()),
       ('열기…', keyLabel('⌘O'), () => flow.open()),
       ('저장', keyLabel('⌘S'), () => flow.save()),
@@ -766,7 +810,7 @@ class _FileMenuState extends State<_FileMenu> {
         explicitChildNodes: true,
         child: Container(
           width: 260,
-          padding: const EdgeInsets.all(4),
+          constraints: BoxConstraints(maxHeight: math.max(0, MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).vertical - 48)), // 낮은 창: 목록을 민다
           decoration: BoxDecoration(
             color: col.surface,
             border: Border.all(color: col.controlLine),
@@ -776,7 +820,7 @@ class _FileMenuState extends State<_FileMenu> {
               BoxShadow(color: Color(0x14000000), offset: Offset(0, 6), blurRadius: 20),
             ],
           ),
-          child: Column(
+          child: SingleChildScrollView(padding: const EdgeInsets.all(4), child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -790,7 +834,7 @@ class _FileMenuState extends State<_FileMenu> {
                 for (var i = nFixed; i < entries.length; i++) item(i),
               ],
             ],
-          ),
+          )),
         ),
       ),
     );
@@ -820,7 +864,10 @@ class _MenuItemState extends State<_MenuItem> {
       child: FocusableActionDetector(
         focusNode: widget.focusNode,
         mouseCursor: SystemMouseCursors.click,
-        onFocusChange: (v) => setState(() => _on = v),
+        onFocusChange: (v) {
+          setState(() => _on = v);
+          if (v) Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.explicit, alignment: 0.5);
+        },
         onShowHoverHighlight: (v) => setState(() => _hover = v),
         actions: activateActions(widget.onPressed),
         child: GestureDetector(

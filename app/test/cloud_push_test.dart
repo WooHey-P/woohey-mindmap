@@ -232,7 +232,7 @@ void main() {
     final r = await app(t);
     final id = await savedToCloud(t, r.e, r.cloud);
     r.cloud.idx[id] = 'failed';
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     expect(find.textContaining('마감일을 읽지 못함'), findsNothing);
     await turnOn(t);
     await t.runAsync(() => r.e.c.cloud!.refresh());
@@ -375,7 +375,7 @@ void main() {
       final node = (e.c.s! as WhSession).selection;
       await press(t, LogicalKeyboardKey.keyS, meta: true);
       await settle(t);
-      await menu(t, '시작 화면');
+      await menu(t, '홈');
       return (id, node);
     }
 
@@ -503,7 +503,7 @@ void main() {
       r.e.c.setCheck(node, true);
       await press(t, LogicalKeyboardKey.keyS, meta: true);
       await settle(t);
-      await menu(t, '시작 화면');
+      await menu(t, '홈');
       await tapAlert(t, r.port, {'kind': 'd1', 'userId': 'u1', 'mapId': id, 'nodeId': node});
       expect(r.e.c.toastMsg, contains('이미 완료해 맵만 열었습니다'));
       expect((r.e.c.s! as WhSession).selection, isNot(node));
@@ -526,7 +526,7 @@ void main() {
       await tapAlert(t, r.port, {'kind': 'd1', 'userId': 'u1', 'mapId': id, 'nodeId': node});
       await addChild(t, '못 올린 편집');
       r.cloud.offline = true;
-      await menu(t, '시작 화면');
+      await menu(t, '홈');
       await tapText(t, '변경 버리기…');
       await tapText(t, '버리기');
       await tapAlert(t, r.port, {'kind': 'd1', 'userId': 'u1', 'mapId': id, 'nodeId': node});

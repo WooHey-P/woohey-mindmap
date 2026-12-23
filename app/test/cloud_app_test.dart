@@ -103,7 +103,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('btn-file')));
     await t.pumpAndSettle();
     expect(find.text('클라우드에 저장…'), findsNothing);
-    expect(find.text('시작 화면'), findsNothing);
+    expect(find.text('홈'), findsOneWidget); // 홈은 클라우드와 상관없이
     expect(find.text('다른 이름으로 저장…'), findsOneWidget);
     await press(t, LogicalKeyboardKey.escape);
     await close(t, e);
@@ -291,7 +291,7 @@ void main() {
     final cloud = FakeCloud()..limit = 1;
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     await savedToCloud(t, e, cloud, '하나');
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await newMap(t, '둘');
     await menu(t, '클라우드에 저장…');
     await answer(t, '둘.whmind');
@@ -306,7 +306,7 @@ void main() {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud, '계획');
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await newMap(t, '계획');
     await addChild(t, '새 내용');
     await menu(t, '클라우드에 저장…');
@@ -321,12 +321,12 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
-  testWidgets('「시작 화면」: 저장 안 된 변경 확인 → 첫 화면 클라우드 목록에서 다시 열기', (t) async {
+  testWidgets('「홈」: 저장 안 된 변경 확인 → 첫 화면 클라우드 목록에서 다시 열기', (t) async {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud);
     await addChild(t, '버릴 편집');
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     expect(find.text('저장하지 않은 변경이 있습니다'), findsOneWidget);
     await tapText(t, '저장');
     expect(e.c.screen, Screen.welcome);
@@ -346,7 +346,7 @@ void main() {
     final id = await savedToCloud(t, e, cloud);
     await addChild(t, '못 올린 편집');
     cloud.offline = true;
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await tapText(t, '변경 버리기…');
     await tapText(t, '버리기');
     expect(e.c.screen, Screen.welcome);
@@ -412,7 +412,7 @@ void main() {
     final a = await cloud.signedIn('a@ex.com');
     final e = await pumpApp(t, whmind: true, cloud: a);
     await savedToCloud(t, e, cloud);
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await pickMore(t, 'cloud-menu', 'signout');
     await t.runAsync(() async {
       cloud.nextWho = 'b@ex.com';
@@ -431,7 +431,7 @@ void main() {
     final cloud = FakeCloud();
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud);
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await pickMore(t, 'cloud-more-$id', 'delete');
     await tapText(t, '지우기');
     expect(cloud.maps, isEmpty);
@@ -443,7 +443,7 @@ void main() {
     expect(find.text('다시 찾기…'), findsNothing);
     await tapText(t, '목록에서 지우기');
     await savedToCloud(t, e, cloud, '둘');
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await pickMore(t, 'cloud-menu', 'delete-account');
     await t.tap(find.text('계정 삭제…'));
     await settle(t);
@@ -478,7 +478,7 @@ void main() {
     final e = await pumpApp(t, whmind: true, st: st, cloud: await cloud.signedIn('me@ex.com', tokens));
     final id = await savedToCloud(t, e, cloud);
     await addChild(t, '못 올린 편집');
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await tapText(t, '변경 버리기…');
     await tapText(t, '버리기');
     await close(t, e);
@@ -501,7 +501,7 @@ void main() {
     final e = await pumpApp(t, whmind: true, cloud: await cloud.signedIn('me@ex.com'));
     final id = await savedToCloud(t, e, cloud);
     await addChild(t, '남은 편집');
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await tapText(t, '변경 버리기…');
     await tapText(t, '버리기');
     cloud.maps.remove(id);
@@ -538,7 +538,7 @@ void main() {
     await settle(t);
     expect(e.c.toastMsg, contains('클라우드 로그인이 끝나'));
     // 다시 로그인한 뒤 다른 곳에서 세션이 끊긴 상태로 삭제
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await tapText(t, '변경 버리기…');
     await tapText(t, '버리기');
     await t.tap(find.byKey(const ValueKey('cloud-signin')));
@@ -562,7 +562,7 @@ void main() {
     final id = (e.c.flow.handle as CloudFile).id!;
     await addChild(t, '못 올림');
     cloud.offline = true;
-    await menu(t, '시작 화면');
+    await menu(t, '홈');
     await tapText(t, '변경 버리기…');
     await tapText(t, '버리기');
     await t.tap(find.byKey(ValueKey('cloud-$id')));
