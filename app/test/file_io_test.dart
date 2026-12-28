@@ -275,6 +275,8 @@ class _Host implements FlowHost {
   @override
   void focusMap() {}
   @override
+  Map<String, Object?> newMapLayout() => {'rainbow': true};
+  @override
   void beginRootTitle() {}
   @override
   void welcomeChanged() {}

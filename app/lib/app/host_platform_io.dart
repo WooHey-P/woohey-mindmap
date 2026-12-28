@@ -55,6 +55,20 @@ class _IoHostPlatform implements HostPlatform {
   }
 
   @override
+  Future<String?> loadDesigns() async {
+    final f = await _file('designs');
+    return await f.exists() ? await f.readAsString() : null;
+  }
+
+  @override
+  Future<void> saveDesigns(String json) async {
+    final f = await _file('designs');
+    await f.parent.create(recursive: true);
+    final tmp = await File('${f.path}.tmp').writeAsString(json, flush: true); // 쓰다 멈춰도 예전 목록이 남게
+    await tmp.rename(f.path);
+  }
+
+  @override
   void onBeforeUnload(bool Function() unsaved) {}
 
   // url_launcher: 브라우저·메일 앱에서 연다(웹 window.open 새 창처럼 앱 밖). 처리할 앱이 없으면 조용히 실패

@@ -78,6 +78,9 @@ abstract class FlowHost {
   void status(SaveStatus st, String? warn, String fileName, BackupState? backup);
   void focusMap();
   void beginRootTitle();
+
+  /// 새 맵(.whmind)의 맵 설정
+  Map<String, Object?> newMapLayout();
   void welcomeChanged();
 
   /// 문서 전환 중 편집 입력 잠금(맵·아웃라인·메모·제목 입력란)
@@ -1482,7 +1485,7 @@ class FileFlow {
     if (!await confirmLeave()) return false;
     await _leaveCurrent();
     _failed = false;
-    await h.load(whmindMode ? WhSession.blank(layout: {'rainbow': true}) : newSession()); // 새 맵은 가지마다 다른 색으로 시작(꾸밈 「맵」에서 끌 수 있다)
+    await h.load(whmindMode ? WhSession.blank(layout: h.newMapLayout()) : newSession());
     h.beginRootTitle();
     refresh();
     return true;

@@ -13,6 +13,7 @@ import '../input/router.dart' show appleKeys;
 import '../ui/brand_logo.dart';
 import '../ui/help_table.dart';
 import 'map_sketch.dart';
+import '../map/map_style.dart' show hexOf, paletteMax, parseHex;
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -313,6 +314,146 @@ class _AskTextDialogState extends State<AskTextDialog> {
           Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
             AppButton(key: const ValueKey('dlg-cancel'), onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
             AppButton(key: const ValueKey('dlg-ok'), style: BtnStyle.primary, onPressed: () => Navigator.of(context).pop(_ctl.text), child: Text(widget.okLabel)),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 가지 색 직접 고르기: 색 칸(1~[paletteMax]개)을 골라 막대나 #rrggbb로 바꾼다. 결과는 파일에 쓰는 글(「#a,#b」), 취소면 null
+class PaletteDialog extends StatefulWidget {
+  final List<Color> colors;
+  const PaletteDialog({super.key, required this.colors});
+
+  @override
+  State<PaletteDialog> createState() => _PaletteDialogState();
+}
+
+class _PaletteDialogState extends State<PaletteDialog> {
+  late final _colors = [for (final c in widget.colors) HSVColor.fromColor(c)]; // HSV로 들고 있어야 채도 0에서도 색상이 남는다
+  var _at = 0;
+  late final _hexCtl = TextEditingController(text: hexOf(widget.colors.first));
+
+  @override
+  void dispose() {
+    _hexCtl.dispose();
+    super.dispose();
+  }
+
+  /// 입력란의 색(# 없이 써도 된다). 다 쓰지 않았거나 틀리면 null
+  Color? get _typed {
+    final v = _hexCtl.text.trim();
+    return parseHex(v.startsWith('#') ? v : '#$v');
+  }
+
+  void _pick(int i) => setState(() {
+        _at = i;
+        _hexCtl.text = hexOf(_colors[i].toColor());
+      });
+
+  void _set(HSVColor c) => setState(() {
+        _colors[_at] = c;
+        _hexCtl.text = hexOf(c.toColor());
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final now = _colors[_at];
+    Widget bar(String name, double v, double max, HSVColor Function(double) f) => Row(children: [
+          SizedBox(width: 44, child: Text(name, style: TextStyle(fontSize: 12, color: c.muted))),
+          Expanded(child: Slider(key: ValueKey('palette-$name'), value: v, max: max, activeColor: c.accent, semanticFormatterCallback: (x) => '$name ${(x / max * 100).round()}%', onChanged: (x) => _set(f(x)))),
+        ]);
+    return _Frame(
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        label: '가지 색 고르기',
+        explicitChildNodes: true,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _title(context, '가지 색 고르기'),
+                const SizedBox(height: 6),
+                _body(context, '왼쪽 색부터 가지에 차례로 씁니다. 글자와 선은 잘 보이게 자동으로 맞춥니다.'),
+                const SizedBox(height: 14),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (i, x) in _colors.indexed)
+                    AppButton(
+                      key: ValueKey('palette-$i'),
+                      icon: true,
+                      height: 34,
+                      autofocus: i == 0,
+                      pressed: i == _at,
+                      semanticsLabel: '${i + 1}번째 색 ${hexOf(x.toColor())}',
+                      onPressed: () => _pick(i),
+                      child: Container(width: 20, height: 20, decoration: BoxDecoration(color: x.toColor(), shape: BoxShape.circle, border: Border.all(color: c.controlLine))),
+                    ),
+                  if (_colors.length < paletteMax)
+                    AppButton(
+                      key: const ValueKey('palette-add'),
+                      icon: true,
+                      height: 34,
+                      semanticsLabel: '색 추가',
+                      tooltip: '색 추가',
+                      onPressed: () {
+                        _colors.add(now);
+                        _pick(_colors.length - 1);
+                      },
+                      child: const Icon(Icons.add_rounded, size: 18),
+                    ),
+                ]),
+                const SizedBox(height: 10),
+                bar('색상', now.hue, 360, now.withHue),
+                bar('채도', now.saturation, 1, now.withSaturation),
+                bar('밝기', now.value, 1, now.withValue),
+                const SizedBox(height: 6),
+                Row(children: [
+                  Expanded(
+                    child: Semantics(
+                      label: '색 값',
+                      child: TextField(
+                        key: const ValueKey('palette-hex'),
+                        controller: _hexCtl,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        style: TextStyle(fontSize: 14, color: c.text),
+                        onChanged: (_) => setState(() {
+                          final x = _typed;
+                          if (x != null) _colors[_at] = HSVColor.fromColor(x); // 다 쓴 값만 반영(쓰는 중인 글자는 그대로)
+                        }),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: '#rrggbb',
+                          errorText: _typed == null ? '#rrggbb 꼴로 적으세요' : null,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                          enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: c.controlLine), borderRadius: BorderRadius.circular(6)),
+                          focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: c.focus, width: 2), borderRadius: BorderRadius.circular(6)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AppButton(
+                    key: const ValueKey('palette-remove'),
+                    onPressed: _colors.length < 2
+                        ? null
+                        : () {
+                            _colors.removeAt(_at);
+                            _pick(_at.clamp(0, _colors.length - 1));
+                          },
+                    child: const Text('이 색 빼기'),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+            AppButton(key: const ValueKey('dlg-cancel'), onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
+            AppButton(key: const ValueKey('dlg-ok'), style: BtnStyle.primary, onPressed: _typed == null ? null : () => Navigator.of(context).pop([for (final x in _colors) hexOf(x.toColor())].join(',')), child: const Text('쓰기')),
           ]),
         ]),
       ),

@@ -26,6 +26,7 @@ import 'package:mindmap_core/model.dart' show resourceName;
 import '../cloud/cloud_account.dart';
 import '../cloud/cloud_api.dart';
 import '../cloud/push.dart';
+import '../cloud/serial.dart';
 import '../file/cloud_access.dart';
 import '../doc/wh_session.dart';
 import '../cloud/live.dart';
@@ -43,6 +44,7 @@ import '../outline/outline_view.dart';
 import '../ui/help_table.dart' show keyLabel;
 import 'context_menu.dart';
 import 'deco_panel.dart' show DecoTarget;
+import 'designs.dart';
 import 'dialogs.dart';
 import '../map/schedule.dart' show isoDay;
 import 'touch_bar.dart' show MoreSheet;
@@ -294,6 +296,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     files.instance.onLost(_leave);
     _screen(Screen.welcome);
     renderWelcome(focusNew: true);
+    _loadDesigns(); // 잠금을 얻은 뒤에 읽는다(기다리는 동안 앞 탭이 바꿨을 수 있다)
     _loadCloud(); // 다른 탭에서 넘겨받았으면 그 사이 로그인·로그아웃이 바뀌었을 수 있다
     files.access.listenIncoming(incoming, onError: toast); // 잠금을 얻은 뒤에만 받는다(두 번째 창은 첫 창이 닫힐 때까지 기다렸다 연다)
   }
@@ -1359,6 +1362,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     switch (pick) {
       case 'layout':
         toggleLayout();
+      case 'design':
+        openStructure();
       case 'gantt':
         toggleGantt();
       case 'undo':
@@ -1613,7 +1618,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   /// 패널에서 바꾼 꾸밈을 바로 반영(제목 바꾸기·범위 꾸밈 한 번 = 실행 취소 한 단계). 거부 사유를 돌려준다(null = 반영·바뀐 것 없음)
-  String? decoApply(DecoTarget t, Deco next, String visible) {
+  /// [each] = 누른 버튼의 꾸밈. 여러 토픽이면 고른 토픽마다 적용한다(지금 토픽이 이미 그 값이어도). 없으면 지금 토픽에서 바뀐 것만 나머지에
+  String? decoApply(DecoTarget t, Deco next, String visible, {Deco Function(Deco d)? each}) {
     final s = this.s;
     if (s == null || t.why != null) return null;
     if (decoTarget().key != t.key) return null; // 그 사이 대상이 바뀜
@@ -1630,22 +1636,23 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     }
     if (visible.trim().isEmpty) return '마커만 남은 제목은 만들 수 없습니다.';
     final n = s.selectedNode;
-    if (next == t.deco && visible == t.visible) return null; // 바꾼 것 없음 — 원문 공백도 그대로
+    if (next == t.deco && visible == t.visible && !(multiActive && each != null)) return null; // 바꾼 것 없음 — 원문 공백도 그대로
     final title = joinTitle(visible, writeDeco(splitDeco(n).raw, next));
     // 여러 토픽 선택: 이번에 바꾼 꾸밈(색·모양·가지 색·경계·요약)만 다른 고른 토픽에도. 제목 글자는 지금 토픽만
     if (multiActive && s is WhSession) {
       final was = t.deco;
-      Deco apply(Deco d) => d.copyWith(
+      Deco apply(Deco d) => each != null ? each(d) : d.copyWith(
             fill: next.fill != was.fill ? () => next.fill : null,
             shape: next.shape != was.shape ? next.shape : null,
             branch: next.branch != was.branch ? () => next.branch : null,
             boundary: next.boundary != was.boundary ? () => next.boundary : null,
             summary: next.summary != was.summary ? () => next.summary : null,
           );
+      final cur = s.selection;
       _cmdResult(s.t.batch([
-        if (title != n.title) () => cmd.rename(s, s.selection, title),
+        if (title != n.title && (next != was || visible != t.visible)) () => cmd.rename(s, cur, title),
         for (final (id, m, sp, d) in _multiDecos(s))
-          if (id != s.selection)
+          if (id != cur && apply(d) != d) // 바뀌지 않는 토픽은 원문 공백도 그대로
             if (joinTitle(sp.visible, writeDeco(sp.raw, apply(d))) case final t2 when t2 != m.title) () => cmd.rename(s, id, t2),
       ]));
       return null;
@@ -2692,6 +2699,105 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       if (r is cmd.CmdFail) return toast(r.userMessage);
     } else {
       view.setMdOption(key, value, edit.pending);
+    }
+    sync(true);
+    _notify();
+  }
+
+  /// 가지 색 직접 고르기
+  Future<void> pickPalette(List<Color> now) async {
+    final v = await _modal<String>(PaletteDialog(colors: now));
+    if (v != null) setMapOption('palette', v);
+  }
+
+  // ---------- 내 디자인 ----------
+  List<Design> designs = [];
+
+  /// 새 맵: 「새 맵에 쓰기」로 고른 디자인, 없으면 기본. 무지개 가지는 옛 앱(기본이 꺼짐)에서도 보이게 적어 둔다
+  @override
+  Map<String, Object?> newMapLayout() => {
+        'rainbow': true,
+        for (final MapEntry(:key, :value) in (designs.where((d) => d.forNew).firstOrNull?.values ?? const <String, Object?>{}).entries)
+          key: ?value,
+      };
+
+  final _designsSerial = Serial();
+
+  Future<void> _loadDesigns() async {
+    try {
+      designs = decodeDesigns(await platform.loadDesigns());
+    } catch (_) {} // 못 읽으면 지금 목록 그대로, 바꿀 때 다시 읽는다
+    if (!_disposed) _notify();
+  }
+
+  /// 목록 바꾸기: 저장된 것을 다시 읽어 그 위에, 하나씩 차례로(겹치면 앞의 변경이 사라진다). 실패하면 알리고 그대로
+  Future<void> _editDesigns(List<Design> Function(List<Design>) f) => _designsSerial.run(() => _writeDesigns(f));
+
+  Future<void> _writeDesigns(List<Design> Function(List<Design>) f) async {
+    try {
+      final next = f(decodeDesigns(await platform.loadDesigns()));
+      await platform.saveDesigns(encodeDesigns(next));
+      designs = next;
+    } catch (_) {
+      toast('디자인을 이 기기에 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.');
+    }
+    if (!_disposed) _notify();
+  }
+
+  /// 지금 맵의 디자인 값
+  Map<String, Object?> _designNow() => {for (final k in designKeys) k: view.style.valueOf(k), 'connector': view.pickedConnector?.name, 'topicShape': view.topicShape.name};
+
+  Future<void> saveDesign() async {
+    if (s == null || locked) return;
+    final values = _designNow(); // 이름을 쓰는 동안 바뀌지 않게 먼저
+    final name = await _designName('디자인 저장', '지금 맵의 색·선·모양·글꼴을 이 기기에 저장합니다.', '내 디자인 ${designs.length + 1}', '저장');
+    if (name == null) return;
+    if (designs.any((d) => d.name == name) && !await _confirmReplace(name)) return;
+    await _editDesigns((l) {
+      final i = l.indexWhere((d) => d.name == name);
+      return i < 0 ? [...l, Design(name, values)] : ([...l]..[i] = Design(name, values, forNew: l[i].forNew));
+    });
+  }
+
+  Future<void> renameDesign(String old) async {
+    final name = await _designName('디자인 이름 바꾸기', '새 이름을 적으세요.', old, '바꾸기');
+    if (name == null || name == old) return;
+    if (designs.any((d) => d.name == name) && !await _confirmReplace(name)) return;
+    await _editDesigns((l) => !l.any((d) => d.name == old) ? l : [for (final d in l) if (d.name == old) d.copyWith(name: name) else if (d.name != name) d]);
+  }
+
+  Future<void> deleteDesign(String name) async {
+    final a = await ask('「$name」 디자인을 지울까요?', '이미 이 디자인을 쓴 맵의 모습은 바뀌지 않습니다.', const [Btn('취소', 'cancel', start: true), Btn('지우기', 'delete', kind: BtnKind.danger)]);
+    if (a == 'delete') await _editDesigns((l) => [for (final d in l) if (d.name != name) d]);
+  }
+
+  /// 새 맵에 쓰기(하나만 — 켜면 다른 것은 꺼진다)
+  Future<void> toggleDesignForNew(String name) => _editDesigns((l) => [for (final d in l) d.copyWith(forNew: d.name == name && !d.forNew)]);
+
+  Future<String?> _designName(String title, String body, String value, String ok) async {
+    final n = (await askText(title, body, value, ok))?.trim();
+    if (n == null || n.isEmpty) return null;
+    await _loadDesigns(); // 같은 이름이 있는지는 저장된 최신 목록으로 묻는다
+    return n;
+  }
+
+  Future<bool> _confirmReplace(String name) async =>
+      await ask('「$name」 디자인이 이미 있습니다', '바꾸면 예전 디자인은 사라집니다.', const [Btn('취소', 'cancel', start: true), Btn('바꾸기', 'replace', kind: BtnKind.danger)]) == 'replace';
+
+  /// 지금 맵에 적용(.whmind = 실행 취소 한 단계)
+  void applyDesign(Design d) {
+    final s = this.s;
+    if (s == null || locked) return;
+    final now = _designNow();
+    if (s is WhSession) {
+      final r = s.t.batch([for (final k in designKeys) if (now[k] != d.values[k]) () => s.t.setLayout(k, d.values[k])]); // 바뀌는 것만(명령마다 문서 전체를 적는다)
+      if (r is cmd.CmdFail) return toast(r.userMessage);
+    } else {
+      view.setConnector(Connector.byName(d.values['connector']), edit.pending);
+      view.setTopicShape(DecoShape.values.byName(d.values['topicShape'] as String), edit.pending);
+      for (final MapEntry(:key, :value) in d.values.entries) {
+        if (value != now[key] && value != null && key != 'connector' && key != 'topicShape') view.setMdOption(key, value, edit.pending);
+      }
     }
     sync(true);
     _notify();

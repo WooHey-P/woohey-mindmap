@@ -3,7 +3,8 @@
 import 'dart:ui' show Color;
 
 import 'layout.dart' show MapStructure;
-import 'map_view.dart' show MapColors;
+import 'deco.dart' show DecoColor;
+import 'map_view.dart' show Hue, MapColors, rainbowColors;
 
 /// 색 테마. auto = 시스템 라이트·다크(지금 색), 나머지는 시스템 밝기와 무관
 enum MapTheme {
@@ -65,10 +66,56 @@ enum LineWidth {
   const LineWidth(this.label, this.factor);
 }
 
+/// 토픽 채우기: 1단계는 가지 색으로 진하게, 2단계는 같은 색으로 연하게
+enum TopicFill {
+  none('없음'),
+  main('1단계'),
+  two('1·2단계');
+
+  final String label;
+  const TopicFill(this.label);
+}
+
+/// 준비된 가지 색 묶음. 파일의 palette 값은 이 이름이거나 직접 고른 색 「#rrggbb,#rrggbb」(최대 [paletteMax]개)
+enum MapPalette {
+  basic('기본', ''),
+  pastel('파스텔', '#f7b2ad,#f9cfa2,#f5e6a3,#bfe3c0,#b0dfe5,#b9c9f5,#dcc3f0'),
+  vivid('또렷', '#d13438,#c2500a,#8f6b00,#1f7a4d,#0b7285,#3556c9,#7d3cb5'),
+  calm('차분', '#9c5652,#94683f,#7d7340,#557a59,#4c7778,#566c96,#795f8f');
+
+  final String label, colors;
+  const MapPalette(this.label, this.colors);
+}
+
+const paletteMax = 7;
+final _hex = RegExp(r'^#[0-9a-fA-F]{6}$');
+
+/// 「#rrggbb」 → 색. 형식이 틀리면 null
+Color? parseHex(String s) => _hex.hasMatch(s) ? Color(0xff000000 | int.parse(s.substring(1), radix: 16)) : null;
+String hexOf(Color c) => '#${(c.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';
+
+/// 파일 값 → 쓸 수 있는 값(틀린 색은 버리고, 남은 것이 없으면 기본)
+String _palette(Object? v) {
+  if (v is! String) return MapPalette.basic.name;
+  if (MapPalette.values.any((p) => p.name == v)) return v;
+  final ok = v.split(',').where(_hex.hasMatch).take(paletteMax);
+  return ok.isEmpty ? MapPalette.basic.name : ok.join(',').toLowerCase();
+}
+
+/// 가지 색 순서
+List<Hue> paletteHues(String palette) {
+  if (palette == MapPalette.basic.name) return [for (final d in rainbowColors) (deco: d, custom: null)];
+  final colors = MapPalette.values.where((p) => p.name == palette).firstOrNull?.colors ?? palette;
+  return [for (final h in colors.split(',')) (deco: null, custom: parseHex(h))];
+}
+
+/// 가지 색이 없는 토픽을 채울 때
+const Hue grayHue = (deco: DecoColor.gray, custom: null);
+
 /// 켜고 끄는 설정(키, 이름, 기본)
 const mapToggles = [
   ('dots', '점 격자', true),
-  ('rainbow', '무지개 가지', false),
+  ('rainbow', '무지개 가지', true),
   ('balance', '방사형 좌우 균형', true),
   ('compact', '촘촘하게', false),
   ('showNotes', '메모 모두 보기', false),
@@ -88,14 +135,18 @@ class MapStyle {
   final MapBg background;
   final MapFont font;
   final LineWidth lineWidth;
+  final TopicFill topicFill;
+  final String palette; // 유효 값(_palette를 거친 이름 또는 색 목록)
   final bool dots, rainbow, balance, compact, showNotes, floatColor, relationColor, freeLayout, overlap;
   const MapStyle({
     this.theme = MapTheme.auto,
     this.background = MapBg.theme,
     this.font = MapFont.sans,
     this.lineWidth = LineWidth.normal,
+    this.topicFill = TopicFill.two,
+    this.palette = 'basic',
     this.dots = true,
-    this.rainbow = false,
+    this.rainbow = true,
     this.balance = true,
     this.compact = false,
     this.showNotes = false,
@@ -112,8 +163,10 @@ class MapStyle {
       background: _byName(MapBg.values, l['background'], MapBg.theme),
       font: _byName(MapFont.values, l['font'], MapFont.sans),
       lineWidth: _byName(LineWidth.values, l['lineWidth'], LineWidth.normal),
+      topicFill: _byName(TopicFill.values, l['topicFill'], TopicFill.two),
+      palette: _palette(l['palette']),
       dots: flag('dots', true),
-      rainbow: flag('rainbow', false),
+      rainbow: flag('rainbow', true),
       balance: flag('balance', true),
       compact: flag('compact', false),
       showNotes: flag('showNotes', false),
@@ -130,6 +183,8 @@ class MapStyle {
         'background' => background.name,
         'font' => font.name,
         'lineWidth' => lineWidth.name,
+        'topicFill' => topicFill.name,
+        'palette' => palette,
         _ => mapToggles.any((t) => t.$1 == key) ? flag(key) : null,
       };
 
@@ -145,6 +200,9 @@ class MapStyle {
         'overlap' => overlap,
         _ => false,
       };
+
+  /// 가지 색 순서(무지개 가지)
+  List<Hue> get hues => paletteHues(palette);
 
   /// 간격 배율(촘촘하게)
   double get spacing => compact ? 0.6 : 1;
@@ -165,6 +223,8 @@ class MapStyle {
       other.background == background &&
       other.font == font &&
       other.lineWidth == lineWidth &&
+      other.topicFill == topicFill &&
+      other.palette == palette &&
       other.dots == dots &&
       other.rainbow == rainbow &&
       other.balance == balance &&
@@ -176,5 +236,5 @@ class MapStyle {
       other.overlap == overlap;
 
   @override
-  int get hashCode => Object.hash(theme, background, font, lineWidth, dots, rainbow, balance, compact, showNotes, floatColor, relationColor, freeLayout, overlap);
+  int get hashCode => Object.hash(theme, background, font, lineWidth, topicFill, palette, dots, rainbow, balance, compact, showNotes, floatColor, relationColor, freeLayout, overlap);
 }

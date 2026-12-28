@@ -50,7 +50,7 @@ void main() {
     final e = await openWh(t, doc());
     final s = e.c.s as WhSession;
     final picks = <(String, Object)>[
-      ('theme', 'ocean'), ('background', 'cream'), ('font', 'mono'), ('lineWidth', 'thick'),
+      ('theme', 'ocean'), ('background', 'cream'), ('font', 'mono'), ('lineWidth', 'thick'), ('topicFill', 'main'), ('palette', '#112233,#445566'),
       for (final (k, _, d) in mapToggles) (k, !d),
     ];
     for (final (k, v) in picks) {
@@ -75,7 +75,7 @@ void main() {
     await press(t, LogicalKeyboardKey.keyO, meta: true);
     await t.pumpAndSettle();
     final st = e.c.view.style;
-    expect([st.theme, st.background, st.font, st.lineWidth, st.dots, st.rainbow, st.compact], [MapTheme.ocean, MapBg.cream, MapFont.mono, LineWidth.thick, false, true, true]);
+    expect([st.theme, st.background, st.font, st.lineWidth, st.dots, st.rainbow, st.compact], [MapTheme.ocean, MapBg.cream, MapFont.mono, LineWidth.thick, false, false, true]);
     await close(t, e);
   }, variant: mac);
 
@@ -197,8 +197,12 @@ void main() {
     expect(e.c.view.viewOf(id('A'))!.span().style!.fontFamily, codeFamily); // 테스트 글꼴은 폭이 같아 크기 대신 글꼴로
     e.c.setMapOption('floatColor', true);
     await t.pumpAndSettle();
-    expect(e.c.view.viewOf('n_float')!.deco.fill, DecoColor.red);
-    expect(e.c.view.viewOf(id('A'))!.deco.fill, isNull);
+    final c = MapColors.light;
+    expect(e.c.view.viewOf('n_float')!.fillOf(c), c.deco(DecoColor.red));
+    e.c.setMapOption('topicFill', 'none');
+    await t.pumpAndSettle();
+    expect(e.c.view.viewOf('n_float')!.fillOf(c), c.deco(DecoColor.red)); // 토픽 채우기와 따로
+    expect(e.c.view.viewOf(id('A'))!.fillOf(c), isNull);
     expect(s.t.nodeOf('n_float')!.style?['fill'], isNull); // 원문은 그대로
     await close(t, e);
   }, variant: mac);

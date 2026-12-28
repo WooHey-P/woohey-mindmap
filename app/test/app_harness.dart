@@ -86,7 +86,7 @@ class AppEnv {
 
 /// macOS 키(⌘)로 앱을 띄운다. touch = 터치 도구줄·메뉴. 테스트 끝에 [close]
 /// cloud: 클라우드를 켠 빌드처럼(로컬 파일은 그대로 fa)
-Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInstance? inst, Size size = const Size(1400, 900), bool touch = false, bool? hint, bool whmind = false, bool apple = true, CloudAccount? cloud, CloudPush? push}) async {
+Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInstance? inst, Size size = const Size(1400, 900), bool touch = false, bool? hint, bool whmind = false, bool apple = true, CloudAccount? cloud, CloudPush? push, String? designs}) async {
   FileFlow.whmindDefault = whmind;
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
@@ -94,7 +94,7 @@ Future<AppEnv> pumpApp(WidgetTester t, {FakeAccess? fa, FakeStore? st, FakeInsta
   final a = fa ?? FakeAccess();
   final s = st ?? FakeStore();
   final i = inst ?? FakeInstance();
-  final p = MemoryHostPlatform(hint: hint);
+  final p = MemoryHostPlatform(hint: hint)..designs = designs;
   final files = FileServices(access: cloud == null ? a : RoutedAccess(a, CloudAccess(cloud)), store: s, instance: i, cloud: cloud, push: push);
   final c = AppController(files: files, platform: p, apple: apple, clipboard: MemClipboard(), browserPaste: false, touch: touch);
   await t.pumpWidget(MindmapApp(controller: c));

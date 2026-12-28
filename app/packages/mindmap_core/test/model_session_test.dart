@@ -622,6 +622,18 @@ void main() {
     expect(got, isEmpty);
   });
 
+  test('batch: 선택은 고르던 토픽 그대로 — 실행 취소·다시 실행 뒤에도', () {
+    final s = make();
+    final a = idOfTitle(s, 'a'), b = idOfTitle(s, 'b');
+    s.select(a);
+    final r = s.batch([() => s.setChecked(a, false), () => s.setChecked(b, false)]);
+    expect([s.selection, (r as CmdOk).focusId], [a, a]);
+    s.undo();
+    expect(s.selection, a);
+    s.redo();
+    expect(s.selection, a);
+  });
+
   test('batch: 여러 명령 = 실행 취소 한 단계, 하나라도 실패하면 모두 되돌리고 그 실패, 바뀐 게 없으면 이력 없음', () {
     final s = make();
     final a = idOfTitle(s, 'a'), b = idOfTitle(s, 'b');

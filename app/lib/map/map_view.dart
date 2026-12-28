@@ -128,7 +128,37 @@ class MapColors {
 
   /// 가지(연결선) 색 — 바탕과 3:1 이상(선은 비글자 대비 기준)
   Color branchOf(DecoColor d) => isDark ? _branchDark[d]! : _branchLight[d]!;
+
+  /// 가지 한 색의 선·채우기·채우기 위 글자. 직접 고른 색은 선을 바탕과 3:1까지 옮기고, 글자는 4.5:1이 되는 쪽으로
+  ({Color line, Color fill, Color on}) paint(Hue h) {
+    final d = h.deco;
+    if (d != null) {
+      final (fill, on) = deco(d);
+      return (line: branchOf(d), fill: fill, on: on);
+    }
+    final x = h.custom!;
+    var line = x;
+    for (var i = 1; i <= 10 && contrastOf(line, bg) < 3; i++) {
+      line = Color.lerp(x, isDark ? Colors.white : Colors.black, i / 10)!;
+    }
+    return (line: line, fill: x, on: _inkOn(x, const Color(0xff1f2328)));
+  }
 }
+
+/// 가지 색: 꾸밈 색 이름(밝기마다 두 벌) 또는 직접 고른 색 — 둘 중 하나만
+typedef Hue = ({DecoColor? deco, Color? custom});
+
+/// 명암비(WCAG)
+double contrastOf(Color a, Color b) {
+  final x = a.computeLuminance(), y = b.computeLuminance();
+  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+}
+
+/// 바탕 위 글자색: [want]가 4.5:1을 못 넘으면 흰색·검정 중 넘는 쪽(둘 중 하나는 늘 넘는다)
+Color _inkOn(Color bg, Color want) => [want, Colors.white, Colors.black].firstWhere((c) => contrastOf(c, bg) >= 4.5);
+
+/// 2단계 채우기: 가지 색을 맵 바탕에 섞는 비율
+const _softFill = 0.35;
 
 const _branchLight = {
   DecoColor.red: Color(0xffc8413b), DecoColor.orange: Color(0xffc56a12), DecoColor.yellow: Color(0xff9a7a00), DecoColor.green: Color(0xff2f8a4f), //
@@ -195,6 +225,9 @@ class NodeView {
   String? note; // 맵 설정 「메모 모두 보기」: 제목 아래에 보일 메모 글(투영 때 채운다)
   String? dates; // 일정 배지 글(.whmind 토픽 일정 — 투영 때 채운다)
   double noteWidth = 0;
+  Hue? hue; // 유효 가지 색(지정 > 무지개 > 조상). 없으면 기본 선 색
+  Hue? autoFill; // 맵 설정 「토픽 채우기」로 칠할 색(null = 칠하지 않음)
+  bool soft = false; // 자동 채우기를 연하게(2단계)
   late final Size natural; // 측정 크기(편집 입력란 예약 전)
   late final double textWidth;
   NodeView(this.id, this.kind, this.pending, this.runs, this.checked, this.memo, this.fold, this.expander, this.folded, [this.deco = Deco.none]);
@@ -215,9 +248,24 @@ class NodeView {
   EdgeInsets get padding => deco.shape == DecoShape.pill ? _padOf(kind) + const EdgeInsets.symmetric(horizontal: 8) : _padOf(kind);
   double get radius => deco.shape == DecoShape.pill ? (thumb != null ? 18 : natural.height / 2) : _radiusOf(kind); // 그림이 있는 둥근 노드는 타원이 그림 밖으로 부풀지 않게. 알약은 높이 절반(999면 모양 바꾸기가 서서히 보이지 않는다)
 
+  /// 진한 채우기인가(직접 준 채우기 또는 1단계 자동)
+  bool get _strong => deco.fill != null || (autoFill != null && !soft);
+
+  /// 상자 채우기 (바탕, 글자): 직접 준 채우기 > 자동 채우기. 밑줄 모양·새 노드 자리·칠하지 않음이면 null
+  (Color, Color)? fillOf(MapColors c) {
+    if (deco.shape == DecoShape.plain || pending) return null;
+    if (deco.fill != null) return c.deco(deco.fill!);
+    if (autoFill == null) return null;
+    final p = c.paint(autoFill!);
+    if (!soft) return (p.fill, p.on);
+    final bg = Color.alphaBlend(p.fill.withValues(alpha: _softFill), c.bg);
+    return (bg, _inkOn(bg, c.text));
+  }
+
   /// 배지(메모·접힘 수) 색: 채우기 위면 채우기 글자색, 루트 기본 바탕이면 루트 글자색, 그 밖(밑줄 모양 포함)은 일반 [plain]
   Color badgeColor(MapColors c, Color plain) {
-    if (deco.fill != null && deco.shape != DecoShape.plain) return c.deco(deco.fill!).$2;
+    final f = fillOf(c);
+    if (f != null) return _strong || contrastOf(plain, f.$1) < 4.5 ? f.$2 : plain; // 연한 채우기 위에서는 읽히는 한 원래 색
     return kind == NodeKind.root && deco.shape != DecoShape.plain ? c.rootText : plain;
   }
   double get maxText => 35 * fontSize - padding.horizontal - 2; // .me-tpc max-width 35em(border-box)
@@ -231,7 +279,7 @@ class NodeView {
       fontSize: fontSize,
       fontWeight: _weightOf(kind),
       height: lineHeight,
-      color: c == null ? null : deco.fill != null && deco.shape != DecoShape.plain ? c.deco(deco.fill!).$2 : root && deco.shape != DecoShape.plain ? c.rootText : checked == true ? c.muted : c.text,
+      color: c == null ? null : badgeColor(c, checked == true ? c.muted : c.text),
     );
     return TextSpan(style: base, children: [
       // 체크 상자 자리: 공백 한 칸 + 글자 간격(상자는 그 위에 그린다 — 기호 글꼴에 기대지 않는다)
@@ -246,7 +294,13 @@ class NodeView {
             fontFamilyFallback: r.code ? codeFallback : null,
             fontSize: r.code ? fontSize * 0.86 : null,
             backgroundColor: c == null ? null : r.code ? c.surface2 : r.mark ? c.mark : null,
-            color: r.code && root && c != null ? c.text : r.href != null && !root && deco.fill == null && c != null ? c.accent : null,
+            color: c == null
+                ? null
+                : (r.code || r.mark) && (root || _strong)
+                ? c.text // 코드·강조는 자기 바탕이 있다 — 채우기 글자색을 물려받으면 안 보일 수 있다
+                : r.href != null && !root && deco.fill == null
+                ? badgeColor(c, c.accent)
+                : null,
             decoration: TextDecoration.combine([
               if (r.strike) TextDecoration.lineThrough,
               if (r.href != null) TextDecoration.underline,
@@ -674,8 +728,7 @@ class MapController {
     }
     boundaryTitleSpace = boundaryTitleH;
     final floats = <(LNode, Offset)>[];
-    var floatCount = 0;
-    LNode lnode(_P p, int depth, [int? floatIdx]) {
+    LNode lnode(_P p, int depth) {
       final kind = depth == 0 ? NodeKind.root : depth == 1 ? NodeKind.main : NodeKind.sub;
       final n = p.n;
       final NodeView v;
@@ -686,7 +739,7 @@ class MapController {
         final runs = titleRuns(n);
         if (n.checked == null && runs.every((r) => r.text.isEmpty)) runs.add(TitleRun(' '));
         v = NodeView(p.id, kind, false, runs, n.checked, n.notes.isNotEmpty, folded ? count(n) - 1 : 0,
-            depth > 0 && n.children.isNotEmpty, folded, _shaped(parseDeco(splitDeco(n).raw), depth, floatIdx));
+            depth > 0 && n.children.isNotEmpty, folded, _shaped(parseDeco(splitDeco(n).raw), depth));
         if (_style.showNotes && n.notes.isNotEmpty) v.note = noteLines(s.noteOf(n));
         if (s is WhSession) {
           final sc = s.scheduleOf(p.id);
@@ -705,7 +758,7 @@ class MapController {
       final kidIds = <String>[];
       for (final c in p.kids) {
         final fp = depth == 0 && s is WhSession ? s.floatOf(c.id) : null;
-        final ln = lnode(c, depth + 1, fp == null ? null : floatCount++);
+        final ln = lnode(c, depth + 1);
         if (fp != null) {
           floats.add((ln, fp));
         } else {
@@ -728,15 +781,39 @@ class MapController {
     _views = views;
     _rels = s is WhSession ? s.relations() : const [];
     _floatTrees = floats;
+    _tint();
     if (_reserved != null && !views.containsKey(_reserved!.id)) _reserved = null;
     _relayout(oldViews);
   }
 
   /// 맵 토픽 모양: 노드 모양이 기본(상자)이면 맵 값(루트 제외). 원본 꾸밈은 그대로 — 화면 투영에서만
-  Deco _shaped(Deco d, int depth, [int? floatIdx]) {
+  Deco _shaped(Deco d, int depth) {
     final t = topicShape;
-    if (floatIdx != null && _style.floatColor && d.fill == null) d = d.copyWith(fill: () => rainbowColors[floatIdx % rainbowColors.length]); // 떠 있는 토픽 자동 색
     return depth == 0 || d.shape != DecoShape.rect || t == DecoShape.rect ? d : d.copyWith(shape: t);
+  }
+
+  /// 가지 색과 자동 채우기를 노드마다 정한다. 가지 색: 노드 자신의 지정 > 무지개(보이는 주가지 순번 — 떠 있는 토픽·임시 노드 제외) > 조상에서 상속.
+  /// 떠 있는 토픽은 루트의 명시 지정만 물려받고, 가지 색이 없으면 칠하지 않는다(「떠 있는 토픽 색」은 따로 칠한다)
+  void _tint() {
+    final hues = _style.hues;
+    void walk(LNode n, Hue? up, int depth, {Hue? auto, bool float = false}) {
+      final v = _views[n.id]!;
+      final b = v.deco.branch;
+      final hue = v.hue = b != null ? (deco: b, custom: null) : auto ?? up;
+      final on = switch (_style.topicFill) { TopicFill.none => false, TopicFill.main => depth == 1, TopicFill.two => depth == 1 || depth == 2 };
+      if (on) v.autoFill = hue ?? (float ? null : grayHue);
+      v.soft = depth == 2;
+      var i = 0;
+      for (final k in n.children) {
+        walk(k, hue, depth + 1, float: float, auto: depth == 0 && _style.rainbow && k.id != pendingId ? hues[i++ % hues.length] : null);
+      }
+    }
+
+    walk(_tree!, null, 0);
+    for (final (i, (t, _)) in _floatTrees.indexed) {
+      walk(t, _views[_tree!.id]!.hue, 1, float: true);
+      if (_style.floatColor) _views[t.id]!.autoFill = hues[i % hues.length];
+    }
   }
 
   /// 형제 구간의 core 범위(from..to)에 떠 있는 토픽이 끼어 있나 — 화면 번호(떠 있는 토픽 뺌)로는 다른 묶음이 되므로 그리지 않는다
@@ -878,35 +955,13 @@ class MapController {
     _relayout();
   }
 
-  /// 선 색: 노드 자신 또는 가장 가까운 조상의 가지 색. 배치마다 한 번
-  /// 유효 가지 색: 노드 자신의 지정 > 무지개(보이는 주가지 순번 — 떠 있는 토픽·임시 노드 제외) > 조상에서 상속.
-  /// 떠 있는 토픽은 루트의 명시 지정만 물려받는다(루트에는 자동색이 없다)
+  /// 선 색(가지 색이 있는 노드만). 사라지는 노드의 선도 제 색으로 줄어들게 그리는 배치에서 뽑는다
   Map<String, Color> _edgeColors(MapColors c) {
-    final m = _drawn; // 사라지는 노드의 선도 제 색으로 줄어들게
-    final rainbow = _style.rainbow;
-    if (m == null || (!rainbow && !_views.values.any((v) => v.deco.branch != null))) return const {};
-    final auto = <String, Color>{};
-    if (rainbow) {
-      var i = 0;
-      for (final id in m.nodes[m.rootId]!.children) {
-        if (m.detached.contains(id) || id == pendingId) continue;
-        auto[id] = c.branchOf(rainbowColors[i++ % rainbowColors.length]);
-      }
-    }
-    final out = <String, Color>{};
-    Color? of(String id) {
-      if (out.containsKey(id)) return out[id];
-      final b = (_views[id] ?? _ghostViews[id])?.deco.branch;
-      final parent = m.nodes[id]?.parent;
-      final col = b != null ? c.branchOf(b) : (auto[id] ?? (parent == null ? null : of(parent)));
-      if (col != null) out[id] = col;
-      return col;
-    }
-
-    for (final id in m.nodes.keys) {
-      of(id);
-    }
-    return out;
+    final lines = <Hue, Color>{};
+    return {
+      for (final id in _drawn?.nodes.keys ?? const <String>[])
+        if ((_views[id] ?? _ghostViews[id])?.hue case final h?) id: lines[h] ??= c.paint(h).line,
+    };
   }
 
   Size _summarySize(String text) {
@@ -970,7 +1025,7 @@ class MapController {
     relayoutCentered(pending);
   }
 
-  void setConnector(Connector c, Pending? pending) {
+  void setConnector(Connector? c, Pending? pending) {
     _connector = c;
     _project(pending);
   }
@@ -2262,7 +2317,8 @@ class NodeBox extends StatelessWidget {
     final c = colors;
     final root = v.kind == NodeKind.root;
     final marked = mark != Mark.none;
-    final fill = v.deco.fill == null ? null : c.deco(v.deco.fill!).$1;
+    final tinted = v.autoFill != null;
+    final fill = v.fillOf(c)?.$1;
     final plain = v.deco.shape == DecoShape.plain && !v.pending;
     // 채우기는 선택·범위 표시 중에도 유지(표시는 바깥 링·아래 줄이 맡는다)
     final bg = plain ? Colors.transparent : fill ?? (marked && !root ? c.accentWeak : root ? c.root : c.node);
@@ -2270,7 +2326,7 @@ class NodeBox extends StatelessWidget {
     final border = v.pending
         ? c.accent
         : v.kind == NodeKind.main
-        ? c.branch
+        ? (tinted && fill != null ? fill : c.branch)
         : root
         ? (mark == Mark.sel ? c.accent : c.root)
         : (marked ? c.accent : c.line);
@@ -2338,6 +2394,7 @@ class NodeBox extends StatelessWidget {
       ]);
     }
     Widget box = AnimatedContainer(
+      key: ValueKey((v.fillOf(c)?.$2 ?? c.text).computeLuminance() > 0.5), // 글자 밝기가 뒤집히면 바탕도 바로 — 서서히 바꾸면 흰 바탕에 흰 글자가 잠깐 놓인다
       duration: motion,
       curve: Curves.easeOut,
       padding: v.padding,
@@ -2348,7 +2405,7 @@ class NodeBox extends StatelessWidget {
         border: v.pending
             ? null
             : plain
-            ? Border(bottom: BorderSide(color: fill ?? c.branch, width: 2))
+            ? Border(bottom: BorderSide(color: v.deco.fill != null ? c.deco(v.deco.fill!).$1 : v.hue != null ? c.paint(v.hue!).line : c.branch, width: 2))
             : Border.all(color: fill != null && !marked && v.kind != NodeKind.main ? fill : border),
       ),
       foregroundDecoration: inset == null

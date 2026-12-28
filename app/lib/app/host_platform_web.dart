@@ -9,6 +9,7 @@ HostPlatform createHostPlatform() => _WebHostPlatform();
 
 const _key = 'woohey-mindmap:hint';
 const _keysKey = 'woohey-mindmap:keys';
+const _designsKey = 'woohey-mindmap:designs';
 
 class _WebHostPlatform implements HostPlatform {
   @override
@@ -47,6 +48,12 @@ class _WebHostPlatform implements HostPlatform {
       // 저장 못 해도 이번 화면에는 반영
     }
   }
+
+  @override
+  Future<String?> loadDesigns() async => web.window.localStorage.getItem(_designsKey);
+
+  @override
+  Future<void> saveDesigns(String json) async => web.window.localStorage.setItem(_designsKey, json);
 
   @override
   void onBeforeUnload(bool Function() unsaved) {

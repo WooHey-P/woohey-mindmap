@@ -64,11 +64,13 @@ void main() {
     await press(t, LogicalKeyboardKey.keyX, meta: true, shift: true);
     expect([for (final x in abc) s.nodeOf(x)!.checked], [false, false, false]);
     expect(c.multiIds, abc.toSet());
+    expect(s.selection, id('A')); // 지금 토픽도 그대로
     await press(t, LogicalKeyboardKey.keyZ, meta: true); // 한 번에 모두 되돌림
     expect([for (final x in abc) s.nodeOf(x)!.checked], [null, null, null]);
 
     await press(t, LogicalKeyboardKey.keyB, meta: true, shift: true);
     expect([for (final x in abc) deco(x).boundary], ['', '', '']);
+    expect(s.selection, id('A'));
     await press(t, LogicalKeyboardKey.keyB, meta: true, shift: true);
     expect([for (final x in abc) deco(x).boundary], [null, null, null]);
 
@@ -88,6 +90,55 @@ void main() {
     c.clearSchedule(id('B'));
     await t.pumpAndSettle();
     expect([for (final x in abc) s.scheduleOf(x)], [null, null, null]);
+    await close(t, e);
+  }, variant: mac);
+
+  // 지금 토픽에 없는 꾸밈도 「기본」으로 나머지에서 지워진다. 경계는 토픽마다 뒤집히지 않고 한쪽으로
+  testWidgets('여러 선택 + 꾸밈 패널: 지금 토픽이 이미 기본이어도 채우기·모양·가지 색 기본은 모두에, 경계는 한쪽으로, 실행 취소 한 단계', (t) async {
+    final e = await openWh(t, m.TDoc(root: m.TNode(title: 'R', children: [
+      m.TNode(title: 'A'),
+      m.TNode(title: 'B <!-- mm: fill=blue shape=pill branch=red boundary=묶음 -->'),
+      m.TNode(title: 'C <!-- mm: fill=green summary=요약 -->'),
+    ])));
+    final c = e.c;
+    final s = c.s as WhSession;
+    final ids = [for (final x in ['A', 'B', 'C']) s.t.doc.nodes.firstWhere((n) => n.title.startsWith(x)).id];
+    List<String> titles() => [for (final x in ids) s.nodeOf(x)!.title];
+    s.select(ids.first);
+    c.sync(false);
+    c.focusMap();
+    await t.pump();
+    await press(t, LogicalKeyboardKey.keyA, meta: true, alt: true);
+    expect(c.multiCount, 3);
+    expect(c.decoTarget().deco.fill, null); // 지금 토픽 = A
+    c.toggleDeco();
+    await t.pumpAndSettle();
+    Future<void> tap(String key) async {
+      await t.ensureVisible(find.byKey(ValueKey(key)));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(ValueKey(key)));
+      await t.pumpAndSettle();
+    }
+
+    final before = titles();
+    await tap('deco-fill-none');
+    final noFill = ['A', 'B <!-- mm: shape=pill branch=red boundary=묶음 -->', 'C <!-- mm: summary=요약 -->'];
+    expect(titles(), noFill);
+    expect((c.multiCount, s.selection), (3, ids.first)); // 지금 토픽도 그대로
+    await tap('deco-fill-none'); // 바뀔 것이 없으면 실행 취소 단계도 없다
+    s.undo();
+    expect(titles(), before); // 한 단계
+    await tap('deco-fill-none');
+
+    await tap('deco-shape-rect');
+    await tap('deco-branch-none');
+    expect(titles(), ['A', 'B <!-- mm: boundary=묶음 -->', 'C <!-- mm: summary=요약 -->']);
+    await tap('deco-boundary'); // A가 꺼짐 → 모두 켜기, 있던 경계 제목은 그대로
+    expect(titles(), ['A <!-- mm: boundary -->', 'B <!-- mm: boundary=묶음 -->', 'C <!-- mm: boundary summary=요약 -->']);
+    await tap('deco-boundary');
+    expect(titles(), ['A', 'B', 'C <!-- mm: summary=요약 -->']);
+    await tap('deco-marker-⭐'); // 제목 글자는 지금 토픽만
+    expect(titles(), ['⭐ A', 'B', 'C <!-- mm: summary=요약 -->']);
     await close(t, e);
   }, variant: mac);
 

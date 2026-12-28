@@ -245,6 +245,7 @@ class MoreSheet extends StatelessWidget {
                           if (route != null && route.isCurrent) onHelp(route);
                         }),
                         if (touch) item('gantt', '일정'),
+                        if (touch) item('design', '맵 디자인(구조·색·내 디자인)'),
                       ]),
                     ),
                   ),
