@@ -28,9 +28,9 @@ class PendingSpec extends Pending {
   final PendingHow how;
   final String anchorId;
   final String prevSel;
-  final bool unfolded;
+  bool unfolded; // 입력하려고 화면에서만 펼쳤다(취소하면 거둔다)
   final RangeSel? range;
-  const PendingSpec({
+  PendingSpec({
     required super.parentId,
     required super.index,
     super.wrap,

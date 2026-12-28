@@ -101,6 +101,10 @@ class TreeSession {
   int get rev => _rev;
   int _rev = 0;
 
+  /// 다른 기기가 접고 펼친 것만 반영한 때는 세지 않는 변경 번호 — 그때는 끌기를 버리거나 화면을 옮기지 않는다
+  int get editRev => _rev - _remoteFolds;
+  int _remoteFolds = 0;
+
   String get selection => _selection;
   late String _selection;
   RangeSel? get range => _range;
@@ -220,7 +224,7 @@ class TreeSession {
       if (_range != null && _range!.focus != _selection) _range = null;
     }
     _rev++;
-    _emit(TReason.fold, null);
+    _emit(TReason.fold, id);
     return true;
   }
 
@@ -364,7 +368,10 @@ class TreeSession {
     return true;
   }
 
-  /// 다른 기기 편집 반영: 이력은 그대로, 접힘·선택·범위는 남아 있는 만큼 유지(선택이 지워졌으면 가장 가까운 남은 조상)
+  /// 원격 반영 때 화면에 남길 토픽(앱이 채움 — 입력 중이거나 여럿 고른 것)
+  Iterable<String> Function()? remoteKeep;
+
+  /// 다른 기기 편집 반영: 이력은 그대로, 접힘은 원격 그대로(선택·입력 중인 자리만 화면에서 펼쳐 둔다), 선택·범위는 남아 있는 만큼 유지(선택이 지워졌으면 가장 가까운 남은 조상)
   void applyRemote(TDoc next) {
     var sel = _selection;
     for (TNode? n = nodeOf(sel); n != null && next.byId(n.id) == null; n = n.parent) {
@@ -374,15 +381,17 @@ class TreeSession {
   }
 
   void _replace(TDoc next, String sel, RangeSel? range, TReason reason) {
-    final keepFold = {for (final n in _doc.nodes) n.id: n.folded};
-    _doc = next;
-    for (final n in _doc.nodes) {
-      final f = keepFold[n.id];
-      if (f != null) n.folded = f;
-    }
+    final was = {for (final n in _doc.nodes) n.id: n.folded};
+    if (reason == TReason.remote && diffDocs(_doc, next).isEmpty) _remoteFolds++;
+    _doc = next; // 되돌리기 결과(applyBatch)는 이미 지금 접힘 그대로다
     _selection = nodeOf(sel) != null ? sel : _doc.root.id;
     _range = range != null && _rangeNodes(range) != null && range.focus == _selection ? range : null;
-    if (reason != TReason.remote) revealPath(_selection); // 원격 반영은 내 화면 펼침을 바꾸지 않는다
+    if (reason == TReason.remote) {
+      revealed.removeWhere((id) => was[id] != nodeOf(id)?.folded); // 다른 기기가 접기를 바꾼 토픽은 화면 예외를 거둔다
+      [_selection, ...?remoteKeep?.call()].forEach(revealPath);
+    } else {
+      revealPath(_selection);
+    }
     _rev++;
     _emit(reason, _selection);
   }

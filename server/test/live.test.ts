@@ -179,6 +179,21 @@ describe('묶음', () => {
     expect(await a.next('acked')).toMatchObject({ lastBatch: 1 });
   });
 
+  it('잠들었다 깨도 접기 묶음을 로그에서 다시 적용한다', async () => {
+    const { token } = await login('live-fold@ex.com');
+    const id = await newMap(token);
+    const a = await join(token, id);
+    await a.hello('client-aaaa');
+    a.send({ t: 'push', client: 'client-aaaa', batch: 1, ops: [set('a', 'folded', true), set('a', 'folded', true), set('gone', 'folded', true)] });
+    expect(await a.next('ops')).toMatchObject({ skipped: 1 });
+    await runInDurableObject(room(id), (i) => {
+      (i as unknown as { doc: unknown }).doc = null; // 메모리를 비운 것 = 다시 깨어남
+    });
+    const b = await join(token, id);
+    b.send({ t: 'hello', client: 'client-bbbb', epoch: 0, have: -1, lastBatch: 0 });
+    expect(JSON.parse((await b.next('snapshot')).chunk as string).root.children[0]).toMatchObject({ id: 'a', folded: true });
+  });
+
   it('hello 전 push는 끊는다', async () => {
     const { token } = await login('live7@ex.com');
     const a = await join(token, await newMap(token));

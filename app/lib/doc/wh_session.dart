@@ -265,6 +265,7 @@ class WhSession implements DocSession {
   Decoded get meta => const Decoded(text: '', eol: '\n', bom: false);
   @override
   int get rev => t.rev;
+  int get editRev => t.editRev;
   @override
   ({Uint8List bytes, int rev}) get baseline => _baseline;
   ({Uint8List bytes, int rev}) _baseline;

@@ -138,6 +138,19 @@ void main() {
       {'op': 'set', 'id': 'a', 'key': 'extra.__proto__', 'value': 3, 'if': {'v': 1}},
     ]);
 
+    raw('접기: 접고, 없는 토픽은 건너뜀', base(), [
+      {'op': 'set', 'id': 'a', 'key': 'folded', 'value': true},
+      {'op': 'set', 'id': '없음', 'key': 'folded', 'value': true},
+    ]);
+    raw('접기: 펼침, 조건 맞음/틀림', applyBatch(base(), [
+      {'op': 'set', 'id': 'a', 'key': 'folded', 'value': true},
+      {'op': 'set', 'id': 'b', 'key': 'folded', 'value': true},
+    ])!.doc, [
+      {'op': 'set', 'id': 'a', 'key': 'folded', 'value': false, 'if': true},
+      {'op': 'set', 'id': 'b', 'key': 'folded', 'value': false, 'if': false},
+    ]);
+    raw('접기 값이 참·거짓이 아니면 거절', base(), [{'op': 'set', 'id': 'a', 'key': 'folded', 'value': null}]);
+
     // 교차 퍼즈: 두 기기 무작위 묶음을 섞인 순서로(다른 기기 문서에 적용 — 건너뜀·거절 포함)
     final fuzz = <Map<String, Object?>>[];
     for (var seed = 0; seed < 20; seed++) {

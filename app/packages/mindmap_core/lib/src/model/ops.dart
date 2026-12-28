@@ -1,7 +1,8 @@
 // 실시간 편집 연산(3단계): 명령 하나의 전·후 문서 차이 = 묶음(batch) 하나. 서버(server/src/ops.ts)와 같은 규칙 —
 // 공용 벡터 server/test/fixtures/ops/*.json을 양쪽 테스트가 읽는다.
 // 묶음은 원자적: 복사본에 연산을 차례로 적용하고 끝에서 한 번만 정리(dropDangling)·불변식. 어기면 묶음 전체 거절.
-// 대상이 없는 연산(다른 기기가 지운 토픽)은 그 연산만 건너뛴다. 접기(folded)는 기기별이라 연산에 없다.
+// 대상이 없는 연산(다른 기기가 지운 토픽)은 그 연산만 건너뛴다. 접기는 `set folded`(foldOps) —
+// 되돌리기 이력 밖이라 diffDocs·guarded·del.if는 접힘을 보지 않는다.
 import 'dart:convert';
 
 import 'doc.dart';
@@ -132,6 +133,7 @@ Object? _field(TNode n, String key) => switch (key) {
       'title' => n.title,
       'note' => n.note,
       'checked' => n.checked,
+      'folded' => n.folded,
       'image' => n.image,
       _ => key.startsWith('style.') ? (n.style?[key.substring(6)]) : n.extra[key.substring(6)],
     };
@@ -163,6 +165,7 @@ void _checkValue(String key, Object? v) {
   final ok = switch (key) {
     'title' || 'note' => v is String && !v.contains('\r'),
     'checked' => v == null || v is bool,
+    'folded' => v is bool,
     'image' => v == null || v is Map,
     _ when key.startsWith('style.') && key.length > 6 => true,
     _ when key.startsWith('extra.') && key.length > 6 && !_nodeKeys.contains(key.substring(6)) => true,
@@ -181,6 +184,8 @@ void _setField(TNode n, String key, Object? v) {
       n.note = v as String;
     case 'checked':
       n.checked = v as bool?;
+    case 'folded':
+      n.folded = v as bool;
     case 'image':
       n.image = v == null ? null : Map<String, Object?>.from(_copy(v) as Map);
     default:
@@ -291,6 +296,12 @@ List<Op> diffDocs(TDoc a, TDoc b) {
   }
   return out;
 }
+
+/// 두 문서에 다 있는 토픽의 접힘 차이(새 토픽의 접힘은 ins에 들어 있다)
+List<Op> foldOps(TDoc a, TDoc b) => [
+      for (final y in b.nodes)
+        if (a.byId(y.id) case final x? when x.folded != y.folded) {'op': 'set', 'id': y.id, 'key': 'folded', 'value': y.folded},
+    ];
 
 /// 후 문서 부모 p의 자식 중 전 문서에서도 p의 자식이고 상대 순서를 지킨 최대 집합(LIS)
 Set<String> _stay(TDoc a, TNode p) {

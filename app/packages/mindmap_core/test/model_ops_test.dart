@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 
 TNode n(String t, [List<TNode> c = const []]) => TNode(title: t, children: [...c]);
 
-/// 접기는 기기별 — 비교에서 뺀다
+/// 접기는 이력 밖(diffDocs에 없음) — 비교에서 뺀다
 String plain(TDoc d) {
   final c = cloneDoc(d);
   c.root.walk((x) => x.folded = false);
@@ -242,6 +242,71 @@ void main() {
       expect(s.selection, a);
       expect(s.nodeOf(a)!.folded, true);
       expect(s.canUndo, true);
+    });
+
+    Op fold(String id, bool v) => {'op': 'set', 'id': id, 'key': 'folded', 'value': v};
+
+    test('foldOps: 접힘이 다른 토픽만, 새 토픽은 빼고', () {
+      final s = live();
+      final before = cloneDoc(s.doc);
+      final a = id(s, 'a');
+      s.addChild(id(s, 'c'), '새');
+      s.toggleFold(a);
+      expect(foldOps(before, s.doc), [fold(a, true)]);
+      expect(diffDocs(before, s.doc).any((o) => o['key'] == 'folded'), false);
+    });
+
+    test('원격 접기: 내 선택이 그 아래면 내 화면에서만 펼쳐 두고, 선택이 떠난 뒤 다시 접으면 접힌다', () {
+      final s = live();
+      final a = id(s, 'a'), a1 = id(s, 'a1'), c = id(s, 'c');
+      s.select(a1);
+      remote(s, [fold(a, true)]);
+      expect((s.nodeOf(a)!.folded, s.isFolded(s.nodeOf(a)!), s.selection), (true, false, a1));
+      s.select(c);
+      remote(s, [fold(a, false)]);
+      remote(s, [fold(a, true)]);
+      expect(s.isFolded(s.nodeOf(a)!), true);
+    });
+
+    test('원격 접기: 남길 토픽(remoteKeep)은 보인다', () {
+      final s = live();
+      final a = id(s, 'a'), a1 = id(s, 'a1');
+      s.select(id(s, 'c'));
+      s.remoteKeep = () => [a1];
+      remote(s, [fold(a, true)]);
+      expect(s.isFolded(s.nodeOf(a)!), false);
+    });
+
+    test('읽기 전용 문서는 접히지 않고 알림도 없다', () {
+      final s = live()..readOnly = true;
+      final a = id(s, 'a');
+      var n = 0;
+      s.subscribe((_) => n++);
+      expect((s.toggleFold(a), s.nodeOf(a)!.folded, n), (false, false, 0));
+    });
+
+    test('editRev: 원격 접기만 세지 않는다(rev는 늘 는다)', () {
+      final s = live();
+      final a = id(s, 'a');
+      final (r0, e0) = (s.rev, s.editRev);
+      remote(s, [fold(a, true)]);
+      expect((s.rev, s.editRev), (r0 + 1, e0));
+      remote(s, [fold(a, false), {'op': 'set', 'id': a, 'key': 'title', 'value': 'A'}]);
+      expect((s.rev, s.editRev), (r0 + 2, e0 + 1));
+      s.toggleFold(a);
+      expect((s.rev, s.editRev), (r0 + 3, e0 + 2));
+    });
+
+    test('되돌리기는 접기를 건드리지 않고, 지운 접힌 가지는 접힌 채 되살린다', () {
+      final s = live();
+      final a = id(s, 'a'), b = id(s, 'b');
+      s.rename(b, 'B');
+      s.toggleFold(a);
+      s.undo();
+      expect((s.nodeOf(b)!.title, s.nodeOf(a)!.folded), ('b', true));
+      s.remove(a);
+      s.undo();
+      expect(s.nodeOf(a)!.folded, true);
     });
 
     test('부모 추가 되돌리기: 자식을 빼고 빈 부모도 지운다(조건은 묶음 중간 상태 기준)', () {

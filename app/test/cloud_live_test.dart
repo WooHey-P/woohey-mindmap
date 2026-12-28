@@ -1,5 +1,5 @@
 // 3단계 CloudLive: 가짜 방(server/src/room.ts와 같은 순서·중복·거절 규칙)으로 두 기기 수렴·오프라인·재시작·기록 뒤 보내기·
-// 원격 삭제 건너뜀·선택적 되돌리기·거절·bye·다른 기기 선택·기기별 접기·그림.
+// 원격 삭제 건너뜀·선택적 되돌리기·거절·bye·다른 기기 선택·접기·그림.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -369,18 +369,119 @@ void main() {
     expect(b.live.peers.single.ids, ['c']);
   });
 
-  test('접기는 기기별: 서버로 가지 않고 기록에 남는다', () async {
+  test('접기·펼치기는 다른 기기에도 바로, 원격 편집 뒤에도 그대로, 새로 연 기기도 접힌 채', () async {
     final room = FakeRoom(base());
     final store = MemLiveStore();
     final a = await Dev.join(room, store: store), b = await Dev.join(room);
     a.t.toggleFold('a');
     await settle();
-    expect(room.pushes, 0);
-    expect(b.t.nodeOf('a')!.folded, false);
-    expect(store.rec!['folds'], ['a']);
-    b.t.rename('a', 'A');
+    expect((room.pushes, room.doc.byId('a')!.folded), (1, true));
+    expect(b.t.folded, {'a'});
+    expect(store.rec!.containsKey('folds'), false);
+    expect(a.t.dirty, false);
+    b.t.rename('b', 'B');
     await settle();
-    expect(a.t.nodeOf('a')!.folded, true); // 원격 반영에도 내 접힘 유지
+    expect(a.t.folded, {'a'});
+    final c = await Dev.join(room, doc: base()); // 옛 접힘을 가진 채 연 기기
+    expect(c.t.folded, {'a'});
+    b.t.toggleFold('a');
+    await settle();
+    expect([a.t.folded, c.t.folded], [isEmpty, isEmpty]);
+    expect(room.pushes, 3); // 받은 접기를 되쏘지 않는다
+  });
+
+  test('입력 자리 때문에 둘 다 펼쳐 보이던 가지를 다시 접으면 다른 기기도 접힌다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room), b = await Dev.join(room), c = await Dev.join(room);
+    a.t.select('a1');
+    b.t.select('a1');
+    c.t.toggleFold('a');
+    await settle();
+    expect([a.t.doc.byId('a')!.folded, a.t.folded, b.t.folded], [true, isEmpty, isEmpty]);
+    a.t.select('b');
+    b.t.select('b');
+    a.t.toggleFold('a');
+    await settle();
+    expect([a.t.folded, b.t.folded, c.t.folded], [{'a'}, {'a'}, {'a'}]);
+    expect(room.pushes, 2);
+  });
+
+  test('끊긴 채 접기만 하고 같은 앱에서 다시 연결되면 보낸다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room), b = await Dev.join(room);
+    room.down = true;
+    room.dropAll();
+    a.t.toggleFold('a');
+    await settle(20);
+    room.down = false;
+    await settle(300);
+    expect([b.t.folded, a.live.unsent, a.live.state], [{'a'}, 0, LiveState.synced]);
+  });
+
+  test('다른 기기가 지운 토픽을 접어도 그 뒤 편집은 이어서 들어간다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room), b = await Dev.join(room);
+    b.t.remove('a');
+    a.t.toggleFold('a'); // 삭제를 아직 못 받은 채
+    a.t.rename('b', 'B');
+    await settle();
+    expect([room.doc.byId('a'), room.doc.byId('b')!.title, a.live.unsent], [null, 'B', 0]);
+    expect(m.encodeContent(a.t.doc), m.encodeContent(room.doc));
+  });
+
+  test('끊긴 채 접고 앱 종료 → 다시 열면 이어 보낸다(한 번만)', () async {
+    final room = FakeRoom(base());
+    final store = MemLiveStore();
+    final a = await Dev.join(room, store: store), b = await Dev.join(room);
+    room.down = true;
+    room.dropAll();
+    a.t.toggleFold('a');
+    await settle();
+    expect([a.t.folded, b.t.folded], [{'a'}, isEmpty]);
+    a.live.dispose();
+    room.down = false;
+    final again = await Dev.join(room, store: store, doc: base());
+    await settle();
+    expect([again.t.folded, b.t.folded, room.seq, again.live.unsent], [{'a'}, {'a'}, 1, 0]);
+  });
+
+  test('기록을 읽는 사이 접고 고친 것도 보낸다', () async {
+    final room = FakeRoom(base());
+    final t = m.TreeSession(base(), name: 'x')..selective = true;
+    final live = CloudLive(t: t, connect: () => room.connect('웹'), store: MemLiveStore(), resource: (_) => null, upload: (_, _) async {}, fetch: (_) async {}, notice: (_) {}, onBye: (_) {});
+    final started = live.start();
+    t.toggleFold('a');
+    t.rename('b', 'B');
+    await started;
+    await settle();
+    expect((room.doc.byId('a')!.folded, room.doc.byId('b')!.title), (true, 'B'));
+    live.dispose();
+  });
+
+  test('옛 기록의 기기별 접힘(folds)은 무시하고 서버 접힘을 따른다', () async {
+    final room = FakeRoom(base());
+    final store = MemLiveStore();
+    final a = await Dev.join(room, store: store);
+    a.t.rename('b', 'B');
+    await settle();
+    a.live.dispose();
+    store.rec!['folds'] = ['a'];
+    final again = await Dev.join(room, store: store);
+    expect(again.t.folded, isEmpty);
+    expect(room.pushes, 1);
+  });
+
+  test('접기 → 편집 → 되돌리기: 접힘은 그대로, 백업 복원은 접힘도 간다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room), b = await Dev.join(room);
+    a.t.rename('b', 'B');
+    a.t.toggleFold('a');
+    a.t.undo();
+    await settle();
+    expect([b.title('b'), b.t.folded], ['b', {'a'}]);
+    a.t.replaceAll(base());
+    await settle();
+    expect(b.t.folded, isEmpty);
   });
 
   test('그림: 묶음보다 먼저 올리고, 다른 기기는 받아 둔다', () async {

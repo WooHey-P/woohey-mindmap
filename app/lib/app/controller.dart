@@ -486,13 +486,16 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     _rel = null; // 관계선 잇기는 그 문서에서만
     screen = Screen.editor;
     outline.attach(next);
+    var editRev = next is WhSession ? next.editRev : 0;
     _unsub = next.subscribe((c) {
+      final remoteFold = next is WhSession && next.editRev == editRev; // 다른 기기가 접기만 했다
+      if (next is WhSession) editRev = next.editRev;
       outline.sync(c.tr); // 맵 명령·실행 취소를 아웃라인 뷰에(아웃라인 자신의 트랜잭션은 건너뜀)
       // 아웃라인 타이핑은 다시 파싱이 드니 맵 렌더만 미룬다(150ms). 명령·실행 취소는 바로
       if (c.reason == Reason.outline) {
         _debounced();
       } else {
-        sync(true, true);
+        sync(!remoteFold || edit.editing, true); // 보던 자리를 뺏지 않는다(입력 중이면 입력란을 따라간다)
       }
       flow.backup(); // 트랜잭션마다 즉시 백업 큐
       flow.refresh();
@@ -541,7 +544,10 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   void _stopLive() {
-    if (_liveOf case final WhSession w) w.t.selective = false;
+    if (_liveOf case final WhSession w) {
+      w.t.selective = false;
+      w.t.remoteKeep = null;
+    }
     cloudLive?.removeListener(_showPeers);
     if (_viewReady) view.setPeers(const []);
     cloudLive?.removeListener(_notify);
@@ -586,6 +592,18 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     );
     cloudLive = live;
     _liveOf = next;
+    // 다른 기기가 접어도 입력 중이거나 여럿 고른 자리는 내 화면에 남긴다(아웃라인 미확정 제목은 포커스를 떠나도 남아 있다)
+    next.t.remoteKeep = () {
+      final p = edit.pending;
+      if (p != null && p.how == PendingHow.child && next.t.peek(p.parentId)) p.unfolded = true;
+      return [
+        if (edit.editing) edit.target,
+        ?p?.anchorId,
+        ?outlineTree.draft?.id,
+        if (multiActive) ...multiIds,
+        for (final r in next.relations()) if (r.id == relEditing) ...[r.from, r.to],
+      ];
+    };
     live.addListener(_notify);
     live.addListener(_showPeers);
     var was = live.state;

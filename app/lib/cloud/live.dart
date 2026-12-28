@@ -127,7 +127,6 @@ class CloudLive extends ChangeNotifier {
   final _outbox = <_Batch>[];
   final _uploaded = <String>{};
   final _kept = <String>{}; // 이 기기 저장소에 보관한 그림(올리면 지운다)
-  Set<String>? _folds;
   int _written = 0; // 기록에 쓴 마지막 묶음 번호 — 이 번호까지만 보낸다
   late m.TDoc _view; // 마지막으로 반영한 화면 문서(다음 diff의 기준)
   LiveSocket? _sock;
@@ -151,7 +150,7 @@ class CloudLive extends ChangeNotifier {
       rethrow;
     }
     if (_disposed) return;
-    final early = m.diffDocs(base, t.doc); // 기록을 읽는 사이의 편집
+    final early = [...m.diffDocs(base, t.doc), ...m.foldOps(base, t.doc)]; // 기록을 읽는 사이의 편집
     if (rec != null && rec['client'] is String) {
       _client = rec['client'] as String;
       _epoch = rec['epoch'] as int? ?? 0;
@@ -162,8 +161,6 @@ class CloudLive extends ChangeNotifier {
       _pending.addAll([for (final b in rec['pending'] as List? ?? const []) _Batch.of(b)]);
       _outbox.addAll([for (final b in rec['outbox'] as List? ?? const []) _Batch.of(b)]);
       _uploaded.addAll([for (final x in rec['uploaded'] as List? ?? const []) x as String]);
-      final f = rec['folds'];
-      if (f is List) _folds = {for (final x in f) x as String};
       _written = _next - 1;
       // 보내지 못한 편집은 확인 전까지 모두 outbox로(다시 연결하면 같은 번호로 다시 — 서버가 중복을 막는다)
       _outbox.insertAll(0, _pending);
@@ -175,7 +172,6 @@ class CloudLive extends ChangeNotifier {
       _outbox.add(_Batch(_next++, early)); // _queue는 연결 전 상태를 「끊김」으로 바꾸므로 직접
       _scheduleWrite();
     }
-    _applyFolds(t.doc);
     if (_confirmed != null) {
       _show(_rebase());
     } else {
@@ -327,7 +323,8 @@ class CloudLive extends ChangeNotifier {
     final seq = msg['seq'] as int;
     if (seq <= _seq) return; // 이미 반영(따라잡기와 방송이 겹침)
     final base = _confirmed;
-    final r = base == null ? null : m.applyBatch(base, [for (final o in msg['ops'] as List) Map<String, Object?>.from(o as Map)]);
+    final ops = [for (final o in msg['ops'] as List) Map<String, Object?>.from(o as Map)];
+    final r = base == null ? null : m.applyBatch(base, ops);
     if (r == null || seq != _seq + 1) return _resync(); // 순서가 빠졌거나 서버와 다른 결과 — 처음부터 받는다
     _confirmed = r.doc;
     _seq = seq;
@@ -337,7 +334,7 @@ class CloudLive extends ChangeNotifier {
       final skipped = msg['skipped'] as int? ?? 0;
       if (skipped > 0) notice('다른 기기에서 지운 토픽에 한 편집 $skipped개는 반영되지 않았습니다.');
     }
-    _show(_rebase());
+    _show(_rebase(), folded: [if (msg['client'] != _client) for (final o in ops) if (o['key'] == 'folded' && o['value'] == true) o['id'] as String]);
     _scheduleWrite();
     _fetchMissing();
     _flush();
@@ -401,12 +398,11 @@ class CloudLive extends ChangeNotifier {
   }
 
   /// 화면 반영: 실제로 달라졌을 때만(입력란·메모 초안은 컨트롤러가 그대로 둔다)
-  void _show(m.TDoc next) {
+  /// folded = 다른 기기가 방금 접은 토픽: 문서로는 이미 접혀 있어도 내 화면에서 펼쳐 둔 것을 거둔다
+  void _show(m.TDoc next, {List<String> folded = const []}) {
     final view = m.cloneDoc(next);
-    if (m.encodeContent(_unfolded(view)) != m.encodeContent(_unfolded(t.doc))) {
-      _applyFolds(view);
-      t.applyRemote(view);
-    }
+    final reopened = folded.where(t.revealed.contains).toList()..forEach(t.unpeek);
+    if (reopened.isNotEmpty || m.encodeContent(view) != m.encodeContent(t.doc)) t.applyRemote(view);
     _view = m.cloneDoc(t.doc);
     _markSynced();
   }
@@ -417,16 +413,16 @@ class CloudLive extends ChangeNotifier {
       case m.TReason.remote:
         return;
       case m.TReason.fold:
-        _folds = {for (final n in t.doc.nodes) if (n.folded) n.id};
-        _view = m.cloneDoc(t.doc);
-        _scheduleWrite();
-        return;
+        final id = c.focusId!; // 값이 그대로여도 보낸다(화면에서만 펼쳐 두었던 가지를 다시 접은 것)
+        _queue([{'op': 'set', 'id': id, 'key': 'folded', 'value': t.nodeOf(id)!.folded}]);
       case m.TReason.undo || m.TReason.redo:
         final ops = t.liveOps ?? const [];
         if (t.liveSkipped > 0) notice(ops.length == t.liveSkipped ? '다른 기기 편집으로 바뀌어 되돌릴 것이 없습니다.' : '다른 기기 편집과 겹치는 부분은 두고 일부만 되돌렸습니다.');
         _queue([...ops]);
-      case m.TReason.cmd || m.TReason.restore:
-        _queue(m.diffDocs(_view, t.doc));
+      case m.TReason.cmd:
+        _queue(m.diffDocs(_view, t.doc)); // 명령은 있던 토픽의 접힘을 바꾸지 않는다
+      case m.TReason.restore:
+        _queue([...m.diffDocs(_view, t.doc), ...m.foldOps(_view, t.doc)]);
     }
     _view = m.cloneDoc(t.doc);
   }
@@ -549,7 +545,6 @@ class CloudLive extends ChangeNotifier {
       'pending': [for (final b in _pending) b.toJson()],
       'outbox': [for (final b in _outbox) b.toJson()],
       'uploaded': [..._uploaded],
-      'folds': ?_folds?.toList(),
     };
     try {
       await store.write(rec);
@@ -559,23 +554,6 @@ class CloudLive extends ChangeNotifier {
     }
     _written = max(_written, upTo);
     _flush();
-  }
-
-  // ---------- 접기(기기별) ----------
-  void _applyFolds(m.TDoc d) {
-    final f = _folds;
-    if (f == null) return;
-    for (final n in d.nodes) {
-      n.folded = f.contains(n.id);
-    }
-  }
-
-  static m.TDoc _unfolded(m.TDoc d) {
-    final c = m.cloneDoc(d);
-    for (final n in c.nodes) {
-      n.folded = false;
-    }
-    return c;
   }
 }
 

@@ -1610,6 +1610,12 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
   Offset _relFrom = Offset.zero;
   (DocSession, int)? _relRev;
 
+  // 끌기를 시작한 문서 그대로인가. 다른 기기의 접기만으로는 버리지 않는다(끄는 것이 접혀 숨었으면 버린다)
+  static int _editRev(DocSession s) => s is WhSession ? s.editRev : s.rev;
+  bool _sameDoc((DocSession, int)? at) => at != null && identical(at.$1, c._s) && _editRev(at.$1) == at.$2;
+  bool _freeSame() => _sameDoc(_freeRev) && _freeFrom.keys.every(c.has);
+  bool _relSame(String id) => _sameDoc(_relRev) && c.relationLabelAt(id) != null;
+
   void _cancelRel() {
     final id = _rel;
     _rel = null;
@@ -1814,7 +1820,7 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
       _freeNode = p.nodeId;
       _freePointer = e.pointer;
       _freeFrom = {for (final id in c.freeMovable(group)) id: c.offsetOf(id) ?? Offset.zero};
-      _freeRev = (c._s, c._s.rev);
+      _freeRev = (c._s, _editRev(c._s));
     } else if (primary && p.nodeId != null && p.check == null && (widget.dragAllowed?.call(p.nodeId!) ?? false)) {
       _dragNode = p.nodeId;
       _dragIds = widget.dragGroup?.call(p.nodeId!) ?? {p.nodeId!};
@@ -1831,7 +1837,7 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
         _rel = rid;
         _relPointer = e.pointer;
         _relFrom = c.relationBendOf(rid);
-        _relRev = (c._s, c._s.rev);
+        _relRev = (c._s, _editRev(c._s));
         _panPointer = null;
         return;
       }
@@ -1876,8 +1882,7 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
     }
     final rl = _rel;
     if (rl != null && e.pointer == _relPointer) {
-      final rev = _relRev;
-      if (rev == null || !identical(rev.$1, c._s) || rev.$1.rev != rev.$2) {
+      if (!_relSame(rl)) {
         _cancelRel(); // 끄는 사이 문서가 바뀌었다(실행 취소·전환)
         return;
       }
@@ -1886,8 +1891,7 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
     }
     final fr = _freeNode;
     if (fr != null && e.pointer == _freePointer) {
-      final rev = _freeRev;
-      if (!c.freeActive || rev == null || !identical(rev.$1, c._s) || rev.$1.rev != rev.$2) {
+      if (!c.freeActive || !_freeSame()) {
         _cancelFree(); // 끄는 사이 설정·구조·문서가 바뀌었다
         return;
       }
@@ -1949,8 +1953,7 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
     }
     final rl = _rel;
     if (rl != null && e.pointer == _relPointer) {
-      final to = c._relLive[rl], rev = _relRev;
-      final same = rev != null && identical(rev.$1, c._s) && rev.$1.rev == rev.$2;
+      final to = c._relLive[rl], same = _relSame(rl);
       _rel = null;
       _relPointer = null;
       _relRev = null;
@@ -1966,14 +1969,14 @@ class _MapViewState extends State<MapView> with SingleTickerProviderStateMixin {
     }
     final fr = _freeNode;
     if (fr != null && e.pointer == _freePointer) {
-      final to = {for (final id in _freeFrom.keys) id: ?c._freeDrag[id]}, rev = _freeRev;
+      final to = {for (final id in _freeFrom.keys) id: ?c._freeDrag[id]};
       if (!_moved || to.isEmpty) {
         _cancelFree(); // 움직이지 않음: 누르기(클릭은 아래 onClick이 처리)
       } else {
         _down = null;
         _panPointer = null;
         _lastClick = null;
-        final same = rev != null && identical(rev.$1, c._s) && rev.$1.rev == rev.$2;
+        final same = _freeSame();
         _freeNode = null;
         _freePointer = null;
         _freeRev = null;

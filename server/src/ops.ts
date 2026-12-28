@@ -75,15 +75,17 @@ function decodeNode(j: unknown): Node {
 
 function checkValue(key: string, v: unknown) {
   const ok =
-    key === 'title' || key === 'note'
-      ? typeof v === 'string' && !v.includes('\r')
-      : key === 'checked'
-        ? v == null || typeof v === 'boolean'
-        : key === 'image'
-          ? v == null || isObj(v)
-          : key.startsWith('style.') && key.length > 6
-            ? true
-            : key.startsWith('extra.') && key.length > 6 && !NODE_KEYS.has(key.slice(6));
+    key === 'folded'
+      ? typeof v === 'boolean'
+      : key === 'title' || key === 'note'
+        ? typeof v === 'string' && !v.includes('\r')
+        : key === 'checked'
+          ? v == null || typeof v === 'boolean'
+          : key === 'image'
+            ? v == null || isObj(v)
+            : key.startsWith('style.') && key.length > 6
+              ? true
+              : key.startsWith('extra.') && key.length > 6 && !NODE_KEYS.has(key.slice(6));
   if (!ok) bad(`set ${key}`);
 }
 
@@ -93,6 +95,7 @@ function field(n: Node, key: string): unknown {
     case 'note':
     case 'checked':
     case 'image':
+    case 'folded':
       return n[key] ?? null;
   }
   return key.startsWith('style.') ? own(n.style, key.slice(6)) : own(n, key.slice(6));
@@ -106,6 +109,9 @@ function setField(n: Node, key: string, v: Json | undefined) {
       return;
     case 'checked':
       n.checked = (v as boolean | null) ?? null;
+      return;
+    case 'folded':
+      n.folded = v as boolean;
       return;
     case 'image':
       if (v == null) delete n.image;
