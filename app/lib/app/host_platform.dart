@@ -15,6 +15,12 @@ abstract class HostPlatform {
   /// 저장하지 못해도 이번 화면에는 반영
   Future<void> saveKeys(String json);
 
+  /// 「내 디자인」(designs.dart). 없으면 null, 읽지 못하면 예외(있는 목록을 빈 목록으로 덮지 않게)
+  Future<String?> loadDesigns();
+
+  /// 저장하지 못하면 예외(사용자에게 알린다)
+  Future<void> saveDesigns(String json);
+
   /// 웹: 미저장이면 탭 닫기·새로고침에 브라우저 기본 경고. 그 밖 플랫폼은 아무것도 안 함
   void onBeforeUnload(bool Function() unsaved);
 
@@ -31,6 +37,8 @@ HostPlatform createHostPlatform() => impl.createHostPlatform();
 class MemoryHostPlatform implements HostPlatform {
   bool? hint;
   String? keys;
+  String? designs;
+  bool designsFail = false; // 읽기·쓰기 실패 흉내
   final opened = <String>[];
   var reloads = 0;
   bool Function()? unsaved; // 탭 닫기 경고 판정(테스트에서 부른다)
@@ -43,6 +51,10 @@ class MemoryHostPlatform implements HostPlatform {
   Future<String?> loadKeys() async => keys;
   @override
   Future<void> saveKeys(String json) async => keys = json;
+  @override
+  Future<String?> loadDesigns() async => designsFail ? throw StateError('designs') : designs;
+  @override
+  Future<void> saveDesigns(String json) async => designsFail ? throw StateError('designs') : designs = json;
   @override
   void onBeforeUnload(bool Function() unsaved) => this.unsaved = unsaved;
   @override

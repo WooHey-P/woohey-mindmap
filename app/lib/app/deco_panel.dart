@@ -13,6 +13,7 @@ import '../doc/wh_session.dart' show WhSession;
 import '../input/keymap.dart';
 import '../ui/help_table.dart' show keyLabel;
 import 'controller.dart';
+import 'designs.dart' show Design;
 import 'structure_thumb.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -127,7 +128,7 @@ class _DecoPanelState extends State<DecoPanel> {
     if (!_commit()) return;
     final t = c.decoTarget();
     if (t.key != _key || t.why != null) return;
-    final err = c.decoApply(t, f(t.deco), vis == null ? t.visible : vis(t.visible));
+    final err = c.decoApply(t, f(t.deco), vis == null ? t.visible : vis(t.visible), each: f);
     if (mounted) setState(() => _error = err);
   }
 
@@ -293,7 +294,7 @@ class _DecoPanelState extends State<DecoPanel> {
           ],
           label('채우기'),
           dots([
-            dot('deco-fill-none', null, '채우기 없음', d.fill == null, act(() => _apply((d) => d.copyWith(fill: () => null)))),
+            dot('deco-fill-none', null, '채우기 기본(자동)', d.fill == null, act(() => _apply((d) => d.copyWith(fill: () => null)))),
             for (final x in DecoColor.values) dot('deco-fill-${x.name}', mc.deco(x).$1, decoColorNames[x]!, d.fill == x, act(() => _apply((d) => d.copyWith(fill: () => x)))),
           ]),
           label('모양'),
@@ -311,7 +312,8 @@ class _DecoPanelState extends State<DecoPanel> {
         label(t.range ? '범위(고른 형제들을 상자로)' : '경계(이 노드와 하위 전체를 상자로)'),
         Row(children: [
           btn('deco-boundary', d.boundary != null ? '켜짐' : '꺼짐', act(() {
-            _apply((d) => d.copyWith(boundary: () => d.boundary == null ? '' : null));
+            final turnOn = d.boundary == null; // 여러 토픽이면 모두 같은 쪽으로(이미 있는 경계 제목은 둔다)
+            _apply((x) => x.copyWith(boundary: () => turnOn ? x.boundary ?? '' : null));
             c.keyTip('경계 켜기·끄기', '⇧⌘B');
           }),
               pressed: d.boundary != null),
@@ -414,6 +416,21 @@ class _DecoPanelState extends State<DecoPanel> {
             Text(x.label),
           ])),
       ]),
+      label('토픽 채우기(가지 색으로)'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in TopicFill.values) btn('map-opt-topicFill-${x.name}', x.label, () => c.setMapOption('topicFill', x.name), pressed: st.topicFill == x, sem: '토픽 채우기 ${x.label}'),
+      ]),
+      label('가지 색'),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final x in MapPalette.values)
+          btn('map-opt-palette-${x.name}', x.label, () => c.setMapOption('palette', x.name), pressed: st.palette == x.name, sem: '가지 색 ${x.label}', child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final h in paletteHues(x.name)) Container(width: 8, height: 14, color: mc.paint(h).fill),
+            const SizedBox(width: 6),
+            Text(x.label),
+          ])),
+        btn('map-palette-custom', '직접 고르기…', () => c.pickPalette([for (final h in st.hues) mc.paint(h).fill]), pressed: !MapPalette.values.any((x) => x.name == st.palette), sem: '가지 색 직접 고르기'),
+      ]),
+      if (!st.rainbow) Padding(padding: const EdgeInsets.only(top: 6), child: Text('아래 「보기」의 무지개 가지를 켜면 이 색을 씁니다.', style: TextStyle(fontSize: 12, color: col.muted))),
       label('바탕'),
       Wrap(spacing: 4, runSpacing: 4, children: [
         for (final x in MapBg.values)
@@ -436,6 +453,23 @@ class _DecoPanelState extends State<DecoPanel> {
           if (key != 'freeLayout' && key != 'overlap') // 배치 설정은 아래 「배치」 칸
             btn('map-opt-$key', text, () => c.setMapOption(key, !st.flag(key)), pressed: st.flag(key), sem: text),
       ]),
+      label('내 디자인(이 기기에 저장)'),
+      for (final Design d in c.designs)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(children: [
+            Expanded(child: AppButton(key: ValueKey('design-${d.name}'), height: 28, fontSize: 12, semanticsLabel: '디자인 적용 ${d.name}', tooltip: '이 맵에 적용', onPressed: () => c.applyDesign(d), child: Text(d.name, overflow: TextOverflow.ellipsis))),
+            const SizedBox(width: 4),
+            if (t.tree) ...[
+              btn('design-new-${d.name}', '새 맵', () => c.toggleDesignForNew(d.name), pressed: d.forNew, sem: '새 맵에 쓰기 ${d.name}'),
+              const SizedBox(width: 4),
+            ],
+            AppButton(key: ValueKey('design-rename-${d.name}'), icon: true, height: 28, style: BtnStyle.flat, semanticsLabel: '디자인 이름 바꾸기 ${d.name}', tooltip: '이름 바꾸기', onPressed: () => c.renameDesign(d.name), child: const Icon(Icons.edit_outlined, size: 15)),
+            AppButton(key: ValueKey('design-delete-${d.name}'), icon: true, height: 28, style: BtnStyle.flat, semanticsLabel: '디자인 지우기 ${d.name}', tooltip: '지우기', onPressed: () => c.deleteDesign(d.name), child: const Icon(Icons.close_rounded, size: 16)),
+          ]),
+        ),
+      Wrap(children: [btn('design-save', '지금 디자인 저장…', c.saveDesign)]),
+      if (t.tree && c.designs.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('이름을 누르면 이 맵에 적용, 「새 맵」을 켜면 앞으로 만드는 맵에 씁니다.', style: TextStyle(fontSize: 12, color: col.muted))),
       // ---- 배치: 기본은 정렬, 체크하면 자유 배치 — .whmind만(노드 자리를 파일에 저장) ----
       if (t.tree) ...[
         label('배치'),

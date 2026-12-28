@@ -423,9 +423,14 @@ class TreeSession {
       return r;
     }
     if (_undo.length == n0) return CmdOk(false, _selection);
-    final last = _undo.last;
+    final after = _undo.last.after;
     _undo.removeRange(n0, _undo.length);
-    _undo.add(_Step(before, last.after, selB, last.selAfter, rangeB, last.rangeAfter));
+    // 안쪽 명령은 저마다 고친 노드로 선택을 옮긴다 — 묶음은 고르던 토픽 그대로(다시 실행도)
+    if (nodeOf(selB) != null) {
+      _selection = selB;
+      _range = rangeB != null && _rangeNodes(rangeB) != null ? rangeB : null;
+    }
+    _undo.add(_Step(before, after, selB, _selection, rangeB, _range));
     return CmdOk(true, _selection);
   }
 

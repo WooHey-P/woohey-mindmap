@@ -72,6 +72,8 @@ class FakeHost implements FlowHost {
   @override
   void focusMap() {}
   @override
+  Map<String, Object?> newMapLayout() => {'rainbow': true};
+  @override
   void beginRootTitle() => rootTitles++;
   @override
   void welcomeChanged() => welcomes++;
