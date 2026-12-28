@@ -133,11 +133,16 @@ class MemLiveStore implements LiveStore {
   Map<String, Object?>? rec;
   Completer<void>? gate;
   int writes = 0;
+  int failWrites = 0, failRes = 0; // 앞으로 실패할 횟수
   @override
   Future<Map<String, Object?>?> read() async => rec == null ? null : jsonDecode(jsonEncode(rec)) as Map<String, Object?>;
   @override
   Future<void> write(Map<String, Object?> r) async {
     await gate?.future;
+    if (failWrites > 0) {
+      failWrites--;
+      throw StateError('disk');
+    }
     writes++;
     rec = jsonDecode(jsonEncode(r)) as Map<String, Object?>;
   }
@@ -147,7 +152,14 @@ class MemLiveStore implements LiveStore {
 
   final res = <String, Uint8List>{};
   @override
-  Future<void> putRes(String name, Uint8List bytes) async => res[name] = bytes;
+  Future<void> putRes(String name, Uint8List bytes) async {
+    if (failRes > 0) {
+      failRes--;
+      throw StateError('disk');
+    }
+    res[name] = bytes;
+  }
+
   @override
   Future<Uint8List?> getRes(String name) async => res[name];
   @override
@@ -290,6 +302,60 @@ void main() {
     await settle();
     expect(room.pushes, 2);
     expect(room.doc.byId('a')!.title, 'X');
+  });
+
+  test('기록 쓰기가 실패하면 알림은 한 번, 다른 편집이 없어도 다시 써서 보낸다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room);
+    a.store.failWrites = 3;
+    a.t.toggleFold('a');
+    await settle(200);
+    expect([room.doc.byId('a')!.folded, a.live.unsent, a.live.state], [true, 0, LiveState.synced]);
+    expect(a.notices.where((x) => x.contains('기록을 쓰지 못했습니다')).length, 1);
+    a.store.failWrites = 1; // 회복한 뒤 다시 실패하면 다시 알린다
+    a.t.rename('b', 'B');
+    await settle(200);
+    expect(room.doc.byId('b')!.title, 'B');
+    expect(a.notices.where((x) => x.contains('기록을 쓰지 못했습니다')).length, 2);
+  });
+
+  test('그림 보관이 실패해도 다시 시도해 보낸다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room);
+    const name = 'resources/0123456789abcdef.png';
+    a.res[name] = Uint8List.fromList([1, 2, 3]);
+    a.store.failRes = 2;
+    a.t.setNote('a', '![]($name)');
+    await settle(200);
+    expect([room.res[name], a.live.unsent], [[1, 2, 3], 0]);
+  });
+
+  test('쓰기가 계속 실패하는 채 닫으면 재시도도 끝난다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room);
+    a.store.failWrites = 1 << 30;
+    a.t.rename('b', 'B');
+    await settle(100);
+    a.live.dispose();
+    await settle(20);
+    final left = a.store.failWrites;
+    await settle(100);
+    expect(a.store.failWrites, left);
+    expect(room.pushes, 0); // 기록 없이 보내지 않는다
+  });
+
+  test('처음부터 다시 받는 중에 거절이 와도 예외 없이 이어진다', () async {
+    final room = FakeRoom(base());
+    final a = await Dev.join(room), b = await Dev.join(room);
+    final s = room.socks.first;
+    s.out({'t': 'ops', 'seq': room.seq + 5, 'client': 'x', 'batch': 1, 'ops': const []}); // 순서가 빠짐 → 다시 받기
+    s.out({'t': 'reject', 'batch': 99, 'why': 'invariant'});
+    await settle();
+    expect(a.notices.where((x) => x.contains('겹쳐')).length, 1);
+    a.t.rename('b', 'B');
+    b.t.rename('c', 'C');
+    await settle();
+    expect([a.title('c'), b.title('b'), a.live.state], ['C', 'B', LiveState.synced]);
   });
 
   test('다른 기기가 지운 토픽에 한 편집은 건너뛰고 알린다', () async {

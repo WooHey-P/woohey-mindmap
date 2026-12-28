@@ -127,6 +127,7 @@ class CloudLive extends ChangeNotifier {
   final _outbox = <_Batch>[];
   final _uploaded = <String>{};
   final _kept = <String>{}; // 이 기기 저장소에 보관한 그림(올리면 지운다)
+  int _writeFails = 0; // 이어서 실패한 기록 쓰기 수
   int _written = 0; // 기록에 쓴 마지막 묶음 번호 — 이 번호까지만 보낸다
   late m.TDoc _view; // 마지막으로 반영한 화면 문서(다음 diff의 기준)
   LiveSocket? _sock;
@@ -363,7 +364,7 @@ class CloudLive extends ChangeNotifier {
           final i = _outbox.indexWhere((b) => b.n == n);
           if (i >= 0) _outbox[i] = _Batch(n, const []);
           notice('그림을 찾지 못해 편집 하나를 보내지 못했습니다.');
-          _show(_rebase());
+          _redraw();
           _scheduleWrite();
           _flush();
         }());
@@ -376,8 +377,13 @@ class CloudLive extends ChangeNotifier {
       'too-big' => '한 번에 너무 많이 바꿔 이 편집을 저장하지 못했습니다.',
       _ => '다른 기기의 편집과 겹쳐 이 편집을 저장하지 못했습니다.',
     });
-    _show(_rebase());
+    _redraw();
     _scheduleWrite();
+  }
+
+  /// 묶음을 뺀 뒤 다시 그린다. 확정본을 다시 받는 중이면 그것이 오면 그린다
+  void _redraw() {
+    if (_confirmed != null) _show(_rebase());
   }
 
   void _resync() {
@@ -532,8 +538,7 @@ class CloudLive extends ChangeNotifier {
         await store.putRes(name, bytes);
         _kept.add(name);
       } catch (_) {
-        notice('이 기기에 그림을 보관하지 못했습니다. 연결되면 바로 보냅니다.');
-        return;
+        return _writeFailed('이 기기에 그림을 보관하지 못했습니다. 다시 시도하고, 되면 보냅니다.');
       }
     }
     final rec = {
@@ -549,11 +554,19 @@ class CloudLive extends ChangeNotifier {
     try {
       await store.write(rec);
     } catch (_) {
-      notice('이 기기에 편집 기록을 쓰지 못했습니다. 연결되면 바로 보냅니다.');
-      return;
+      return _writeFailed('이 기기에 편집 기록을 쓰지 못했습니다. 다시 시도하고, 되면 보냅니다.');
     }
+    _writeFails = 0;
     _written = max(_written, upTo);
     _flush();
+  }
+
+  /// 기록에 쓴 묶음만 보내므로, 실패하면 다시 쓴다(안 하면 다음 편집 전까지 전송이 멈춘다). 알림은 처음 한 번만
+  void _writeFailed(String msg) {
+    if (_disposed) return;
+    if (_writeFails == 0) notice(msg);
+    final d = retry[min(_writeFails++, retry.length - 1)];
+    if (!(_writeT?.isActive ?? false)) _writeT = Timer(d, _write); // 새 편집이 예약한 쓰기가 있으면 그것이 다시 시도다
   }
 }
 
