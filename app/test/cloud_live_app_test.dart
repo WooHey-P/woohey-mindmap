@@ -5,7 +5,8 @@ import 'dart:convert';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show ValueKey;
+import 'package:material_ui/material_ui.dart' show TextField, ValueKey;
+import 'package:mindmap_core/mindmap_core.dart' show RangeSel;
 import 'package:mindmap_core/model.dart' as m;
 import 'package:woohey_mindmap/app/controller.dart';
 import 'package:woohey_mindmap/cloud/live.dart';
@@ -271,6 +272,47 @@ void main() {
     await flushLive(t);
     expect(room.doc.relationships.single['label'], '쓰던 이름');
     other.dispose();
+    await close(t, e);
+  }, variant: mac);
+
+  testWidgets('요약을 쓰는 중 다른 기기가 다른 곳을 고치거나 위를 접어도 이어지고, 구간 토픽을 옮기거나 대상을 지우면 글자는 「보존한 입력」', (t) async {
+    final (e, room, other, (x, x1), (y, y1)) = await twoBranches(t);
+    final field = find.byKey(const ValueKey('map-summary'));
+    Future<void> write(String id, String text) async {
+      e.c.s!.setRange(null);
+      e.c.s!.select(id);
+      e.c.sync(false);
+      e.c.editSummary();
+      await t.pumpAndSettle();
+      await t.enterText(field, text);
+    }
+
+    await write(x1, '묶음');
+    other.t.rename(y1, 'y1 고침');
+    other.t.toggleFold(x);
+    await flushLive(t);
+    expect(t.widget<TextField>(field).controller!.text, '묶음');
+    await submit(t);
+    await flushLive(t);
+    expect(room.doc.summaryOf(x1)?['label'], '묶음'); // 다른 기기까지
+
+    e.c.s!.select(x);
+    e.c.s!.setRange(RangeSel(anchor: x, focus: y));
+    e.c.sync(false);
+    e.c.editSummary();
+    await t.pumpAndSettle();
+    await t.enterText(field, '구간 글');
+    other.t.moveTo(y, x, 0);
+    await flushLive(t);
+    expect([e.c.summaryEdit, ...e.c.orphans], [null, '구간 글']);
+
+    await write(y1, '지워질 곳의 글');
+    other.t.remove(y1);
+    await flushLive(t);
+    expect([e.c.summaryEdit, ...e.c.orphans], [null, '구간 글', '지워질 곳의 글']);
+    expect(room.doc.summaryOf(y1), isNull);
+    other.dispose();
+    await flushLive(t);
     await close(t, e);
   }, variant: mac);
 

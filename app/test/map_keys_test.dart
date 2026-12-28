@@ -162,6 +162,12 @@ class TestHost implements EditHost, RouterHost {
   @override
   void toggleBoundary() => keyCalls.add('boundary');
   @override
+  void editSummary() {}
+  @override
+  void editSummaryAt(String decoId) {}
+  @override
+  Future<void> relationMenu(String id, Offset global) async {}
+  @override
   void relationKey() => keyCalls.add('relation');
   final floatsAt = <Offset>[];
   @override

@@ -47,7 +47,7 @@
   const webBtn = document.getElementById('cta-web');
   const all = document.getElementById('cta-all') || {};   // only on the home page
   const meta = document.getElementById('cta-meta');
-  const tail = both('무료 · 오픈소스(MIT) · v0.2.2', 'Free · Open source (MIT) · v0.2.2 · Korean-only interface');
+  const tail = both('무료 · 오픈소스(MIT) · v0.2.3', 'Free · Open source (MIT) · v0.2.3 · Korean-only interface');
 
   // 스토어는 새 창으로: 사이트를 떠나지 않게
   const toStore = (url) => { main.href = url; main.target = '_blank'; main.rel = 'noopener'; };

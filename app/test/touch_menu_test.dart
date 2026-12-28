@@ -18,6 +18,12 @@ const linkFixture = '# 메모\n\n- [홈](https://example.com/) 과 [메일](mail
 final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 final android = TargetPlatformVariant.only(TargetPlatform.android);
 
+/// 메뉴 바깥(화면 위 구석) — 가운데는 긴 메뉴가 덮는다
+Future<void> tapOutsideMenu(WidgetTester t) async {
+  await t.tapAt(const Offset(4, 4));
+  await t.pumpAndSettle();
+}
+
 void main() {
   testWidgets('길게 누르기 → 메뉴, 바깥 탭으로 닫힘. 부모 삽입 = ⌘Enter', (t) async {
     final e = await openTouch(t);
@@ -25,7 +31,7 @@ void main() {
     await longPressNode(t, e, '둘');
     expect(e.c.touchMenuOpen, true);
     expect(e.c.s!.selectedNode.title, '둘');
-    await tapKey(t, 'touch-menu-barrier');
+    await tapOutsideMenu(t);
     expect(e.c.touchMenuOpen, false);
     expect(e.c.edit.editing, false); // 길게 누르기를 뗀 것은 두 번 탭(편집)이 아니다
     await longPressNode(t, e, '둘');
@@ -60,7 +66,7 @@ void main() {
     expect(e.text, touchFixture);
     expect(e.c.edit.editing, isFalse);
     expect(e.c.touchMenuOpen, isTrue);
-    await tapKey(t, 'touch-menu-barrier');
+    await tapOutsideMenu(t);
     await press(t, LogicalKeyboardKey.delete);
     expect(e.text, '# 메모\n\n- 하나\n- 넷\n');
     await close(t, e);
@@ -272,7 +278,7 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.keyA);
     expect(handled, isTrue);
     expect(e.c.edit.editing, isFalse);
-    await tapKey(t, 'touch-menu-barrier');
+    await tapOutsideMenu(t);
     await type(t, '새 제목');
     await press(t, LogicalKeyboardKey.enter);
     expect(e.text, touchFixture.replaceFirst('- 둘', '- 새 제목'));
@@ -284,7 +290,7 @@ void main() {
     final opened = e.platform.opened;
     await longPressNode(t, e, '없음');
     expect(find.byKey(const ValueKey('touch-menu-link')), findsNothing);
-    await tapKey(t, 'touch-menu-barrier');
+    await tapOutsideMenu(t);
     // 링크 하나: 바로 연다
     await longPressNode(t, e, '[하나](https://one.example/)');
     expect(find.text('링크 열기'), findsOneWidget);
@@ -301,7 +307,7 @@ void main() {
     expect(find.text('메일'), findsOneWidget);
     expect(find.text('mailto:me@example.com'), findsOneWidget);
     expect(find.byKey(const ValueKey('touch-menu-copy')), findsNothing); // 고르기 목록만
-    await tapKey(t, 'touch-menu-barrier');
+    await tapOutsideMenu(t);
     expect(e.c.touchMenuOpen, isFalse);
     expect(opened, hasLength(1));
     await longPressNode(t, e, two);

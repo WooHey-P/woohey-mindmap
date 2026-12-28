@@ -1053,7 +1053,11 @@ void main() {
     await t.pumpAndSettle();
     final r = s.t.doc.relationships.single;
     expect([r['from'], r['to']], [ga, da]);
+    expect(e.c.relationSelected, r['id']); // 이은 선을 고른 채(이름·삭제가 바로 보이게)
+    e.c.reselect();
+    await t.pumpAndSettle();
     await press(t, LogicalKeyboardKey.keyL, meta: true); // 다에서 시작
+    expect(e.c.relFrom, da);
     await t.tapAt(nodeAt(t, e, da));
     await t.pumpAndSettle();
     expect(e.c.relFrom, isNull);

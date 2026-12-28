@@ -21,6 +21,7 @@ import 'deco_panel.dart';
 import 'gantt_panel.dart';
 import 'hints.dart';
 import 'theme.dart';
+import 'topic_bar.dart';
 import 'touch_bar.dart';
 import '../file/cloud_access.dart' show CloudFile;
 import 'welcome.dart';
@@ -126,6 +127,8 @@ Widget _withToast(AppController c, Widget child) => Builder(
   builder: (context) {
     final col = AppColors.of(context);
     final msg = c.toastMsg;
+    // 토픽 도구 막대·터치 도구줄의 버튼(잇는 중 「취소」 등)을 덮지 않게 그 위로
+    final low = c.touch ? 72 + MediaQuery.paddingOf(context).bottom : (c.barMode == BarMode.hidden ? 50.0 : 104.0);
     return Stack(
       children: [
         Positioned.fill(child: child),
@@ -146,7 +149,7 @@ Widget _withToast(AppController c, Widget child) => Builder(
         if (c.keyTipMsg case final tip?)
           Positioned(
             right: 16,
-            bottom: 50,
+            bottom: low,
             child: IgnorePointer(
               child: Container(
                 key: const ValueKey('key-tip'),
@@ -170,7 +173,7 @@ Widget _withToast(AppController c, Widget child) => Builder(
           Positioned(
             left: 16,
             right: 16,
-            bottom: 50,
+            bottom: low,
             child: Center(
               child: Semantics(
                 liveRegion: true,
@@ -250,7 +253,37 @@ class _EditorScreenState extends State<EditorScreen> {
         // 관계선 이름 입력란은 맵 Focus 밖(맵 키 라우터가 Enter·글자를 가로채지 않게), 위치는 맵과 같은 좌표
         child: Stack(fit: StackFit.expand, children: [
           _map,
-          if (c.relEditing != null) _RelationField(key: ValueKey('rel-edit-${c.relEditing}'), c: c, id: c.relEditing!),
+          if (c.relFrom case final from? when !c.touch) LinkPreview(key: ValueKey('link-$from'), c: c, from: from),
+          if (!c.touch) TopicBar(c: c),
+          if (c.relEditing case final id?)
+            MapTextField(
+              key: ValueKey('rel-edit-$id'),
+              view: c.view,
+              fieldKey: const ValueKey('rel-name'),
+              text: c.relText,
+              hint: '관계선 이름',
+              at: c.mapTextRect,
+              onChanged: (v) => c.relText = v.text,
+              onDone: c.finishRelationEdit,
+              onLeave: c.finishRelationEdit,
+              onCancel: () => c.finishRelationEdit(null),
+            ),
+          if (c.summaryEdit case final e?)
+            MapTextField(
+              key: ValueKey('summary-${e.key}'),
+              view: c.view,
+              fieldKey: const ValueKey('map-summary'),
+              text: e.was,
+              hint: '요약 — 비우면 없음',
+              fontSize: 14,
+              at: c.mapTextRect,
+              error: c.summaryError,
+              onChanged: c.summaryChanged,
+              onDone: (_) => c.finishSummary(),
+              onLeave: (_) => c.finishSummary(leave: true),
+              onCancel: c.cancelSummary,
+              keepsFocus: () => c.summaryKeepsFocus,
+            ),
         ]),
       ),
     );
@@ -318,102 +351,6 @@ class _EditorScreenState extends State<EditorScreen> {
         ],
       ),
       ),
-    );
-  }
-}
-
-/// 관계선 이름을 그 선의 이름 자리에서 고치는 입력란: Enter = 반영, Esc = 그만두기, 밖을 누르면 반영
-class _RelationField extends StatefulWidget {
-  final AppController c;
-  final String id;
-  const _RelationField({super.key, required this.c, required this.id});
-
-  @override
-  State<_RelationField> createState() => _RelationFieldState();
-}
-
-class _RelationFieldState extends State<_RelationField> {
-  late final TextEditingController _text;
-  final _focus = FocusNode(debugLabel: 'relation-name');
-  bool _done = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final s = widget.c.s;
-    final r = s is WhSession ? s.relations().where((x) => x.id == widget.id).firstOrNull : null;
-    _text = TextEditingController(text: r?.label ?? '')..selection = TextSelection(baseOffset: 0, extentOffset: (r?.label ?? '').length);
-    _focus.addListener(() {
-      if (!_focus.hasFocus) _finish(_text.text); // 밖을 누르면 반영
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _focus.requestFocus() : null);
-  }
-
-  void _finish(String? v) {
-    if (_done) return;
-    _done = true;
-    widget.c.finishRelationEdit(v);
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final col = AppColors.of(context);
-    return ListenableBuilder(
-      listenable: widget.c.view.geometry,
-      builder: (context, _) {
-        final at = widget.c.view.relationLabelAt(widget.id);
-        if (at == null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _finish(null)); // 선이 사라짐(접힘·삭제)
-          return const SizedBox.shrink();
-        }
-        const w = 200.0, h = 32.0;
-        return Stack(children: [
-          Positioned(
-            left: at.dx - w / 2,
-            top: at.dy - h / 2,
-            width: w,
-            height: h,
-            child: Focus(
-              canRequestFocus: false,
-              skipTraversal: true,
-              onKeyEvent: (_, e) {
-                if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
-                  _finish(null);
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: Material(
-                type: MaterialType.transparency,
-                child: TextField(
-                  key: const ValueKey('rel-name'),
-                  controller: _text,
-                  focusNode: _focus,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: col.text),
-                  onSubmitted: _finish,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: '관계선 이름',
-                    filled: true,
-                    fillColor: col.surface,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: col.accent), borderRadius: BorderRadius.circular(6)),
-                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: col.focus, width: 2), borderRadius: BorderRadius.circular(6)),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ]);
-      },
     );
   }
 }
