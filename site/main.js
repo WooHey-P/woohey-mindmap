@@ -49,16 +49,19 @@
   const meta = document.getElementById('cta-meta');
   const tail = both('무료 · 오픈소스(MIT) · v0.2.1', 'Free · Open source (MIT) · v0.2.1 · Korean-only interface');
 
+  // 스토어는 새 창으로: 사이트를 떠나지 않게
+  const toStore = (url) => { main.href = url; main.target = '_blank'; main.rel = 'noopener'; };
+
   switch (kind) {
     case 'android':
-      main.href = 'https://play.google.com/store/apps/details?id=com.woohey.mindmap';
+      toStore('https://play.google.com/store/apps/details?id=com.woohey.mindmap');
       main.innerHTML = both('Google Play에서 받기', 'Get it on Google Play');
       // 버전은 적지 않는다: Play는 심사 때문에 다른 플랫폼보다 늦을 수 있다
       meta.innerHTML = both('Android 7.0 이상 · 무료 · 오픈소스(MIT)', 'Android 7.0 or later · Free · Open source (MIT) · Korean-only interface');
       all.hidden = false;
       break;
     case 'ios':
-      main.href = 'https://apps.apple.com/app/id6847382387';
+      toStore('https://apps.apple.com/app/id6847382387');
       main.innerHTML = both('App Store에서 받기', 'Get it on the App Store');
       // 버전은 적지 않는다: App Store는 심사 때문에 다른 플랫폼보다 늦을 수 있다
       meta.innerHTML = both('iPhone·iPad · 무료 · 오픈소스(MIT)', 'iPhone and iPad · Free · Open source (MIT) · Korean-only interface');
