@@ -585,4 +585,38 @@ void main() {
     expect(docOf(e).nodes.where((n) => n.checked != null), isEmpty);
     await close(t, e);
   }, variant: mac);
+
+  testWidgets('꾸밈 패널: 여러 선택의 요약도 막대처럼 이어진 형제를 하나로 묶고, 묶을 수 없으면 막고 까닭을 보인다', (t) async {
+    final e = await open(t);
+    TextField field() => t.widget<TextField>(k('deco-summary'));
+    await pick(t, e, '나');
+    await tap(t, 'bar-summary');
+    await t.enterText(k('map-summary'), '나만');
+    await submit(t);
+    await multi(t, e, {'b', 'c'});
+    await tap(t, 'bar-deco');
+    await t.ensureVisible(k('deco-summary'));
+    expect(field().controller!.text, ''); // 지금 토픽 「나」의 요약이 아니라 묶음의 요약
+    await t.enterText(k('deco-summary'), '둘');
+    await submit(t);
+    Map<String, Object?> range() => docOf(e).summaries.singleWhere((x) => x['from'] != null);
+    expect([range()['from'], range()['to'], range()['label']], ['b', 'c', '둘']);
+    expect([docOf(e).summaryOf('b')?['label'], docOf(e).summaryOf('c')], ['나만', null]); // 토픽마다의 요약은 그대로
+    expect(e.c.multiIds, {'b', 'c'}); // 이어서 색도 바꿀 수 있게 선택은 그대로
+
+    await tap(t, 'deco-boundary'); // 다른 꾸밈은 고른 토픽마다, 요약은 건드리지 않는다
+    expect([docOf(e).boundaries.length, range()['label'], docOf(e).summaryOf('b')?['label']], [2, '둘', '나만']);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true);
+    await t.ensureVisible(k('deco-summary'));
+    await t.enterText(k('deco-summary'), '');
+    await submit(t);
+    expect([for (final x in docOf(e).summaries) x['label']], ['나만']);
+    await press(t, LogicalKeyboardKey.keyZ, meta: true); // 한 단계
+    expect(range()['label'], '둘');
+
+    await multi(t, e, {'a', 'c'});
+    expect([field().enabled, field().controller!.text], [false, '']);
+    expect(find.textContaining('이어진 형제만'), findsOneWidget);
+    await close(t, e);
+  }, variant: mac);
 }

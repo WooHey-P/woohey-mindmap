@@ -3,6 +3,7 @@
 // Esc는 맵으로, ⇧⌘K(패널 안)는 닫기. 휴대폰은 같은 패널을 맵 아래쪽 시트로(app.dart).
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mindmap_core/mindmap_core.dart' show RangeSel;
 
 import '../map/deco.dart';
 import '../map/layout.dart' show Connector, MapStructure, defaultConnector;
@@ -40,11 +41,15 @@ class DecoTarget {
   final String? nodeId; // 노드 하나일 때
   final bool map; // 맵 선택(배경): 맵 설정(레이아웃 등)
   final bool? checked; // 할 일(null = 체크 상자 없음)
+  final bool multi; // 여러 토픽 선택 — deco.summary는 [run]을 묶은 요약(토픽마다의 요약이 아니다)
+  final RangeSel? run; // 여러 선택이 같은 부모의 이어진 형제면 그 구간. null이면 요약을 쓸 수 없다
   const DecoTarget(
       {required this.key,
       this.nodeId,
       this.map = false,
       this.checked,
+      this.multi = false,
+      this.run,
       required this.name,
       required this.visible,
       required this.deco,
@@ -326,8 +331,13 @@ class _DecoPanelState extends State<DecoPanel> {
           const SizedBox(width: 6),
           Expanded(child: _field(context, const ValueKey('deco-boundary-title'), _bTitle, _bFocus, '경계 제목(선택)', enabled: on && d.boundary != null)),
         ]),
-        label(t.root ? '요약(루트에는 쓸 수 없습니다)' : t.range ? '요약(고른 형제들을 괄호로 묶고 옆에 글자)' : '요약(자식 전체를 괄호로 묶고 옆에 글자)'),
-        _field(context, const ValueKey('deco-summary'), _summary, _sFocus, '요약 글자 — Enter로 반영, 비우면 없음', enabled: on && !t.root && c.summaryEdit == null), // 맵에서 쓰는 동안은 한 곳에서만
+        label(switch (t) {
+          DecoTarget(multi: true, run: null) => '요약(같은 부모의 이어진 형제만 하나로 묶을 수 있습니다)',
+          DecoTarget(multi: true) || DecoTarget(range: true) => '요약(고른 형제들을 괄호로 묶고 옆에 글자)',
+          DecoTarget(root: true) => '요약(루트에는 쓸 수 없습니다)',
+          _ => '요약(자식 전체를 괄호로 묶고 옆에 글자)',
+        }),
+        _field(context, const ValueKey('deco-summary'), _summary, _sFocus, '요약 글자 — Enter로 반영, 비우면 없음', enabled: on && !t.root && !(t.multi && t.run == null) && c.summaryEdit == null), // 맵에서 쓰는 동안은 한 곳에서만
         if (t.tree && !t.range) ...[
           label('관계선'),
           for (final (id, text) in t.relations)

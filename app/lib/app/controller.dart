@@ -1622,13 +1622,18 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     // 깨진 꾸밈 주석이어도 그림은 넣을 수 있게(C16)
     if (d.broken) return DecoTarget.blocked('이 노드의 꾸밈 주석(<!-- mm: … -->)을 해석할 수 없습니다 — 아웃라인에서 직접 고쳐 주세요', floats, name: name, images: files.access.imagesSupported);
     final id = s.selection;
+    // 여러 선택의 요약은 도구 막대와 같이 이어진 형제를 하나로 묶는 것
+    final run = multiActive ? multiRun() : null;
+    final bound = run == null ? null : (s as WhSession).rangeDecoOf(s.idOf(s.nodeOf(run.anchor)!.parent!)!, run.anchor, run.focus).summary;
     return DecoTarget(
-      key: '${s.docId}:n:$id',
+      key: '${s.docId}:n:$id${multiActive ? ':m:${run?.anchor}:${run?.focus}' : ''}',
       nodeId: id,
+      multi: multiActive,
+      run: run,
       checked: n.checked,
       name: multiActive ? '고른 토픽 $multiCount개' : name, // 여러 선택이면 바꾼 꾸밈이 모두에(decoApply)
       visible: sp.visible,
-      deco: d,
+      deco: multiActive ? d.copyWith(summary: () => bound) : d,
       root: n.parent == null,
       images: files.access.imagesSupported,
       tree: wh,
@@ -1664,8 +1669,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     if (visible.trim().isEmpty) return '마커만 남은 제목은 만들 수 없습니다.';
     final n = s.selectedNode;
     if (next == t.deco && visible == t.visible && !(multiActive && each != null)) return null; // 바꾼 것 없음 — 원문 공백도 그대로
-    final title = joinTitle(visible, writeDeco(splitDeco(n).raw, next));
-    // 여러 토픽 선택: 이번에 바꾼 꾸밈(색·모양·가지 색·경계·요약)만 다른 고른 토픽에도. 제목 글자는 지금 토픽만
+    // 여러 토픽 선택: 이번에 바꾼 꾸밈(색·모양·가지 색·경계)만 고른 토픽마다, 요약은 묶은 구간 하나에. 제목 글자는 지금 토픽만
     if (multiActive && s is WhSession) {
       final was = t.deco;
       Deco apply(Deco d) => each != null ? each(d) : d.copyWith(
@@ -1673,17 +1677,21 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
             shape: next.shape != was.shape ? next.shape : null,
             branch: next.branch != was.branch ? () => next.branch : null,
             boundary: next.boundary != was.boundary ? () => next.boundary : null,
-            summary: next.summary != was.summary ? () => next.summary : null,
           );
-      final cur = s.selection;
+      final cur = s.selection, run = t.run;
+      final raw = splitDeco(n).raw, own = parseDeco(raw);
       _cmdResult(s.t.batch([
-        if (title != n.title && (next != was || visible != t.visible)) () => cmd.rename(s, cur, title),
+        if (apply(own) != own || visible != t.visible)
+          if (joinTitle(visible, writeDeco(raw, apply(own))) case final t2 when t2 != n.title) () => cmd.rename(s, cur, t2),
         for (final (id, m, sp, d) in _multiDecos(s))
           if (id != cur && apply(d) != d) // 바뀌지 않는 토픽은 원문 공백도 그대로
             if (joinTitle(sp.visible, writeDeco(sp.raw, apply(d))) case final t2 when t2 != m.title) () => cmd.rename(s, id, t2),
+        if (run != null && next.summary != was.summary)
+          () => s.t.setRangeDeco(s.idOf(s.nodeOf(run.anchor)!.parent!)!, run.anchor, run.focus, summary: () => next.summary),
       ]));
       return null;
     }
+    final title = joinTitle(visible, writeDeco(splitDeco(n).raw, next));
     if (title == n.title) return null;
     _cmdResult(cmd.rename(s, s.selection, title));
     return null;
