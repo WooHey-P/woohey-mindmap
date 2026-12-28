@@ -18,7 +18,7 @@
   setLang(saved === 'ko' || saved === 'en' ? saved : (navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en', false);
   for (const b of document.querySelectorAll('[data-set]')) b.addEventListener('click', () => setLang(b.dataset.set, true));
 
-  // Help links (#help-mac, #help-android): open the folded section they point to.
+  // Help links (#help-mac): open the folded section they point to.
   function openHelp(id) {
     const d = id && document.getElementById(id);
     if (!(d instanceof HTMLDetailsElement)) return;
@@ -51,9 +51,10 @@
 
   switch (kind) {
     case 'android':
-      main.href = REL + 'woohey-mindmap-android.apk';
-      main.innerHTML = both('Android용 다운로드', 'Download for Android');
-      meta.innerHTML = both('Android 7.0 이상 · ', 'Android 7.0 or later · ') + tail;
+      main.href = 'https://play.google.com/store/apps/details?id=com.woohey.mindmap';
+      main.innerHTML = both('Google Play에서 받기', 'Get it on Google Play');
+      // 버전은 적지 않는다: Play는 심사 때문에 다른 플랫폼보다 늦을 수 있다
+      meta.innerHTML = both('Android 7.0 이상 · 무료 · 오픈소스(MIT)', 'Android 7.0 or later · Free · Open source (MIT) · Korean-only interface');
       all.hidden = false;
       break;
     case 'ios':

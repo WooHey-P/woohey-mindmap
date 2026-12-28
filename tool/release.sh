@@ -1,5 +1,6 @@
 #!/bin/sh
-# Ships the version in app/pubspec.yaml in one go: GitHub release (dmg + APK), then the website.
+# Ships the version in app/pubspec.yaml in one go: GitHub release (dmg), then the website.
+# The APK is still built and scanned but not attached: Android ships through Google Play.
 #   sh tool/release.sh <release-notes.md>
 # Builds in a fresh worktree under /tmp, because Flutter embeds the build path in the binaries
 # and the repo path holds the user name. Before running: version bumped everywhere, committed, pushed.
@@ -59,7 +60,7 @@ rm -rf "$scan"
 [ -z "$leaks" ] || fail "local paths in: $leaks"
 
 # --- GitHub release, then the site that links to releases/latest ---
-files="$wt/app/build/release/woohey-mindmap-macos.dmg $wt/app/build/release/woohey-mindmap-android.apk"
+files="$wt/app/build/release/woohey-mindmap-macos.dmg"
 if [ "$state" = true ]; then
   # shellcheck disable=SC2086
   gh release upload "$tag" --repo WooHey-P/woohey-mindmap --clobber $files
@@ -71,7 +72,7 @@ fi
 (cd "$wt" && WRANGLER_HIDE_BANNER=true server/node_modules/.bin/wrangler deploy --config wrangler.jsonc)
 
 # --- what users get ---
-for f in woohey-mindmap-macos.dmg woohey-mindmap-android.apk; do
+for f in woohey-mindmap-macos.dmg; do
   url="https://github.com/WooHey-P/woohey-mindmap/releases/latest/download/$f"
   to=$(curl -s -o /dev/null -w '%{redirect_url}' "$url")
   case "$to" in *"/download/$tag/$f") ;; *) fail "$f: latest points to $to" ;; esac
