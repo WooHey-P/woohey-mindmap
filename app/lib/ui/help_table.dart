@@ -52,6 +52,7 @@ const help = <HelpGroup>[
   ('꾸미기', [
     HelpRow('꾸밈 패널', '⇧⌘K', detail: '색·모양·마커·경계·요약·일정 — Esc는 맵으로', cmd: Cmd.deco),
     HelpRow('경계 켜기 · 끄기', '⇧⌘B', cmd: Cmd.boundary),
+    HelpRow('요약 쓰기 · 고치기', '⇧⌘U', detail: '자식(여러 형제를 골랐으면 그 형제)을 괄호로 묶고 옆에 글자 · 요약 상자를 눌러도 됨', cmd: Cmd.summary),
     HelpRow('할 일', '⇧⌘X', detail: '없음 → 할 일 → 완료', cmd: Cmd.todo),
     HelpRow('메모', '⌥Enter', cmd: Cmd.note),
     HelpRow('형광펜', '==글자==', detail: '제목에 이렇게 쓰면'),

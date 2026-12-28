@@ -9,7 +9,7 @@ import 'theme.dart';
 import '../ui/fonts.dart';
 import 'widgets.dart';
 
-enum HintKey { relsel, select, selectLeft, root, vroot, range, edit, rootfirst, ime, pending, outline, outline2, outlineTree, outlinePhone, relation, deco, multi, map, memo, memo2, menu }
+enum HintKey { relsel, select, selectLeft, root, vroot, range, edit, rootfirst, ime, pending, outline, outline2, outlineTree, outlinePhone, relation, summary, deco, multi, map, memo, memo2, menu }
 
 typedef HintItem = (String kb, String text);
 
@@ -31,6 +31,7 @@ const _hints = <HintKey, (String mode, String cls, List<HintItem> items)>{
   // 휴대폰 전체 화면 아웃라인: 맵이 가려져 있어 Esc·F6 = 닫고 맵으로
   HintKey.outlineTree: ('아웃라인 목록', '', [('↑↓', '이동'), ('Enter', '아래에 새 노드'), ('F2', '제목'), ('Tab', '들여쓰기'), ('⌥↑↓', '옮기기'), ('⌥Enter', '메모'), ('Esc', '맵으로')]),
   HintKey.relation: ('관계선 잇기', '', [('←↑↓→', '이을 노드 고르기'), ('Enter', '잇기'), ('Esc', '그만두기')]),
+  HintKey.summary: ('요약 쓰는 중', 'edit', [('Enter', '반영'), ('Esc', '취소'), ('', '비우면 요약을 지움')]),
   HintKey.multi: ('여러 노드 선택', '', [('⌫', '모두 삭제'), ('⌘C·⌘X', '복사·잘라내기'), ('⌥.', '모두 접기'), ('⇧⌘K', '모두 꾸미기'), ('끌기', '함께 옮기기'), ('⌘클릭', '넣고 빼기'), ('Esc', '선택 해제')]),
   HintKey.relsel: ('관계선 선택', '', [('⌫', '삭제'), ('Enter', '이름'), ('끌기', '모양 옮기기'), ('Esc', '직전 토픽으로')]),
   HintKey.map: ('맵', '', [('아무 키', '직전 토픽 다시 고르기'), ('토픽 클릭', '그 토픽 고르기'), ('⌘Z·⌘S', '그대로'), ('⇧⌘K', '꾸밈 — 맵 설정')]),

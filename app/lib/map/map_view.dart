@@ -539,6 +539,7 @@ class MapController {
   double _scale = 1;
   Offset _pan = Offset.zero;
   Size _viewport = Size.zero;
+  Size get viewport => _viewport;
   bool _needCenter = true;
   Rect _built = Rect.zero; // 노드 위젯을 만든 영역(맵 좌표)
 
@@ -1468,6 +1469,50 @@ class MapController {
     final a = r == null ? null : m?.nodes[r.from]?.rect, b = r == null ? null : m?.nodes[r.to]?.rect;
     if (a == null || b == null) return null;
     return relationGeom(a, b, r!.bend).label * _scale + _pan;
+  }
+
+  Rect _toScreen(Rect r) => Rect.fromLTWH(r.left * _scale + _pan.dx, r.top * _scale + _pan.dy, r.width * _scale, r.height * _scale);
+
+  /// 화면 좌표 아래 요약 글자 상자의 id(토픽 요약 = 토픽 id, 형제 구간 요약 = 구간 id)
+  String? summaryAt(Offset local) => _layout?.decos.where((d) => d.summary && _toScreen(d.rect).contains(local)).lastOrNull?.id;
+
+  /// 요약 입력란 자리(화면 좌표, 맵 안으로 당김): 요약 상자가 있으면 그 가운데, 없으면 요약이 놓일 쪽의 묶음 옆.
+  /// [tops] = 묶는 토픽들. 하나면 그 자식 전체(자식이 안 보이면 자신), [range]면 고른 형제들과 하위
+  Rect? summaryFieldRect(String? decoId, List<String> tops, bool range, Size size) {
+    final m = _layout;
+    final first = m?.nodes[tops.first];
+    if (m == null || first == null || _viewport.isEmpty) return null;
+    Rect? base;
+    void add(String id) {
+      final p = m.nodes[id];
+      if (p == null) return;
+      base = base?.expandToInclude(p.rect) ?? p.rect;
+      p.children.forEach(add);
+    }
+
+    (range ? tops : first.children).forEach(add);
+    final b = _toScreen(base ?? first.rect);
+    final box = switch (m.decos.where((d) => d.summary && d.id == decoId).firstOrNull) { final d? => _toScreen(d.rect), null => null };
+    const gap = 24.0;
+    final w = size.width, h = size.height;
+    // 상자가 있으면 그 안쪽 끝에 맞춘다
+    final at = switch ((m.up, m.down, first.left)) {
+      (true, _, _) => Offset((box ?? b).center.dx - w / 2, box?.top ?? b.top - gap - h),
+      (_, true, _) => Offset((box ?? b).center.dx - w / 2, box?.top ?? b.bottom + gap),
+      (_, _, true) => Offset((box?.right ?? b.left - gap) - w, (box ?? b).center.dy - h / 2),
+      _ => Offset(box?.left ?? b.right + gap, (box ?? b).center.dy - h / 2),
+    };
+    final r = intoView(at & size);
+    final own = b.expandToInclude(_toScreen(first.rect));
+    if (!r.overlaps(own.deflate(4))) return r;
+    return intoView(Offset(r.left, own.bottom + 8) & size); // 좁은 화면: 묶은 토픽을 덮으면 그 아래로
+  }
+
+  /// 화면 좌표 칸을 맵 안으로 당긴다
+  Rect intoView(Rect r) {
+    const pad = 8.0;
+    double into(double x, double len, double max) => x.clamp(pad, math.max(pad, max - len - pad));
+    return Offset(into(r.left, r.width, _viewport.width), into(r.top, r.height, _viewport.height)) & r.size;
   }
 
   /// 관계선의 지금 옮긴 거리(끄는 중이면 그 값)

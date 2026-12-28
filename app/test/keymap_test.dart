@@ -43,4 +43,11 @@ void main() {
     k.reset();
     expect(k.customCount, 0);
   });
+
+  test('요약 단축키가 생기기 전에 ⇧⌘U를 다른 명령에 준 사용자: 바꾼 키가 모두 그대로 남고 요약은 남는 기본 키', () {
+    final k = Keymap()..load('{"deco":"⇧⌘U","relation":"⇧⌘K"}');
+    expect([k.of(Cmd.deco), k.of(Cmd.relation), k.of(Cmd.summary)], ['⇧⌘U', '⇧⌘K', '⌘L']);
+    final again = Keymap()..load(k.encode());
+    expect([again.of(Cmd.deco), again.of(Cmd.relation), again.of(Cmd.summary)], ['⇧⌘U', '⇧⌘K', '⌘L']);
+  });
 }

@@ -470,7 +470,7 @@ const _english = [
   ('복사', 'copy'), ('잘라내기', 'cut'), ('붙여넣기', 'paste'), ('선택', 'select selection'), ('고르기', 'select pick'), ('전체', 'all'),
   ('이동', 'move navigate'), ('옮기기', 'move drag'), ('순서', 'order reorder'), ('들여쓰기', 'indent'), ('내어쓰기', 'outdent'),
   ('제목', 'title rename edit'), ('고치기', 'edit rename'), ('쓰기', 'write type edit'), ('확정', 'commit confirm'), ('취소', 'cancel'),
-  ('줄바꿈', 'newline line break'), ('메모', 'note memo'), ('꾸밈', 'style format decorate'), ('색', 'color'), ('경계', 'boundary'),
+  ('줄바꿈', 'newline line break'), ('메모', 'note memo'), ('꾸밈', 'style format decorate'), ('색', 'color'), ('경계', 'boundary'), ('요약', 'summary'),
   ('할 일', 'todo task checkbox'), ('완료', 'done complete'), ('관계선', 'relationship relation link connect'), ('잇기', 'connect link'),
   ('형광펜', 'highlight'), ('그림', 'image picture'), ('일정', 'schedule date gantt calendar'), ('레이아웃', 'layout structure'),
   ('구조', 'structure layout'), ('정렬', 'tidy align arrange'), ('자유 배치', 'free layout position'), ('떠 있는', 'floating'),

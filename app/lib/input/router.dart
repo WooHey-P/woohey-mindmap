@@ -47,6 +47,9 @@ abstract interface class RouterHost {
   void toggleGantt(); // 일정 패널
   void toggleBoundary(); // ⇧⌘B 경계 켜기·끄기(범위면 범위 경계)
   void relationKey(); // ⌘L 관계선 잇기 시작
+  void editSummary(); // ⇧⌘U 요약을 맵에서 쓰기·고치기
+  void editSummaryAt(String decoId); // 요약 상자 누르기(MapController.summaryAt의 id)
+  Future<void> relationMenu(String id, Offset global); // 관계선 메뉴(우클릭·⇧F10)
   void insertImage(ImageInput image); // 그림 붙여넣기·그림 넣기
 
   /// 성능 측정: 키 입력 시각
@@ -158,7 +161,7 @@ abstract interface class RouterHost {
 }
 
 /// 터치 도구줄·길게 누르기 메뉴: 선택 상태 동작. 각각 같은 키의 경로로 간다
-enum TouchAct { child, sibling, edit, note, deco, up, down, left, right, delete, undo, redo, parent, fold, copy, cut, paste, range, link, relation }
+enum TouchAct { child, sibling, edit, note, deco, up, down, left, right, delete, undo, redo, parent, fold, copy, cut, paste, range, link, relation, summary, boundary, todo }
 
 /// 터치 도구줄 — 제목 편집 중 동작: 확정(Enter)·취소(Esc)·줄바꿈(⇧Enter)·확정 후 자식(Tab)
 enum TouchEdit { commit, cancel, newline, commitChild }
@@ -303,6 +306,11 @@ class InputRouter {
       // 관계선을 골랐으면: ⌫·Delete 삭제, Enter·F2 이름. 붙일 자리가 정해지지 않아 복사·잘라내기는 없다. 그 밖의 키는 아래 규칙(직전 토픽으로)
       final rel = h.relationSelected, k = e.logicalKey;
       if (rel != null) {
+        if (_isMenuKey(e)) {
+          final at = h.view.relationLabelAt(rel);
+          if (at != null && e is KeyDownEvent) h.relationMenu(rel, h.view.toGlobal?.call(at) ?? at);
+          return KeyEventResult.handled;
+        }
         if (k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace) {
           if (e is! KeyRepeatEvent) h.deleteRelation(rel);
           return KeyEventResult.handled;
@@ -319,6 +327,10 @@ class InputRouter {
     return _mapKey(e);
   }
 
+  /// ⇧F10·메뉴 키
+  bool _isMenuKey(KeyEvent e) =>
+      e.logicalKey == LogicalKeyboardKey.contextMenu || (e.logicalKey == LogicalKeyboardKey.f10 && _kb.isShiftPressed && !_mod && !_kb.isAltPressed);
+
   /// 선택 상태 키
   KeyEventResult _mapKey(KeyEvent e) {
     const done = KeyEventResult.handled;
@@ -328,7 +340,7 @@ class InputRouter {
     final range = s.range != null && (s.rangeNodes()?.length ?? 0) > 1 ? s.range : null;
     final c = _cmd(e, const {Cmd.selectAll, Cmd.selectSiblings, Cmd.selectChildren, Cmd.insertParent, Cmd.note, Cmd.fold});
     // ⇧F10·메뉴 키 = 선택 토픽 메뉴(우클릭과 같다 — 떼어서 띄우기·맵에 붙이기의 키보드 경로). 여러 선택이면 여러 선택 메뉴(풀기 전에)
-    if (key == LogicalKeyboardKey.contextMenu || (key == LogicalKeyboardKey.f10 && shift && !mod && !alt)) {
+    if (_isMenuKey(e)) {
       final ids = h.multiIds;
       final id = ids.isNotEmpty && !ids.contains(s.selection) ? ids.first : s.selection; // 접어서 다 숨었으면 지금 선택
       final at = h.view.menuAnchor(id);
@@ -541,6 +553,8 @@ class InputRouter {
         h.relationKey();
       case Cmd.boundary:
         h.toggleBoundary();
+      case Cmd.summary:
+        if (e is! KeyRepeatEvent) h.editSummary();
       case Cmd.todo:
         h.toggleCheck();
       case Cmd.deco:
@@ -629,6 +643,8 @@ class InputRouter {
     if (p.nodeId == null && p.expander == null && p.check == null && h.session() != null && !h.edit.composing && !h.busy() && !h.modalOpen()) {
       // 관계선 위면 그 관계선 고르기(토픽처럼), 아니면 맵 선택
       final rel = (p.buttons & kPrimaryButton) != 0 || p.buttons == 0 ? h.view.relationAt(p.position) : null;
+      final sum = rel == null ? h.view.summaryAt(p.position) : null;
+      if (sum != null) return h.editSummaryAt(sum); // 요약 상자 = 그 자리에서 고치기
       if (rel != null) {
         h.selectRelation(rel);
       } else {
@@ -677,6 +693,7 @@ class InputRouter {
     final rel = p.expander == null && (p.buttons & kPrimaryButton) != 0 ? h.view.relationAt(p.position, labelOnly: id != null) : null;
     if (rel != null) return h.editRelation(rel);
     if (id == null) {
+      if (h.view.summaryAt(p.position) != null) return; // 요약 상자: 첫 클릭이 입력란을 연다
       // 빈 곳(확장 버튼 밖) 주 버튼 더블클릭: 떠 있는 토픽
       if (p.expander == null && (p.buttons & kPrimaryButton) != 0) h.floatAt(p.position);
       return;
@@ -750,6 +767,12 @@ class InputRouter {
         h.sync(false);
       case TouchAct.relation:
         h.relationKey(); // ⌘L — 그다음 이을 노드를 누른다
+      case TouchAct.summary:
+        h.editSummary();
+      case TouchAct.boundary:
+        h.toggleBoundary();
+      case TouchAct.todo:
+        h.toggleCheck();
       case TouchAct.link:
         // 하드웨어는 ⌘클릭(onClick). 터치는 링크 하나면 바로, 여럿이면 고르기
         final links = titleLinks(s.selectedNode);
@@ -785,6 +808,7 @@ class InputRouter {
     h.flush(); // 아웃라인 타이핑 직후라도 커서 노드 기준으로
     final edit = h.edit;
     if (edit.editing && !edit.finish(FinishHow.blur)) return;
+    if (!h.decoRelease()) return; // 쓰던 요약·꾸밈 글자는 지금 토픽에 먼저(걸리면 그대로)
     edit.beginPending(how);
     switch (how) {
       case PendingHow.child:

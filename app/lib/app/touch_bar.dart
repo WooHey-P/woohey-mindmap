@@ -33,21 +33,43 @@ class TouchBar extends StatelessWidget {
           ),
         );
     void act(TouchAct a) => r.touch(a);
-    final items = c.edit.editing
+    final s = c.s;
+    final wh = s is WhSession;
+    final rel = c.relationSelected;
+    final range = (s?.rangeNodes()?.length ?? 0) > 1;
+    final items = c.mapTexting
+        ? [
+            btn('text-commit', '확정', c.commitMapText, style: BtnStyle.primary),
+            btn('text-cancel', '취소', c.cancelMapText),
+          ]
+        : c.relFrom != null
+        ? [
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text('이을 토픽을 누르세요', style: TextStyle(fontSize: 15, color: col.muted))),
+            btn('link-cancel', '취소', c.cancelRelation, semantics: '관계선 잇기 그만두기'),
+          ]
+        : rel != null
+        ? [
+            btn('rel-edit', '이름', () => c.editRelation(rel), semantics: '관계선 이름 고치기'),
+            if (c.view.relationBendOf(rel) != Offset.zero) btn('rel-reset', '모양 되돌리기', () => c.relationBend(rel, Offset.zero)),
+            btn('rel-delete', '삭제', () => c.deleteRelation(rel), style: BtnStyle.danger, semantics: '관계선 삭제'),
+            btn('undo', '실행 취소', () => act(TouchAct.undo)),
+          ]
+        : c.edit.editing
         ? [
             btn('commit', '확정', () => r.touchEdit(TouchEdit.commit), style: BtnStyle.primary),
             btn('cancel', '취소', () => r.touchEdit(TouchEdit.cancel)),
             btn('newline', '줄바꿈', () => r.touchEdit(TouchEdit.newline)),
             btn('commit-child', '확정 후 자식', () => r.touchEdit(TouchEdit.commitChild)),
           ]
-        : r.rangeMode
+        : r.rangeMode || range
             // 범위 모드: 범위에 적용되는 동작 + 실행 취소 — 모드가 도구줄로 드러난다. 삭제·잘라내기를 하면 모드가 끝난다
             ? [
-                btn('range-end', '범위 끝', () => act(TouchAct.range), pressed: true),
+                if (r.rangeMode) btn('range-end', '범위 끝', () => act(TouchAct.range), pressed: true) else btn('range-clear', '범위 해제', c.clearRange),
                 btn('up', '↑', () => act(TouchAct.up), semantics: '위로 옮기기'),
                 btn('down', '↓', () => act(TouchAct.down), semantics: '아래로 옮기기'),
                 btn('left', '←', () => act(TouchAct.left), semantics: '왼쪽으로 옮기기'),
                 btn('right', '→', () => act(TouchAct.right), semantics: '오른쪽으로 옮기기'),
+                if (wh) ...[btn('summary', '요약', () => act(TouchAct.summary)), btn('boundary', '경계', () => act(TouchAct.boundary)), if (range) btn('deco', '꾸밈', () => act(TouchAct.deco))],
                 btn('copy', '복사', () => act(TouchAct.copy)),
                 btn('cut', '잘라내기', () => act(TouchAct.cut)),
                 btn('delete', '삭제', () => act(TouchAct.delete), style: BtnStyle.danger),
@@ -59,15 +81,19 @@ class TouchBar extends StatelessWidget {
             btn('edit', '편집', () => act(TouchAct.edit)),
             btn('note', '메모', () => act(TouchAct.note)),
             btn('deco', '꾸밈', () => act(TouchAct.deco)),
+            if (wh) btn('relation', '관계선', () => act(TouchAct.relation), semantics: '관계선 잇기'),
+            btn('summary', '요약', () => act(TouchAct.summary)),
+            btn('boundary', '경계', () => act(TouchAct.boundary)),
+            if (wh) btn('todo', '할 일', () => act(TouchAct.todo)),
+            btn('delete', '삭제', () => act(TouchAct.delete), style: BtnStyle.danger),
+            btn('undo', '실행 취소', () => act(TouchAct.undo)),
+            btn('redo', '다시', () => act(TouchAct.redo), semantics: '다시 실행'),
             btn('up', '↑', () => act(TouchAct.up), semantics: '위로 옮기기'),
             btn('down', '↓', () => act(TouchAct.down), semantics: '아래로 옮기기'),
             btn('left', '←', () => act(TouchAct.left), semantics: '왼쪽으로 옮기기'),
             btn('right', '→', () => act(TouchAct.right), semantics: '오른쪽으로 옮기기'),
-            btn('delete', '삭제', () => act(TouchAct.delete), style: BtnStyle.danger),
-            btn('undo', '실행 취소', () => act(TouchAct.undo)),
-            btn('redo', '다시', () => act(TouchAct.redo), semantics: '다시 실행'),
           ];
-    return Container(
+    final bar = Container(
       key: const ValueKey('touch-bar'),
       width: double.infinity,
       decoration: BoxDecoration(color: col.surface, border: Border(top: BorderSide(color: col.line))),
@@ -83,6 +109,7 @@ class TouchBar extends StatelessWidget {
         ),
       ),
     );
+    return c.mapTexting ? TextFieldTapRegion(child: bar) : bar; // 마우스·펜으로 「취소」를 누를 때 먼저 반영하지 않게
   }
 }
 
@@ -95,12 +122,16 @@ class TouchMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final col = AppColors.of(context);
     final s = c.s!;
+    final n = s.selectedNode;
     final folded = s.folded.contains(s.selection);
     final links = c.touchLinks;
     final entries = <(String, String, TouchAct)>[
       if (titleLinks(s.selectedNode).isNotEmpty) ('link', '링크 열기', TouchAct.link),
       ('parent', '부모 삽입', TouchAct.parent),
       if (s is WhSession) ('relation', '관계선 잇기', TouchAct.relation),
+      if (!n.virtual && n.parent != null) ('summary', '요약 쓰기 · 고치기', TouchAct.summary),
+      if (!n.virtual) ('boundary', '경계 켜기 · 끄기', TouchAct.boundary),
+      if (s is WhSession && !n.virtual) ('todo', '할 일 바꾸기', TouchAct.todo),
       ('fold', folded ? '펼치기' : '접기', TouchAct.fold),
       ('copy', '복사', TouchAct.copy),
       ('cut', '잘라내기', TouchAct.cut),

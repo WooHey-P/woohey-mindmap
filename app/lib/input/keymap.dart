@@ -19,6 +19,7 @@ enum Cmd {
   layout('레이아웃 전환', '⇧⌘L'),
   relation('관계선 잇기', '⌘L'),
   boundary('경계 켜기·끄기', '⇧⌘B'),
+  summary('요약 쓰기', '⇧⌘U'),
   todo('할 일', '⇧⌘X'),
   note('메모', '⌥Enter'),
   insertParent('부모 삽입', '⌘Enter'),
@@ -36,7 +37,7 @@ enum Cmd {
   const Cmd(this.title, this.def);
 
   /// 앱 어디서든(상단 바 포함) 받는 명령 — 맵 키가 받지 않으면 앱 루트로 올라간다
-  static const global = {undo, redo, save, saveAs, open, help, outline, gantt, deco, layout, relation, boundary, todo, zoomIn, zoomOut, fit};
+  static const global = {undo, redo, save, saveAs, open, help, outline, gantt, deco, layout, relation, boundary, summary, todo, zoomIn, zoomOut, fit};
 
   /// 맵 선택(토픽을 고르지 않은 상태)에서도 그대로 작동하는 명령. 그 밖의 키는 직전 토픽 다시 고르기
   static const mapWide = {undo, redo, save, saveAs, open, help, outline, gantt, deco, layout, zoomIn, zoomOut, fit};
@@ -203,6 +204,12 @@ class Keymap extends ChangeNotifier {
         final c = Cmd.values.where((c) => c.name == key).firstOrNull;
         if (c == null || value is! String || problem(value) != null) continue;
         _set(c, value);
+      }
+      // 나중에 생긴 명령(요약)의 기본 키를 예전에 다른 명령에 준 사용자: 남는 기본 키를 요약에 준다(아래 규칙이 바꾼 키를 모두 지우지 않게)
+      if (!m.containsKey(Cmd.summary.name) && _custom.containsValue(Cmd.summary.def)) {
+        final used = {for (final c in Cmd.values) if (c != Cmd.summary) of(c)};
+        final free = Cmd.values.map((c) => c.def).where((d) => !used.contains(d)).firstOrNull;
+        if (free != null) _custom[Cmd.summary] = free;
       }
       // 맞바꾼 값은 함께 읽어야 맞는다 — 다 읽은 뒤 두 명령이 같은 키면 전부 버린다
       if ({for (final c in Cmd.values) of(c)}.length != Cmd.values.length) _custom.clear();
