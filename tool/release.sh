@@ -78,5 +78,11 @@ for f in woohey-mindmap-macos.dmg; do
   case "$to" in *"/download/$tag/$f") ;; *) fail "$f: latest points to $to" ;; esac
   [ "$(curl -sIL -o /dev/null -w '%{http_code}' "$url")" = 200 ] || fail "$f does not download"
 done
-curl -sf https://woohey-mindmap.woohey-p.com/download | grep -q "$tag" || fail "site does not show $tag"
+# A fresh deploy takes a few seconds to reach the edge: retry for about 30 s.
+tries=0
+until curl -sf https://woohey-mindmap.woohey-p.com/download | grep -q "$tag"; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 10 ] || fail "site does not show $tag"
+  sleep 3
+done
 echo "released $tag"
