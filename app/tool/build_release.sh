@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the release files attached to a GitHub release, with fixed names:
 #   build/release/woohey-mindmap-macos.dmg     (universal: Apple Silicon + Intel, Developer ID app, notarized dmg)
+#   build/release/appcast.xml                  (update feed for the dmg app, see tool/embed_sparkle.sh)
 #   build/release/woohey-mindmap-android.apk   (signed with the upload key, see android/app/build.gradle.kts)
 # Run from app/ on macOS: WOOHEY_MINDMAP_TEAM=<Apple team ID> sh tool/build_release.sh
 # Needs a Developer ID Application identity (with its private key) in the keychain; no Xcode account,
@@ -69,7 +70,8 @@ rm -rf "$app"/Contents/Resources/*.bundle/Contents/_CodeSignature
 for f in "$app"/Contents/Frameworks/*.framework; do
   codesign --force --timestamp --options runtime -s "$signer" "$f"
 done
-codesign --force --timestamp --options runtime --entitlements macos/Runner/Release.entitlements -s "$signer" "$app"
+sh tool/embed_sparkle.sh "$app" "$signer" "$notary"
+codesign --force --timestamp --options runtime --entitlements "$notary/dmg.entitlements" -s "$signer" "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$notary/app.zip"
 notarize "$notary/app.zip"
@@ -86,4 +88,15 @@ codesign -s "$signer" --timestamp "$out/woohey-mindmap-macos.dmg"
 notarize "$out/woohey-mindmap-macos.dmg"
 xcrun stapler staple "$out/woohey-mindmap-macos.dmg"
 echo "macos dmg ($archs, notarized)"
+# Update feed: signs the final dmg with the key in the login keychain (macOS asks once: Always Allow).
+version=$(sed -n 's/^version: *\([0-9.]*\)+.*/\1/p' pubspec.yaml)
+feed="$notary/feed"
+mkdir "$feed"
+cp "$out/woohey-mindmap-macos.dmg" "$feed/"
+if [ -n "${WOOHEY_MINDMAP_NOTES:-}" ]; then cp "$WOOHEY_MINDMAP_NOTES" "$feed/woohey-mindmap-macos.md"; fi
+"$notary/sparkle/bin/generate_appcast" --account woohey-mindmap --embed-release-notes \
+  --link https://woohey-mindmap.woohey-p.com/download \
+  --download-url-prefix "https://github.com/WooHey-P/woohey-mindmap/releases/download/v$version/" "$feed"
+grep -q 'sparkle:edSignature=' "$feed/appcast.xml" || { echo "appcast is not signed" >&2; exit 1; }
+cp "$feed/appcast.xml" "$out/"
 ls -l "$out"
