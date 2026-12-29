@@ -9,6 +9,7 @@ import 'package:woohey_mindmap/app/controller.dart';
 import 'package:woohey_mindmap/app/topic_bar.dart';
 import 'package:woohey_mindmap/doc/wh_session.dart';
 import 'package:woohey_mindmap/file/fake.dart';
+import 'package:woohey_mindmap/input/router.dart' show TouchAct;
 import 'package:woohey_mindmap/map/deco.dart' show DecoShape;
 import 'package:woohey_mindmap/map/edit_session.dart' show PendingHow;
 import 'package:woohey_mindmap/map/layout.dart' show MapStructure;
@@ -24,9 +25,9 @@ m.TNode nd(String id, String title, [List<m.TNode> kids = const []]) => m.TNode(
 
 m.TDoc doc() => m.TDoc(documentId: 's_bar', root: nd('r', '루트', [nd('a', '가', [nd('a1', '가1'), nd('a2', '가2')]), nd('b', '나'), nd('c', '다')]));
 
-Future<AppEnv> open(WidgetTester t, {bool touch = false, Size size = const Size(1400, 900), String? md}) async {
+Future<AppEnv> open(WidgetTester t, {bool touch = false, Size size = const Size(1400, 900), String? md, m.TDoc? d}) async {
   final name = md == null ? 'map.whmind' : 'memo.md';
-  final fa = FakeAccess()..set(name, md == null ? m.encodePackage(m.Package(doc(), const {})) : utf(md));
+  final fa = FakeAccess()..set(name, md == null ? m.encodePackage(m.Package(d ?? doc(), const {})) : utf(md));
   final e = await pumpApp(t, fa: fa, size: size, touch: touch);
   fa.queue.add(name);
   await e.c.flow.open();
@@ -619,4 +620,44 @@ void main() {
     expect(find.textContaining('이어진 형제만'), findsOneWidget);
     await close(t, e);
   }, variant: mac);
+
+  for (final md in [false, true]) {
+    testWidgets('⌥.: 형제 범위(⇧↓)도 여러 선택처럼 모두 접고 편다 — ${md ? '.md' : '.whmind'}', (t) async {
+      final e = await open(
+        t,
+        md: md ? '# 루트\n\n- 가\n  - 가1\n- 나\n  - 나1\n- 다\n- 라\n  - 라1\n' : null,
+        d: m.TDoc(documentId: 's_fold', root: nd('r', '루트', [nd('a', '가', [nd('a1', '가1')]), nd('b', '나', [nd('b1', '나1')]), nd('c', '다'), nd('d', '라', [nd('d1', '라1')])])),
+      );
+      Set<String> folded() => {for (final x in ['가', '나', '라']) if (e.c.s!.folded.contains(idOf(e, x))) x};
+      Future<void> fold() => press(t, LogicalKeyboardKey.period, alt: true);
+      await pick(t, e, '가');
+      await press(t, LogicalKeyboardKey.arrowDown, shift: true);
+      await press(t, LogicalKeyboardKey.arrowDown, shift: true); // 가~다, 끝(다)은 하위 없음
+      expect([e.c.s!.rangeNodes()!.length, e.c.foldOpens], [3, false]);
+      await fold();
+      expect([folded(), e.c.s!.rangeNodes()!.length, e.c.foldOpens], [{'가', '나'}, 3, true]); // 범위는 그대로
+      await fold();
+      expect(folded(), isEmpty);
+      e.c.s!.toggleFold(idOf(e, '가')); // 섞여 있으면 모두 접기
+      e.c.router.touch(TouchAct.fold); // 메뉴·터치 도구줄도 같은 동작
+      await t.pumpAndSettle();
+      expect(folded(), {'가', '나'});
+      await fold();
+      await pick(t, e, '가'); // 하나만 고르면 그 토픽만
+      await fold();
+      expect(folded(), {'가'});
+      await fold();
+      if (!md) {
+        await multi(t, e, {'a', 'd'}); // 떨어진 여러 선택
+        await fold();
+        expect(folded(), {'가', '라'});
+        e.c.s!.toggleFold(idOf(e, '라')); // 접힌 가·펼친 라: 메뉴 이름 「접기」대로 둘 다 접힌다
+        expect(e.c.foldOpens, false);
+        e.c.router.touch(TouchAct.fold);
+        await t.pumpAndSettle();
+        expect(folded(), {'가', '라'});
+      }
+      await close(t, e);
+    }, variant: mac);
+  }
 }

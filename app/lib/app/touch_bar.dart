@@ -123,7 +123,6 @@ class TouchMenu extends StatelessWidget {
     final col = AppColors.of(context);
     final s = c.s!;
     final n = s.selectedNode;
-    final folded = s.folded.contains(s.selection);
     final links = c.touchLinks;
     final entries = <(String, String, TouchAct)>[
       if (titleLinks(s.selectedNode).isNotEmpty) ('link', '링크 열기', TouchAct.link),
@@ -132,7 +131,7 @@ class TouchMenu extends StatelessWidget {
       if (!n.virtual && n.parent != null) ('summary', '요약 쓰기 · 고치기', TouchAct.summary),
       if (!n.virtual) ('boundary', '경계 켜기 · 끄기', TouchAct.boundary),
       if (s is WhSession && !n.virtual) ('todo', '할 일 바꾸기', TouchAct.todo),
-      ('fold', folded ? '펼치기' : '접기', TouchAct.fold),
+      ('fold', c.foldOpens ? '펼치기' : '접기', TouchAct.fold),
       ('copy', '복사', TouchAct.copy),
       ('cut', '잘라내기', TouchAct.cut),
       ('paste', '붙여넣기', TouchAct.paste),

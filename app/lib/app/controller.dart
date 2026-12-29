@@ -1760,12 +1760,26 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     ]));
   }
 
-  /// 여러 선택 접기·펼치기: 하위가 있는 토픽 중 하나라도 펼쳐져 있으면 모두 접고, 모두 접혀 있으면 모두 편다
+  /// 접기·펼치기 대상: 여러 선택 → 형제 범위 → 지금 토픽 중 하위가 있는 것
+  List<String> get _foldIds {
+    final s = this.s;
+    if (s == null) return const [];
+    final ids = multiActive ? multiIds : [for (final n in s.rangeNodes() ?? [s.selectedNode]) s.idOf(n)!];
+    return [for (final id in ids) if (s.nodeOf(id) case final n? when n.children.isNotEmpty) id];
+  }
+
+  /// 다음 접기 명령이 펼치기인가(대상이 모두 접혀 있음) — 메뉴 이름
+  bool get foldOpens {
+    final ids = _foldIds;
+    return ids.isNotEmpty && ids.every((id) => s!.isFolded(s!.nodeOf(id)!));
+  }
+
+  /// 여러 선택·형제 범위 접기·펼치기: 하위가 있는 토픽 중 하나라도 펼쳐져 있으면 모두 접고, 모두 접혀 있으면 모두 편다
   @override
   void foldMulti() {
     final s = this.s;
     if (s == null || _decoBlocked) return;
-    final ids = [for (final id in multiIds) if (s.nodeOf(id) case final n? when n.children.isNotEmpty) id];
+    final ids = _foldIds;
     if (ids.isEmpty) return toast('고른 토픽에 접을 하위가 없습니다');
     final fold = ids.any((id) => !s.isFolded(s.nodeOf(id)!));
     for (final id in ids) {
@@ -1883,7 +1897,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
         if (wh && view.freeActive) ('tidy', '이 가지 정렬', k('⌥⌘0')), // 이 토픽과 하위의 옮긴 자리를 자동 자리로
         if (wh && view.freeActive && view.offsetOf(id) != null) ('reset-offset', '자리 되돌리기', '이 토픽만'), // 자기 오프셋만(조상이 옮긴 만큼은 남는다)
         if (wh && view.isFloatRoot(id)) ('attach', '맵에 붙이기', '토픽에 끌기'),
-        if (n.children.isNotEmpty && n.parent != null) ('fold', s.folded.contains(s.selection) ? '펼치기' : '접기', k('⌥.')),
+        if (_foldIds.isNotEmpty && n.parent != null) ('fold', foldOpens ? '펼치기' : '접기', k('⌥.')),
         null,
         if (wh && n.parent != null) ('pick-siblings', '형제 모두 선택', k('⌥⌘A')),
         if (wh && n.children.isNotEmpty) ('pick-children', '자식 모두 선택', k('⇧⌥⌘A')),
