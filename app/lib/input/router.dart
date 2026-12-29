@@ -127,7 +127,7 @@ abstract interface class RouterHost {
   bool get multiActive;
   bool inMulti(String id);
   void clearMulti();
-  void foldMulti(); // 여러 선택 모두 접기·펼치기
+  void foldMulti(); // 여러 선택·형제 범위 모두 접기·펼치기
   void deleteMulti();
   Set<String> get multiIds;
 
@@ -424,6 +424,10 @@ class InputRouter {
     }
     // ⌥. 접기·펼치기(맥에서 ⌥.는 '≥' 글자라 keymap이 자리로도 본다)
     if (c == Cmd.fold) {
+      if (range != null) {
+        if (e is! KeyRepeatEvent) h.foldMulti();
+        return done;
+      }
       if (!s.toggleFold(s.selection)) return done;
       h.sync(true, true);
       return done;
@@ -749,6 +753,7 @@ class InputRouter {
       case TouchAct.redo:
         if (cmd.redo(s)) h.sync(true); // ⇧⌘Z
       case TouchAct.fold:
+        if (h.multiActive || range != null) return h.foldMulti();
         if (s.toggleFold(s.selection)) h.sync(true, true); // ⌥.
       case TouchAct.copy:
         _copy();
