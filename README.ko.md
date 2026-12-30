@@ -3,7 +3,7 @@
 키보드로 펼치는 마인드맵입니다. 맵은 그림·꾸밈까지 `.whmind` 파일 하나에 저장되고,
 마크다운(`.md`)은 가져오기·내보내기로 씁니다.
 
-[English](README.md) · **[다운로드](https://woohey-mindmap.woohey-p.com/download)** · [소개 페이지](https://woohey-mindmap.woohey-p.com)
+[English](README.md) · **[다운로드](https://mindmap.woohey-p.com/download)** · [소개 페이지](https://mindmap.woohey-p.com)
 
 ![macOS의 맵과 아웃라인](site/img/desktop-map-outline.webp)
 
@@ -34,7 +34,7 @@
 
 ## 플랫폼
 
-현재 버전(v0.2.4)은 [다운로드 페이지](https://woohey-mindmap.woohey-p.com/download)나
+현재 버전(v0.2.4)은 [다운로드 페이지](https://mindmap.woohey-p.com/download)나
 [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest)에서 받습니다.
 
 | 플랫폼 | 상태 |

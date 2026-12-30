@@ -86,7 +86,7 @@ for f in woohey-mindmap-macos.dmg appcast.xml; do
 done
 # A fresh deploy takes a few seconds to reach the edge: retry for about 30 s.
 tries=0
-until curl -sf https://woohey-mindmap.woohey-p.com/download | grep -q "$tag"; do
+until curl -sf https://mindmap.woohey-p.com/download | grep -q "$tag"; do
   tries=$((tries + 1))
   [ "$tries" -lt 10 ] || fail "site does not show $tag"
   sleep 3

@@ -3,7 +3,7 @@
 A keyboard-first mind map. Maps are saved as a single `.whmind` file — images and styling
 included — and Markdown (`.md`) can be imported and exported.
 
-[한국어](README.ko.md) · **[Download](https://woohey-mindmap.woohey-p.com/download)** · [Website](https://woohey-mindmap.woohey-p.com)
+[한국어](README.ko.md) · **[Download](https://mindmap.woohey-p.com/download)** · [Website](https://mindmap.woohey-p.com)
 
 ![Map and outline on macOS](site/img/desktop-map-outline.webp)
 
@@ -47,7 +47,7 @@ included — and Markdown (`.md`) can be imported and exported.
 
 ## Platforms
 
-Get the current release (v0.2.4) from the [download page](https://woohey-mindmap.woohey-p.com/download)
+Get the current release (v0.2.4) from the [download page](https://mindmap.woohey-p.com/download)
 or [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest).
 
 | Platform | Status |

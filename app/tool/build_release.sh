@@ -95,7 +95,7 @@ mkdir "$feed"
 cp "$out/woohey-mindmap-macos.dmg" "$feed/"
 if [ -n "${WOOHEY_MINDMAP_NOTES:-}" ]; then cp "$WOOHEY_MINDMAP_NOTES" "$feed/woohey-mindmap-macos.md"; fi
 "$notary/sparkle/bin/generate_appcast" --account woohey-mindmap --embed-release-notes \
-  --link https://woohey-mindmap.woohey-p.com/download \
+  --link https://mindmap.woohey-p.com/download \
   --download-url-prefix "https://github.com/WooHey-P/woohey-mindmap/releases/download/v$version/" "$feed"
 grep -q 'sparkle:edSignature=' "$feed/appcast.xml" || { echo "appcast is not signed" >&2; exit 1; }
 cp "$feed/appcast.xml" "$out/"
