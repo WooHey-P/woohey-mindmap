@@ -1,4 +1,4 @@
-// Download page + web app as Workers static assets at woohey-mindmap.woohey-p.com, plus the cloud API (/api/*).
+// Download page + web app as Workers static assets at mindmap.woohey-p.com, plus the cloud API (/api/*).
 // Build first: sh site/build.sh (assembles build/site), then: wrangler deploy
 // No SPA fallback: a missing file is a 404, never index.html.
 // D1 is bound by name only (no database_id in this public repo): wrangler connects to the existing database on deploy.
@@ -7,8 +7,12 @@
   "name": "woohey-mindmap",
   "compatibility_date": "2026-12-01",
   "main": "./server/src/index.ts",
-  "assets": { "directory": "./build/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  "routes": [{ "pattern": "woohey-mindmap.woohey-p.com", "custom_domain": true }],
+  "assets": { "directory": "./build/site", "binding": "ASSETS", "run_worker_first": ["/api/*", "/", "/download", "/privacy", "/app/"] },
+  // The old address stays: installed apps call its /api. Its pages redirect to the new one (server/src/index.ts, OLD_HOST).
+  "routes": [
+    { "pattern": "mindmap.woohey-p.com", "custom_domain": true },
+    { "pattern": "woohey-mindmap.woohey-p.com", "custom_domain": true }
+  ],
   "workers_dev": false,
   "preview_urls": false,
   "d1_databases": [{ "binding": "DB", "database_name": "woohey-mindmap", "migrations_dir": "server/migrations" }],
@@ -16,5 +20,5 @@
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "MapRoom" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MapRoom"] }],
   "triggers": { "crons": ["*/15 * * * *"] },
-  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "AUTH_ORIGIN": "https://woohey-mindmap.woohey-p.com", "LIVE": "true" }
+  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "AUTH_ORIGIN": "https://mindmap.woohey-p.com", "OLD_HOST": "woohey-mindmap.woohey-p.com", "LIVE": "true" }
 }

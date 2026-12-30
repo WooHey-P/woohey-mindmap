@@ -12,7 +12,7 @@ export { MapRoom } from './room';
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    if (!url.pathname.startsWith('/api/')) return moved(url, env) ?? env.ASSETS.fetch(req);
     try {
       return await route(req, url, env, ctx);
     } catch (e) {
@@ -24,6 +24,15 @@ export default {
     ctx.waitUntil(cron(env));
   },
 } satisfies ExportedHandler<Env>;
+
+/** wrangler.jsonc의 run_worker_first에도 같은 목록이 있어야 한다(없으면 자산이 먼저 나간다) */
+const pages = new Set(['/', '/download', '/privacy', '/app/']);
+
+/** 옛 주소의 페이지 → 새 주소. /api와 자산은 그대로 둔다(설치된 앱·이미 열린 탭이 쓴다). ?stay=1은 옛 주소의 브라우저에 남은 백업을 꺼내는 입구 */
+function moved(url: URL, env: Env): Response | null {
+  if (!env.OLD_HOST || url.hostname !== env.OLD_HOST || !pages.has(url.pathname) || url.searchParams.get('stay') === '1') return null;
+  return new Response(null, { status: 302, headers: { location: `${env.AUTH_ORIGIN}${url.pathname}${url.search}`, 'cache-control': 'no-store' } });
+}
 
 async function route(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const p = url.pathname;

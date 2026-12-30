@@ -19,7 +19,7 @@ const cloudEnabled = bool.fromEnvironment('CLOUD');
 Uri defaultCloudBase() {
   const u = String.fromEnvironment('CLOUD_URL');
   if (u.isNotEmpty) return Uri.parse(u);
-  return kIsWeb ? Uri.parse(Uri.base.origin) : Uri.parse('https://woohey-mindmap.woohey-p.com');
+  return kIsWeb ? Uri.parse(Uri.base.origin) : Uri.parse('https://mindmap.woohey-p.com');
 }
 
 class CloudAccount extends ChangeNotifier {
