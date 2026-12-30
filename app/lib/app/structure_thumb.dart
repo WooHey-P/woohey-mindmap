@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../map/deco.dart' show DecoShape;
 import '../map/edges.dart';
 import '../map/layout.dart';
 import '../map/map_view.dart' show MapColors, paintCells;
@@ -11,16 +10,15 @@ import '../map/map_view.dart' show MapColors, paintCells;
 class StructureThumb extends StatelessWidget {
   final MapStructure structure;
   final Connector connector;
-  final DecoShape shape;
   final Size size;
   final MapColors colors; // 맵 색(설정의 테마)
-  const StructureThumb({super.key, required this.structure, required this.connector, required this.shape, required this.colors, this.size = const Size(96, 56)});
+  const StructureThumb({super.key, required this.structure, required this.connector, required this.colors, this.size = const Size(96, 56)});
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
         child: DecoratedBox(
           decoration: BoxDecoration(color: colors.bg, borderRadius: BorderRadius.circular(4)),
-          child: CustomPaint(size: size, painter: _ThumbPainter(structure, connector, shape, colors)),
+          child: CustomPaint(size: size, painter: _ThumbPainter(structure, connector, colors)),
         ),
       );
 }
@@ -51,9 +49,8 @@ MapLayout sampleLayout(MapStructure st) {
 class _ThumbPainter extends CustomPainter {
   final MapStructure st;
   final Connector kind;
-  final DecoShape shape;
   final MapColors c;
-  _ThumbPainter(this.st, this.kind, this.shape, this.c);
+  _ThumbPainter(this.st, this.kind, this.c);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -89,18 +86,13 @@ class _ThumbPainter extends CustomPainter {
         canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(8)), Paint()..color = c.root);
         continue;
       }
-      switch (shape) {
-        case DecoShape.rect || DecoShape.pill:
-          final rr = RRect.fromRectAndRadius(r, Radius.circular(shape == DecoShape.pill ? r.height / 2 : 6));
-          canvas
-            ..drawRRect(rr, Paint()..color = c.node)
-            ..drawRRect(rr, border);
-        case DecoShape.plain:
-          canvas.drawLine(r.bottomLeft, r.bottomRight, border..strokeWidth = 2 / k);
-      }
+      final rr = RRect.fromRectAndRadius(r, const Radius.circular(6));
+      canvas
+        ..drawRRect(rr, Paint()..color = c.node)
+        ..drawRRect(rr, border);
     }
   }
 
   @override
-  bool shouldRepaint(_ThumbPainter old) => old.st != st || old.kind != kind || old.shape != shape || old.c != c;
+  bool shouldRepaint(_ThumbPainter old) => old.st != st || old.kind != kind || old.c != c;
 }

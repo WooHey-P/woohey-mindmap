@@ -2,8 +2,10 @@
 // 고른 값은 늘 이름·불리언으로 저장하고, 없음·모르는 값은 기본으로 본다(옛 앱은 모르는 키를 보존한다).
 import 'dart:ui' show Color;
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'layout.dart' show MapStructure;
-import 'deco.dart' show DecoColor;
+import 'deco.dart' show DecoColor, DecoShape;
 import 'map_view.dart' show Hue, MapColors, rainbowColors;
 
 /// 색 테마. auto = 시스템 라이트·다크(지금 색), 나머지는 시스템 밝기와 무관
@@ -66,15 +68,52 @@ enum LineWidth {
   const LineWidth(this.label, this.factor);
 }
 
-/// 토픽 채우기: 1단계는 가지 색으로 진하게, 2단계는 같은 색으로 연하게
-enum TopicFill {
+/// 레벨 채우기. 자동 = 메인은 테마 색, 레벨 1은 가지 색으로 진하게, 레벨 2는 연하게, 그 아래는 흰 상자
+enum LevelFill {
+  auto('자동'),
   none('없음'),
-  main('1단계'),
-  two('1·2단계');
+  strong('진하게'),
+  soft('연하게');
 
   final String label;
-  const TopicFill(this.label);
+  const LevelFill(this.label);
 }
+
+enum LevelSize {
+  small('작게', -2),
+  normal('보통', 0),
+  large('크게', 3);
+
+  final String label;
+  final double delta;
+  const LevelSize(this.label, this.delta);
+}
+
+/// 레벨 공통 꾸밈. color가 있으면 fill 대신 그 색으로 칠한다
+typedef LevelStyle = ({DecoShape shape, LevelFill fill, DecoColor? color, LevelSize size});
+
+const levelNames = ['메인', '레벨 1', '레벨 2', '레벨 3 이하'];
+int levelOf(int depth) => depth < levelNames.length ? depth : levelNames.length - 1;
+
+/// 파일 키: level0Shape … level3Size. 값은 enum 이름(채우기는 색 이름도)
+String levelKey(int level, String part) => 'level$level$part';
+const levelParts = ['Shape', 'Fill', 'Size'];
+final levelKeys = [for (var i = 0; i < levelNames.length; i++) for (final p in levelParts) levelKey(i, p)];
+
+/// 레벨 값이 없는 맵은 옛 키(topicShape·topicFill — 이제 읽기만 한다)로 정한다
+LevelStyle _level(Map<String, Object?> l, int i) {
+  final fill = l[levelKey(i, 'Fill')];
+  final color = DecoColor.values.where((c) => c.name == fill).firstOrNull;
+  final oldOff = switch (i) { 1 => l['topicFill'] == 'none', 2 => l['topicFill'] == 'none' || l['topicFill'] == 'main', _ => false };
+  return (
+    shape: _byName(DecoShape.values, l[levelKey(i, 'Shape')], i == 0 ? DecoShape.rect : _byName(DecoShape.values, l['topicShape'], DecoShape.rect)),
+    fill: color != null ? LevelFill.auto : _byName(LevelFill.values, fill, oldOff ? LevelFill.none : LevelFill.auto),
+    color: color,
+    size: _byName(LevelSize.values, l[levelKey(i, 'Size')], LevelSize.normal),
+  );
+}
+
+const _autoLevel = (shape: DecoShape.rect, fill: LevelFill.auto, color: null, size: LevelSize.normal);
 
 /// 준비된 가지 색 묶음. 파일의 palette 값은 이 이름이거나 직접 고른 색 「#rrggbb,#rrggbb」(최대 [paletteMax]개)
 enum MapPalette {
@@ -135,7 +174,7 @@ class MapStyle {
   final MapBg background;
   final MapFont font;
   final LineWidth lineWidth;
-  final TopicFill topicFill;
+  final List<LevelStyle> levels; // 메인·레벨 1·레벨 2·레벨 3 이하
   final String palette; // 유효 값(_palette를 거친 이름 또는 색 목록)
   final bool dots, rainbow, balance, compact, showNotes, floatColor, relationColor, freeLayout, overlap;
   const MapStyle({
@@ -143,7 +182,7 @@ class MapStyle {
     this.background = MapBg.theme,
     this.font = MapFont.sans,
     this.lineWidth = LineWidth.normal,
-    this.topicFill = TopicFill.two,
+    this.levels = const [_autoLevel, _autoLevel, _autoLevel, _autoLevel],
     this.palette = 'basic',
     this.dots = true,
     this.rainbow = true,
@@ -163,7 +202,7 @@ class MapStyle {
       background: _byName(MapBg.values, l['background'], MapBg.theme),
       font: _byName(MapFont.values, l['font'], MapFont.sans),
       lineWidth: _byName(LineWidth.values, l['lineWidth'], LineWidth.normal),
-      topicFill: _byName(TopicFill.values, l['topicFill'], TopicFill.two),
+      levels: [for (var i = 0; i < levelNames.length; i++) _level(l, i)],
       palette: _palette(l['palette']),
       dots: flag('dots', true),
       rainbow: flag('rainbow', true),
@@ -183,10 +222,16 @@ class MapStyle {
         'background' => background.name,
         'font' => font.name,
         'lineWidth' => lineWidth.name,
-        'topicFill' => topicFill.name,
         'palette' => palette,
-        _ => mapToggles.any((t) => t.$1 == key) ? flag(key) : null,
+        _ => mapToggles.any((t) => t.$1 == key) ? flag(key) : _levelValue(key),
       };
+
+  String? _levelValue(String key) {
+    final i = levelKeys.indexOf(key);
+    if (i < 0) return null;
+    final v = levels[i ~/ levelParts.length];
+    return switch (levelParts[i % levelParts.length]) { 'Shape' => v.shape.name, 'Fill' => v.color?.name ?? v.fill.name, _ => v.size.name };
+  }
 
   bool flag(String key) => switch (key) {
         'dots' => dots,
@@ -223,7 +268,7 @@ class MapStyle {
       other.background == background &&
       other.font == font &&
       other.lineWidth == lineWidth &&
-      other.topicFill == topicFill &&
+      listEquals(other.levels, levels) &&
       other.palette == palette &&
       other.dots == dots &&
       other.rainbow == rainbow &&
@@ -236,5 +281,5 @@ class MapStyle {
       other.overlap == overlap;
 
   @override
-  int get hashCode => Object.hash(theme, background, font, lineWidth, topicFill, palette, dots, rainbow, balance, compact, showNotes, floatColor, relationColor, freeLayout, overlap);
+  int get hashCode => Object.hash(theme, background, font, lineWidth, Object.hashAll(levels), palette, dots, rainbow, balance, compact, showNotes, floatColor, relationColor, freeLayout, overlap);
 }

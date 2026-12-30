@@ -74,14 +74,16 @@ void main() {
     await t.pumpAndSettle();
     expect(s.t.doc.layout['connector'], 'straight');
     expect(e.c.view.connector, Connector.straight);
-    await t.ensureVisible(find.byKey(const ValueKey('map-shape-pill')));
+    await t.tap(find.byKey(const ValueKey('deco-tab-style')));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('map-shape-pill')));
+    await t.tap(find.byKey(const ValueKey('level-1')));
     await t.pumpAndSettle();
-    expect(s.t.doc.layout['topicShape'], 'pill');
+    await t.tap(find.byKey(const ValueKey('level-shape-pill')));
+    await t.pumpAndSettle();
+    expect(s.t.doc.layout['level1Shape'], 'pill');
     expect(s.dirty, true);
     await press(t, LogicalKeyboardKey.keyZ, meta: true);
-    expect(s.t.doc.layout['topicShape'], isNull);
+    expect(s.t.doc.layout['level1Shape'], isNull);
     await press(t, LogicalKeyboardKey.keyZ, meta: true);
     expect(s.t.doc.layout['connector'], isNull);
     expect(e.c.view.connector, Connector.elbow); // 세로 구조 기본
@@ -91,13 +93,13 @@ void main() {
     await e.c.flow.backupIdle();
     await t.pumpAndSettle();
     final saved = m.decodePackage(e.fa.get('map.whmind')!).doc.layout;
-    expect([saved['structure'], saved['connector'], saved['topicShape']], ['up', 'straight', 'pill']);
+    expect([saved['structure'], saved['connector'], saved['level1Shape']], ['up', 'straight', 'pill']);
     // 실제로 다시 열기
     e.fa.queue.add('map.whmind');
     await press(t, LogicalKeyboardKey.keyO, meta: true);
     await t.pumpAndSettle();
     expect(e.c.s, isNot(same(s)));
-    expect([e.c.view.structure, e.c.view.connector, e.c.view.topicShape], [MapStructure.up, Connector.straight, DecoShape.pill]);
+    expect([e.c.view.structure, e.c.view.connector, e.c.view.style.levels[1].shape], [MapStructure.up, Connector.straight, DecoShape.pill]);
     expect((e.c.s as WhSession).dirty, false);
     await close(t, e);
   }, variant: mac);
@@ -121,7 +123,7 @@ void main() {
     String id(String title) => s.t.doc.nodes.firstWhere((n) => n.title == title).id;
     double w() => e.c.view.viewOf(id('B'))!.natural.width;
     final w0 = w();
-    e.c.setTopicShape(DecoShape.pill);
+    e.c.setMapOption('level1Shape', 'pill');
     await t.pumpAndSettle();
     expect(w(), w0 + 16); // 둥근: 좌우 여백 +8씩
     expect(e.c.view.viewOf(id('B'))!.deco.shape, DecoShape.pill);
@@ -135,7 +137,9 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('btn-deco')));
     await t.pumpAndSettle();
-    expect(find.text('기본'), findsWidgets); // 「모양」 첫 버튼
+    await t.tap(find.byKey(const ValueKey('deco-scope-one')));
+    await t.pumpAndSettle();
+    expect(find.text('레벨 따름'), findsWidgets); // 「모양」 첫 버튼
     await t.tap(find.byKey(const ValueKey('deco-fill-red')));
     await t.pumpAndSettle();
     expect(s.t.nodeOf(id('B'))!.style?['fill'], 'red');
@@ -251,14 +255,14 @@ void main() {
       expect(s.t.doc.layout['connector'], k.name);
       prev = k.name;
     }
-    Object? prevShape = s.t.doc.layout['topicShape'];
+    Object? prevShape = s.t.doc.layout['level1Shape'];
     for (final sh in [DecoShape.pill, DecoShape.rect, DecoShape.plain]) {
-      e.c.setTopicShape(sh);
+      e.c.setMapOption('level1Shape', sh.name);
       await t.pumpAndSettle();
       await press(t, LogicalKeyboardKey.keyZ, meta: true);
-      expect(s.t.doc.layout['topicShape'], prevShape, reason: sh.name);
+      expect(s.t.doc.layout['level1Shape'], prevShape, reason: sh.name);
       await press(t, LogicalKeyboardKey.keyZ, meta: true, shift: true);
-      expect(s.t.doc.layout['topicShape'], sh.name);
+      expect(s.t.doc.layout['level1Shape'], sh.name);
       prevShape = sh.name;
     }
     e.c.setConnector(Connector.straight);
@@ -267,7 +271,7 @@ void main() {
     await t.pumpAndSettle();
     expect(s.dirty, false);
     final saved = m.decodePackage(e.fa.get('map.whmind')!).doc.layout;
-    expect([saved['connector'], saved['topicShape']], ['straight', 'plain']);
+    expect([saved['connector'], saved['level1Shape']], ['straight', 'plain']);
     await close(t, e);
   }, variant: mac);
 
@@ -280,18 +284,18 @@ void main() {
     await press(t, LogicalKeyboardKey.keyO, meta: true);
     final text = e.c.s!.text;
     e.c.setConnector(Connector.straight);
-    e.c.setTopicShape(DecoShape.pill);
+    e.c.setMapOption('level1Shape', 'pill');
     await t.pumpAndSettle();
-    expect([e.c.view.connector, e.c.view.topicShape], [Connector.straight, DecoShape.pill]);
+    expect([e.c.view.connector, e.c.view.style.levels[1].shape], [Connector.straight, DecoShape.pill]);
     expect(e.c.s!.text, text);
     expect(e.c.unsaved, false);
     await press(t, LogicalKeyboardKey.keyZ, meta: true); // 실행 취소할 것이 없다(화면 값은 이력 밖)
     expect(e.c.s!.text, text);
-    expect([e.c.view.connector, e.c.view.topicShape], [Connector.straight, DecoShape.pill]);
+    expect([e.c.view.connector, e.c.view.style.levels[1].shape], [Connector.straight, DecoShape.pill]);
     fa.queue.add('b.md');
     await press(t, LogicalKeyboardKey.keyO, meta: true);
     expect(e.c.fileName, 'b.md');
-    expect([e.c.view.connector, e.c.view.topicShape], [Connector.straight, DecoShape.pill]);
+    expect([e.c.view.connector, e.c.view.style.levels[1].shape], [Connector.straight, DecoShape.pill]);
     await close(t, e);
   }, variant: mac);
 

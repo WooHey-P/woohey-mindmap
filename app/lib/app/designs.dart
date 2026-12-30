@@ -1,12 +1,11 @@
 // 「내 디자인」: 맵 설정 묶음에 이름을 붙여 이 기기에 저장한다(host_platform loadDesigns·saveDesigns).
 import 'dart:convert';
 
-import '../map/deco.dart' show DecoShape;
 import '../map/layout.dart' show Connector;
 import '../map/map_style.dart';
 
 /// 디자인에 담는 맵 설정(배치·보기 설정은 맵마다 다르므로 뺀다). connector null = 구조 기본
-const designKeys = ['theme', 'background', 'font', 'lineWidth', 'dots', 'rainbow', 'topicFill', 'palette', 'connector', 'topicShape'];
+final designKeys = ['theme', 'background', 'font', 'lineWidth', 'dots', 'rainbow', 'palette', 'connector', ...levelKeys];
 
 class Design {
   final String name;
@@ -23,7 +22,6 @@ class Design {
       for (final k in designKeys)
         k: switch (k) {
           'connector' => Connector.byName(v[k])?.name,
-          'topicShape' => (DecoShape.values.where((x) => x.name == v[k]).firstOrNull ?? DecoShape.rect).name,
           _ => st.valueOf(k),
         },
     };

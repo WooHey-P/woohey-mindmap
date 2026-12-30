@@ -403,7 +403,7 @@ void main() {
 
   testWidgets('태블릿 상단 바는 그대로(⋯ 없음)', (t) async {
     final e = await openTouch(t);
-    for (final k in ['btn-layout', 'btn-zoom-in', 'btn-fit', 'btn-help']) {
+    for (final k in ['btn-deco', 'btn-zoom-in', 'btn-fit', 'btn-help']) {
       expect(find.byKey(ValueKey(k)), findsOneWidget, reason: k);
     }
     expect(find.byKey(const ValueKey('btn-more')), findsNothing);

@@ -123,6 +123,7 @@ void main() {
     expect(defaultConnector(MapStructure.right), Connector.branch);
     expect(defaultConnector(MapStructure.radial), Connector.branch);
     expect(defaultConnector(MapStructure.down), Connector.elbow);
+    final seen = <bool>{}; // 위아래로 갈라지는 부모를 실제로 봤는가
     for (final m in [layouts['오른쪽']!, layouts['방사형']!]) {
       final trunks = <String, Set<double>>{};
       for (final c in m.nodes.values) {
@@ -139,10 +140,14 @@ void main() {
         expect(b.left, closeTo(c.left ? r.right : p.right, 1e-6), reason: c.id);
         expect(b.right, closeTo(c.left ? p.left : r.left, 1e-6), reason: c.id);
         (trunks[pp.id] ??= {}).add(mx);
-        // 모서리는 둥글다: 끝점 두 개 말고는 직각 꼭짓점(mx, 부모 가운데)을 지나지 않는다
-        if ((r.center.dy - p.center.dy).abs() > 4) {
+        // 자식 쪽은 늘 둥글고, 부모 쪽은 줄기가 위아래로 갈라지면 반듯하게(ㅓ) 한쪽으로만 가면 둥글게
+        final dy = r.center.dy - p.center.dy;
+        if (dy.abs() > 4) {
           final pts = [for (final mtr in path.computeMetrics()) for (var d = 0.0; d <= mtr.length; d += 0.25) mtr.getTangentForOffset(d)!.position];
-          expect(pts.every((q) => (q - Offset(mx, p.center.dy)).distance > 1), true, reason: '${c.id} 모서리');
+          final tee = pp.children.any((k) => (m.nodes[k]!.rect.center.dy - p.center.dy) * dy <= 0);
+          seen.add(tee);
+          expect(pts.any((q) => (q - Offset(mx, p.center.dy)).distance < 1), tee, reason: '${c.id} 부모 쪽');
+          expect(pts.every((q) => (q - Offset(mx, r.center.dy)).distance > 1), true, reason: '${c.id} 자식 쪽');
         }
       }
       for (final MapEntry(key: id, value: xs) in trunks.entries) {
@@ -151,6 +156,7 @@ void main() {
         }
       }
     }
+    expect(seen, contains(true));
   });
 
   test('괄호 경로는 옮기기 전과 같다(오른쪽·왼쪽·아래로)', () {
@@ -214,6 +220,17 @@ void main() {
     for (final k in Connector.values) {
       expect(edgePath(m, pp, none, k, 100).computeMetrics().isEmpty, true, reason: k.name);
       expect(edgePath(m, pp, poly, k, 100).computeMetrics().single.length, closeTo(60, 1e-9), reason: k.name);
+    }
+  });
+
+  test('글자만 있는 토픽: 곡선이 글자 밑으로 들어가지 않고 두 상자 사이에만 있다', () {
+    LNode n(String id, [List<LNode> kids = const []]) => LNode(id, const Size(60, 24), kids);
+    for (final side in [false, true]) {
+      final m = layoutMap(n('r', [n('a', [n('a1', [n('x'), n('y')]), n('a2')]), n('b', [n('b1')])]), side: side);
+      for (final c in m.nodes.values.where((c) => m.nodes[c.parent]?.parent != null)) {
+        final pp = m.nodes[c.parent]!, b = edgePath(m, pp, c, Connector.curve, 900, textOnly: true).getBounds();
+        expect([b.left, b.right], c.left ? [c.rect.right, pp.rect.left] : [pp.rect.right, c.rect.left], reason: c.id);
+      }
     }
   });
 }

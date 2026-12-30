@@ -606,9 +606,6 @@ class _TopBar extends StatelessWidget {
               ],
               tool('btn-deco', Icons.palette_outlined, '꾸밈', shortcut: '⇧⌘K', sem: '꾸밈 패널', pressed: c.decoOpen, onPressed: c.toggleDeco),
               gap,
-              // 구조: 순환이 아니라 꾸밈 패널의 구조 썸네일을 연다(순환은 ⇧⌘L로 남김)
-              tool('btn-layout', Icons.account_tree_outlined, c.layoutName, sem: '구조 고르기, 현재 ${c.layoutName}', pressed: c.decoOpen && c.mapSelected, onPressed: c.openStructure),
-              gap,
               tool('btn-gantt', Icons.view_timeline_outlined, '일정', shortcut: '⇧⌘G', sem: '일정 간트 패널', pressed: c.ganttOpen, onPressed: c.toggleGantt),
               gap,
               outline,

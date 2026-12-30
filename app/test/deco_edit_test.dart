@@ -100,6 +100,10 @@ void main() {
   }, variant: mac);
 
   Future<void> tap(WidgetTester t, String key) async {
+    // 토픽 하나의 채우기·모양은 스타일 탭의 「이 토픽만」에 있다
+    if (RegExp('^deco-(fill|shape|branch)-').hasMatch(key) && find.byKey(ValueKey(key)).evaluate().isEmpty) await tap(t, 'deco-scope-one');
+    await t.ensureVisible(find.byKey(ValueKey(key)));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(ValueKey(key)));
     await t.pumpAndSettle();
   }
@@ -109,7 +113,7 @@ void main() {
     final c = e.c;
     await tap(t, 'btn-deco'); // 상단 「꾸밈」 버튼 — 패널을 열기만(포커스는 맵)
     expect(c.decoOpen, true);
-    expect(find.byKey(const ValueKey('deco-fill-red')), findsOneWidget);
+    expect(find.byKey(const ValueKey('level-fill-red')), findsOneWidget); // 레벨 전체로 시작
     await tap(t, 'deco-fill-blue');
     expect(c.s!.text, '# 메모\n\n- 하나 <!-- mm: fill=blue -->\n- 둘\n');
     await tap(t, 'deco-shape-pill');

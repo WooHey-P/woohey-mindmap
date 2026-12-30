@@ -40,8 +40,9 @@ Path bracketPath(Rect b, Tip tip, [double? at]) {
 }
 
 /// 부모 → 자식 선 하나. containerH: 루트 곡선의 휨 계산(화면 = 그리는 상자 높이, 썸네일 = 배치 높이).
+/// textOnly: 부모나 자식이 상자 없는 토픽(밑줄·없음) — 곡선이 글자 밑을 지나지 않게 옆 가운데끼리 잇는다.
 /// 브레이스는 부모마다 bracePaths로 그리고, 여기서는 직선(괄호를 못 그리는 짧은 묶음)
-Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double containerH) {
+Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double containerH, {bool textOnly = false}) {
   final p = pp.rect, r = c.rect;
   // 가지: 루트에서 나가는 선은 곡선, 그 아래는 꺾은 선(가로 나무형만 모서리를 둥글게 — 아래 switch)
   if (kind == Connector.branch && (c.route != null || c.free || c.indent || m.down)) {
@@ -135,15 +136,22 @@ Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double container
   switch (kind) {
     case Connector.branch:
       if (pp.parent == null) return edgePath(m, pp, c, Connector.curve, containerH);
-      // 부모 옆 → 형제가 함께 쓰는 세로 줄기 → 자식 옆. 모서리 반지름은 꺾는 길이의 절반까지
+      // 부모 옆 → 형제가 함께 쓰는 세로 줄기 → 자식 옆. 자식 쪽만 둥글고 부모 쪽은 줄기에 반듯하게 붙는다(ㅓ)
       final px = lhs ? p.left : p.right, cx = lhs ? r.right : r.left;
       final mx = (px + cx) / 2, py = p.center.dy, cy = r.center.dy;
       final sx = lhs ? -1.0 : 1.0, sy = cy >= py ? 1.0 : -1.0;
-      final k = math.min(8.0, math.min((mx - px).abs(), (cy - py).abs() / 2));
+      // 줄기가 한쪽으로만 가면(반대쪽·같은 높이 자식 없음) ㅓ가 아니라 ㄱ이므로 부모 쪽도 둥글게. 접는 중에는 자식 목록이 비어 있다
+      final tee = pp.children.isEmpty || [pp.children.first, pp.children.last].any((id) => ((m.nodes[id]?.rect.center.dy ?? cy) - py) * sy <= 0);
+      final k = math.min(8.0, math.min((mx - px).abs(), (cy - py).abs() / (tee ? 1 : 2)));
+      path.moveTo(px, py);
+      if (tee) {
+        path.lineTo(mx, py);
+      } else {
+        path
+          ..lineTo(mx - sx * k, py)
+          ..quadraticBezierTo(mx, py, mx, py + sy * k);
+      }
       path
-        ..moveTo(px, py)
-        ..lineTo(mx - sx * k, py)
-        ..quadraticBezierTo(mx, py, mx, py + sy * k)
         ..lineTo(mx, cy - sy * k)
         ..quadraticBezierTo(mx, cy, mx + sx * k, cy)
         ..lineTo(cx, cy);
@@ -158,6 +166,11 @@ Path edgePath(MapLayout m, Placed pp, Placed c, Connector kind, double container
         path
           ..moveTo(d, f)
           ..quadraticBezierTo(d, my, x, my);
+      } else if (textOnly) {
+        final x = lhs ? p.left : p.right, e = lhs ? r.right : r.left, mx = (x + e) / 2;
+        path
+          ..moveTo(x, p.center.dy)
+          ..cubicTo(mx, p.center.dy, mx, r.center.dy, e, r.center.dy);
       } else {
         final u = gapX;
         final isFirst = m.nodes[pp.parent]?.parent == null;

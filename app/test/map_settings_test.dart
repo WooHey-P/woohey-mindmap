@@ -50,7 +50,7 @@ void main() {
     final e = await openWh(t, doc());
     final s = e.c.s as WhSession;
     final picks = <(String, Object)>[
-      ('theme', 'ocean'), ('background', 'cream'), ('font', 'mono'), ('lineWidth', 'thick'), ('topicFill', 'main'), ('palette', '#112233,#445566'),
+      ('theme', 'ocean'), ('background', 'cream'), ('font', 'mono'), ('lineWidth', 'thick'), ('level3Shape', 'none'), ('level0Fill', 'none'), ('level2Fill', 'teal'), ('level1Size', 'large'), ('palette', '#112233,#445566'),
       for (final (k, _, d) in mapToggles) (k, !d),
     ];
     for (final (k, v) in picks) {

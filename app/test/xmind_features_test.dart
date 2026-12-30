@@ -328,6 +328,8 @@ void main() {
     await press(t, LogicalKeyboardKey.arrowRight); // 나(가운데)
     await press(t, LogicalKeyboardKey.arrowUp); // 가
     await press(t, LogicalKeyboardKey.keyK, meta: true, shift: true);
+    await t.ensureVisible(find.byKey(const ValueKey('deco-relation')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('deco-relation')));
     await t.pumpAndSettle();
     expect(e.c.hint.key.name, 'relation');
@@ -390,6 +392,8 @@ void main() {
     await press(t, LogicalKeyboardKey.arrowUp);
     await press(t, LogicalKeyboardKey.arrowUp);
     await press(t, LogicalKeyboardKey.keyK, meta: true, shift: true);
+    await t.ensureVisible(find.byKey(ValueKey('deco-unrel-${r['id']}')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(ValueKey('deco-unrel-${r['id']}')));
     await t.pumpAndSettle();
     expect(s.t.doc.relationships, isEmpty);
@@ -404,6 +408,8 @@ void main() {
     final e = await openWh(t, three());
     final s = e.c.s as WhSession;
     await t.tap(find.byKey(const ValueKey('btn-deco')));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('deco-float')));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('deco-float')));
     await t.pumpAndSettle();
@@ -452,6 +458,8 @@ void main() {
     final before = m.encodeContent(s.t.doc);
     await press(t, LogicalKeyboardKey.arrowRight);
     await press(t, LogicalKeyboardKey.keyK, meta: true, shift: true);
+    await t.ensureVisible(find.byKey(const ValueKey('deco-relation')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('deco-relation')));
     await t.pumpAndSettle();
     await press(t, LogicalKeyboardKey.arrowUp, alt: true);
@@ -1580,13 +1588,13 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('btn-deco')));
     await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('deco-fill-red')), findsOneWidget);
+    expect(find.byKey(const ValueKey('level-fill-red')), findsOneWidget);
     await t.tapAt(origin + const Offset(30, 30)); // 배경
     await t.pumpAndSettle();
     expect(e.c.mapSelected, true);
     expect(e.c.hint.key, HintKey.map);
     expect(find.byKey(const ValueKey('addh-child')), findsNothing);
-    expect(find.byKey(const ValueKey('deco-fill-red')), findsNothing);
+    expect(find.byKey(const ValueKey('level-fill-red')), findsNothing);
     await t.tap(find.byKey(const ValueKey('map-layout-down')));
     await t.pumpAndSettle();
     expect(e.c.layoutName, '아래로 조직도');
@@ -1599,7 +1607,7 @@ void main() {
     expect(s.selection, k[1]);
     expect(s.t.tree.children.length, n);
     expect(s.t.nodeOf(k[1])!.children, isEmpty);
-    expect(find.byKey(const ValueKey('deco-fill-red')), findsOneWidget);
+    expect(find.byKey(const ValueKey('level-fill-red')), findsOneWidget);
     await press(t, LogicalKeyboardKey.tab); // 이제 자식
     await type(t, '새');
     await press(t, LogicalKeyboardKey.enter);
