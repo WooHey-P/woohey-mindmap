@@ -21,7 +21,7 @@ import '../file/platform.dart';
 import '../file/store.dart' show Editing, Recent;
 import '../input/router.dart';
 import '../file/access.dart';
-import 'package:mindmap_core/model.dart' show resourceName;
+import 'package:mindmap_core/model.dart' show TNode, resourceName;
 
 import '../cloud/cloud_account.dart';
 import '../cloud/cloud_api.dart';
@@ -36,6 +36,7 @@ import '../map/deco.dart';
 import '../map/map_images.dart';
 import '../map/edit_session.dart';
 import '../map/layout.dart' show Connector, MapStructure;
+import '../map/map_style.dart' show levelOf;
 import '../map/map_view.dart';
 import '../map/title_render.dart';
 import '../note/note_panel.dart';
@@ -1566,18 +1567,54 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     _layoutSide();
   }
 
-  /// 상단 구조 버튼: 맵을 고르고 꾸밈 패널(맵 — 구조 썸네일)을 연다. 이미 그 상태면 닫는다.
+  /// 휴대폰 「더 보기 → 맵 디자인」: 맵을 고르고 꾸밈 패널(맵 탭)을 연다. 이미 그 상태면 닫는다.
   /// ⇧⌘L(나무형 5종 순환)과 달리 11종을 보고 고른다
   void openStructure() {
     if (s == null || locked) return;
-    if (decoOpen && _mapSel) {
-      closeDeco();
-      if (!decoOpen) reselect(); // 패널 때문에 고른 맵 선택도 끝내고 직전 토픽으로
-      return;
-    }
+    if (decoOpen && _mapSel) return closeDeco();
     selectMap();
     if (!_mapSel) return; // 제목 편집 중 등 맵을 고를 수 없는 때
+    _mapSelByPanel = true;
     if (!decoOpen) toggleDeco();
+  }
+
+  /// 꾸밈 패널 탭: 맵 = 맵 선택, 스타일 = 직전 토픽. 이미 그 탭이면 아무 일도 하지 않는다(다시 고르면 선택·쓰던 글자가 바뀐다)
+  void decoTab({required bool map}) {
+    if (map == _mapSel || !canStyleMap) return;
+    final keep = decoFocus.hasFocus; // 키보드로 누르면 패널에 남는다
+    map ? selectMap() : reselect();
+    _mapSelByPanel = _mapSel;
+    if (keep) decoFocus.requestFocus();
+  }
+
+  /// 레벨 꾸밈·맵 설정을 바꿀 수 있는가(토픽 하나의 꾸밈이 막힌 상태와 상관없다)
+  bool get canStyleMap => s != null && !locked && !edit.editing && !edit.composing && relFrom == null;
+
+  /// 지금 토픽의 레벨(0 = 메인 … 3 = 레벨 3 이하)
+  int get selectedLevel => levelOf(_depth(s!.selectedNode));
+
+  /// 그 레벨에서 채우기·모양을 따로 준 토픽(접힌 하위·떠 있는 토픽 포함)
+  List<TNode> _ownStyled(WhSession s, int level) {
+    final out = <TNode>[];
+    void walk(TNode n, int depth) {
+      final st = n.style ?? const {};
+      if (levelOf(depth) == level && (DecoColor.values.any((x) => x.name == st['fill']) || DecoShape.values.any((x) => x != DecoShape.rect && x.name == st['shape']))) out.add(n);
+      for (final c in n.children) {
+        walk(c, depth + 1);
+      }
+    }
+
+    walk(s.t.doc.root, 0);
+    return out;
+  }
+
+  int ownStyledCount(int level) => switch (s) { final WhSession s => _ownStyled(s, level).length, _ => 0 };
+
+  /// 따로 준 채우기·모양을 지워 레벨을 따르게(실행 취소 한 단계). 제목은 건드리지 않는다
+  void clearOwnStyle(int level) {
+    final s = this.s;
+    if (s is! WhSession || !canStyleMap) return;
+    _cmdResult(s.t.batch([for (final n in _ownStyled(s, level)) () => s.t.decorate(n.id, style: {...?n.style, 'fill': null, 'shape': null})]));
   }
 
   void closeDeco() {
@@ -1585,6 +1622,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     final back = decoFocus.hasFocus;
     decoOpen = false;
     _layoutSide();
+    if (_mapSel && _mapSelByPanel) return reselect(); // 패널 때문에 고른 맵 선택도 끝내고 직전 토픽으로
     if (back) focusMap();
   }
 
@@ -2024,6 +2062,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
 
   // ---------- 맵 선택(배경을 누르면 토픽 선택 해제, 그때 꾸밈 패널은 맵 설정) ----------
   bool _mapSel = false;
+  bool _mapSelByPanel = false; // 배경이 아니라 패널의 맵 탭·「맵 디자인」으로 골랐다
   String? _mapSelFrom; // 맵 선택에 들어갈 때의 토픽(다시 고를 대상)
   @override
   bool get mapSelected => _mapSel;
@@ -2036,6 +2075,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     clearMulti();
     s.setRange(null);
     _mapSel = true;
+    _mapSelByPanel = false;
     _mapSelFrom = s.selection;
     view.hideSelection(true);
     router.mapFocus.requestFocus();
@@ -2876,20 +2916,6 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
     _notify();
   }
 
-  /// 맵 패널의 토픽 모양 고르기(노드 꾸밈 모양이 기본인 주가지·하위가 따름)
-  void setTopicShape(DecoShape sh) {
-    final s = this.s;
-    if (s == null || sh == view.topicShape || locked) return;
-    if (s is WhSession) {
-      final r = s.setTopicShape(sh);
-      if (r is cmd.CmdFail) return toast(r.userMessage);
-    } else {
-      view.setTopicShape(sh, edit.pending);
-    }
-    sync(true);
-    _notify();
-  }
-
   // ---------- 자유 배치 ----------
   /// 자유 끌기를 놓음: 겹쳐 놓기 허용이 꺼져 있으면 빈 자리로(여러 노드면 모두 같은 만큼) 밀고, 못 찾으면 옮기지 않는다
   @override
@@ -3010,7 +3036,7 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
   }
 
   /// 지금 맵의 디자인 값
-  Map<String, Object?> _designNow() => {for (final k in designKeys) k: view.style.valueOf(k), 'connector': view.pickedConnector?.name, 'topicShape': view.topicShape.name};
+  Map<String, Object?> _designNow() => {for (final k in designKeys) k: view.style.valueOf(k), 'connector': view.pickedConnector?.name};
 
   Future<void> saveDesign() async {
     if (s == null || locked) return;
@@ -3059,9 +3085,8 @@ class AppController extends ChangeNotifier implements RouterHost, FlowHost {
       if (r is cmd.CmdFail) return toast(r.userMessage);
     } else {
       view.setConnector(Connector.byName(d.values['connector']), edit.pending);
-      view.setTopicShape(DecoShape.values.byName(d.values['topicShape'] as String), edit.pending);
       for (final MapEntry(:key, :value) in d.values.entries) {
-        if (value != now[key] && value != null && key != 'connector' && key != 'topicShape') view.setMdOption(key, value, edit.pending);
+        if (value != now[key] && value != null && key != 'connector') view.setMdOption(key, value, edit.pending);
       }
     }
     sync(true);

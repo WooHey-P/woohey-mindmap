@@ -5,7 +5,8 @@ import 'package:mindmap_core/model.dart' show isIsoDate;
 
 enum DecoColor { red, orange, yellow, green, teal, blue, purple, gray }
 
-enum DecoShape { rect, pill, plain }
+/// plain = 상자 없이 제목 글자에 밑줄, none = 상자도 밑줄도 없이 글자만
+enum DecoShape { rect, pill, plain, none }
 
 const _open = '<!-- mm:';
 const _close = '-->';

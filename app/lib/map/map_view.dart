@@ -3,7 +3,9 @@
 // 제목 크기 측정 캐시, 이동·확대는 변환 행렬만 바꾼다.
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show ClipOp;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
@@ -126,10 +128,19 @@ class MapColors {
   /// 꾸밈 채우기 (바탕, 글자). 글자 대비 4.5:1 이상(test/deco_render_test.dart)
   (Color, Color) deco(DecoColor d) => isDark ? _decoDark[d]! : _decoLight[d]!;
 
-  /// 가지(연결선) 색 — 바탕과 3:1 이상(선은 비글자 대비 기준)
-  Color branchOf(DecoColor d) => isDark ? _branchDark[d]! : _branchLight[d]!;
+  /// 가지(연결선) 색 — 밝은 계열은 상자 채우기 색에 맞추고 바탕에 묻히는 색만 진하게
+  Color branchOf(DecoColor d) => isDark ? _branchDark[d]! : _seen(deco(d).$1, _branchLight[d]!);
 
-  /// 가지 한 색의 선·채우기·채우기 위 글자. 직접 고른 색은 선을 바탕과 3:1까지 옮기고, 글자는 4.5:1이 되는 쪽으로
+  /// 바탕에서 보일 때까지 [x]를 [to] 쪽으로. 밝은 바탕은 2:1까지만(3:1이면 파스텔 색이 모두 탁해진다), 어두운 바탕은 3:1
+  Color _seen(Color x, Color to) {
+    var line = x;
+    for (var i = 1; i <= 10 && contrastOf(line, bg) < (isDark ? 3 : 2); i++) {
+      line = Color.lerp(x, to, i / 10)!;
+    }
+    return line;
+  }
+
+  /// 가지 한 색의 선·채우기·채우기 위 글자. 직접 고른 색은 선을 바탕에서 보일 때까지 옮기고, 글자는 4.5:1이 되는 쪽으로
   ({Color line, Color fill, Color on}) paint(Hue h) {
     final d = h.deco;
     if (d != null) {
@@ -137,11 +148,7 @@ class MapColors {
       return (line: branchOf(d), fill: fill, on: on);
     }
     final x = h.custom!;
-    var line = x;
-    for (var i = 1; i <= 10 && contrastOf(line, bg) < 3; i++) {
-      line = Color.lerp(x, isDark ? Colors.white : Colors.black, i / 10)!;
-    }
-    return (line: line, fill: x, on: _inkOn(x, const Color(0xff1f2328)));
+    return (line: _seen(x, isDark ? Colors.white : Colors.black), fill: x, on: _inkOn(x, const Color(0xff1f2328)));
   }
 }
 
@@ -226,8 +233,10 @@ class NodeView {
   String? dates; // 일정 배지 글(.whmind 토픽 일정 — 투영 때 채운다)
   double noteWidth = 0;
   Hue? hue; // 유효 가지 색(지정 > 무지개 > 조상). 없으면 기본 선 색
-  Hue? autoFill; // 맵 설정 「토픽 채우기」로 칠할 색(null = 칠하지 않음)
-  bool soft = false; // 자동 채우기를 연하게(2단계)
+  Hue? autoFill; // 레벨 채우기로 칠할 색(null = 칠하지 않음)
+  bool soft = false; // 레벨 채우기를 연하게
+  bool bare = false; // 메인 채우기 「없음」: 테마 색 대신 보통 상자
+  double sizeDelta = 0; // 레벨 글자 크기(잴 때 앞서 채운다)
   late final Size natural; // 측정 크기(편집 입력란 예약 전)
   late final double textWidth;
   NodeView(this.id, this.kind, this.pending, this.runs, this.checked, this.memo, this.fold, this.expander, this.folded, [this.deco = Deco.none]);
@@ -244,16 +253,22 @@ class NodeView {
   /// 체크 상자 크기(글자 앞 자리 — span의 첫 글자가 이만큼 비워 둔다)
   double get checkSize => (fontSize * 0.95).roundToDouble();
 
-  double get fontSize => fontSizeOf(kind);
+  double get fontSize => fontSizeOf(kind) + sizeDelta;
+
+  /// 상자를 그리지 않는 모양(밑줄·없음)
+  bool get boxless => deco.shape == DecoShape.plain || deco.shape == DecoShape.none;
+
+  /// 메인의 테마 색 상자인가
+  bool get rootBox => kind == NodeKind.root && !boxless && !bare;
   EdgeInsets get padding => deco.shape == DecoShape.pill ? _padOf(kind) + const EdgeInsets.symmetric(horizontal: 8) : _padOf(kind);
   double get radius => deco.shape == DecoShape.pill ? (thumb != null ? 18 : natural.height / 2) : _radiusOf(kind); // 그림이 있는 둥근 노드는 타원이 그림 밖으로 부풀지 않게. 알약은 높이 절반(999면 모양 바꾸기가 서서히 보이지 않는다)
 
-  /// 진한 채우기인가(직접 준 채우기 또는 1단계 자동)
+  /// 진한 채우기인가(직접 준 채우기 또는 연하지 않은 레벨 채우기)
   bool get _strong => deco.fill != null || (autoFill != null && !soft);
 
-  /// 상자 채우기 (바탕, 글자): 직접 준 채우기 > 자동 채우기. 밑줄 모양·새 노드 자리·칠하지 않음이면 null
+  /// 상자 채우기 (바탕, 글자): 직접 준 채우기 > 레벨 채우기. 상자 없는 모양·새 노드 자리·칠하지 않음이면 null
   (Color, Color)? fillOf(MapColors c) {
-    if (deco.shape == DecoShape.plain || pending) return null;
+    if (boxless || pending) return null;
     if (deco.fill != null) return c.deco(deco.fill!);
     if (autoFill == null) return null;
     final p = c.paint(autoFill!);
@@ -266,13 +281,14 @@ class NodeView {
   Color badgeColor(MapColors c, Color plain) {
     final f = fillOf(c);
     if (f != null) return _strong || contrastOf(plain, f.$1) < 4.5 ? f.$2 : plain; // 연한 채우기 위에서는 읽히는 한 원래 색
-    return kind == NodeKind.root && deco.shape != DecoShape.plain ? c.rootText : plain;
+    return rootBox ? c.rootText : plain;
   }
   double get maxText => 35 * fontSize - padding.horizontal - 2; // .me-tpc max-width 35em(border-box)
 
   /// 제목 글자(체크 접두 포함). c가 없으면 측정용(색 없음)
   TextSpan span([MapColors? c]) {
     final root = kind == NodeKind.root;
+    final line = deco.shape == DecoShape.plain && !pending; // 밑줄 모양: 상자가 아니라 제목 글자에 긋는다
     final base = TextStyle(
       fontFamily: mapFontFamily,
       fontFamilyFallback: mapFontFallback,
@@ -303,8 +319,10 @@ class NodeView {
                 : null,
             decoration: TextDecoration.combine([
               if (r.strike) TextDecoration.lineThrough,
-              if (r.href != null) TextDecoration.underline,
+              if (r.href != null || line) TextDecoration.underline,
             ]),
+            decorationColor: c == null || !line ? null : deco.fill != null ? c.deco(deco.fill!).$1 : hue != null ? c.paint(hue!).line : c.branch,
+            decorationThickness: line ? 2 : null,
           ),
         ),
     ]);
@@ -372,7 +390,6 @@ class MapController {
 
   /// 유효 가지 색(테스트·관계선 색 확인용)
   Map<String, Color> edgeColorsFor(MapColors c) => _edgeColors(c);
-  DecoShape _topicShape = DecoShape.rect; // .md 화면 설정
   MapLayout? _layout; // 새 배치(탐색·적중·편집은 이것)
   Map<String, NodeView> _views = {};
 
@@ -642,12 +659,6 @@ class MapController {
     return s is WhSession ? s.connector : _connector;
   }
 
-  /// 맵 토픽 모양(노드 꾸밈 모양이 기본 = 상자일 때 주가지·하위가 따름)
-  DecoShape get topicShape {
-    final s = _ready ? _s : null;
-    return s is WhSession ? s.topicShape : _topicShape;
-  }
-
   /// 자유 배치가 실제로 동작하는가: .whmind + 맵 설정 켬 + 지원 구조(렌더·끌기·겹침·메뉴·명령이 같은 조건)
   bool get freeActive {
     final s = _ready ? _s : null;
@@ -747,6 +758,7 @@ class MapController {
           if (sc != null) v.dates = scheduleLabel(sc.start, sc.end);
         }
       }
+      v.sizeDelta = _style.levels[levelOf(depth)].size.delta;
       final img = n == null || images == null ? null : firstLocalImage(n);
       if (img != null) v.thumb = images!.get(img);
       _measure(v, n);
@@ -787,23 +799,31 @@ class MapController {
     _relayout(oldViews);
   }
 
-  /// 맵 토픽 모양: 노드 모양이 기본(상자)이면 맵 값(루트 제외). 원본 꾸밈은 그대로 — 화면 투영에서만
+  /// 노드 모양이 기본(상자)이면 레벨 모양. 원본 꾸밈은 그대로 — 화면 투영에서만.
+  /// 레벨이 「없음」이어도 채우기를 직접 준 토픽은 상자로(칠할 곳이 있어야 한다)
   Deco _shaped(Deco d, int depth) {
-    final t = topicShape;
-    return depth == 0 || d.shape != DecoShape.rect || t == DecoShape.rect ? d : d.copyWith(shape: t);
+    final t = _style.levels[levelOf(depth)].shape;
+    return d.shape != DecoShape.rect || t == DecoShape.rect || (t == DecoShape.none && d.fill != null) ? d : d.copyWith(shape: t);
   }
 
-  /// 가지 색과 자동 채우기를 노드마다 정한다. 가지 색: 노드 자신의 지정 > 무지개(보이는 주가지 순번 — 떠 있는 토픽·임시 노드 제외) > 조상에서 상속.
-  /// 떠 있는 토픽은 루트의 명시 지정만 물려받고, 가지 색이 없으면 칠하지 않는다(「떠 있는 토픽 색」은 따로 칠한다)
+  /// 가지 색과 레벨 채우기를 노드마다 정한다. 가지 색: 노드 자신의 지정 > 무지개(보이는 주가지 순번 — 떠 있는 토픽·임시 노드 제외) > 조상에서 상속.
+  /// 떠 있는 토픽은 루트의 명시 지정만 물려받고, 가지 색이 없으면 자동으로는 칠하지 않는다(「떠 있는 토픽 색」은 레벨 채우기보다 앞선다)
   void _tint() {
     final hues = _style.hues;
     void walk(LNode n, Hue? up, int depth, {Hue? auto, bool float = false}) {
       final v = _views[n.id]!;
       final b = v.deco.branch;
       final hue = v.hue = b != null ? (deco: b, custom: null) : auto ?? up;
-      final on = switch (_style.topicFill) { TopicFill.none => false, TopicFill.main => depth == 1, TopicFill.two => depth == 1 || depth == 2 };
-      if (on) v.autoFill = hue ?? (float ? null : grayHue);
-      v.soft = depth == 2;
+      final lv = _style.levels[levelOf(depth)];
+      v.autoFill = lv.color != null
+          ? (deco: lv.color, custom: null)
+          : switch (lv.fill) {
+              LevelFill.auto => depth == 1 || depth == 2 ? hue ?? (float ? null : grayHue) : null,
+              LevelFill.none => null,
+              LevelFill.strong || LevelFill.soft => hue ?? grayHue,
+            };
+      v.soft = lv.color == null && (lv.fill == LevelFill.soft || (lv.fill == LevelFill.auto && depth == 2));
+      v.bare = depth == 0 && lv.color == null && lv.fill == LevelFill.none;
       var i = 0;
       for (final k in n.children) {
         walk(k, hue, depth + 1, float: float, auto: depth == 0 && _style.rainbow && k.id != pendingId ? hues[i++ % hues.length] : null);
@@ -813,7 +833,11 @@ class MapController {
     walk(_tree!, null, 0);
     for (final (i, (t, _)) in _floatTrees.indexed) {
       walk(t, _views[_tree!.id]!.hue, 1, float: true);
-      if (_style.floatColor) _views[t.id]!.autoFill = hues[i % hues.length];
+      if (_style.floatColor) {
+        _views[t.id]!
+          ..autoFill = hues[i % hues.length]
+          ..soft = false;
+      }
     }
   }
 
@@ -979,7 +1003,7 @@ class MapController {
   // 제목·배지 크기(캐시). 같은 글자·종류·체크·메모·접힘 수면 같은 크기
   void _measure(NodeView v, MNode? n) {
     final th = v.thumb;
-    final key = '${v.kind.index}|${v.deco.shape.index}|$mapMono|${v.note}|${v.pending}|${n?.virtual}|${n?.title}|${v.checked}|${v.memo}|${v.fold}|${v.dates}|${th?.state.index}|${th?.size}'; // 모양: 둥근은 여백이 다르다
+    final key = '${v.kind.index}|${v.fontSize}|${v.deco.shape.index}|$mapMono|${v.note}|${v.pending}|${n?.virtual}|${n?.title}|${v.checked}|${v.memo}|${v.fold}|${v.dates}|${th?.state.index}|${th?.size}'; // 모양: 둥근은 여백이 다르다
     final hit = _sizeCache[key];
     if (hit != null) {
       v.natural = hit.$1;
@@ -1028,11 +1052,6 @@ class MapController {
 
   void setConnector(Connector? c, Pending? pending) {
     _connector = c;
-    _project(pending);
-  }
-
-  void setTopicShape(DecoShape sh, Pending? pending) {
-    _topicShape = sh;
     _project(pending);
   }
 
@@ -1258,7 +1277,7 @@ class MapController {
     if (_layout?.up ?? false) return Rect.fromLTWH(r.center.dx - 9, r.top - 15, 18, 18); // 위로 조직도: 위 가운데
     if (_layout?.down ?? false) return Rect.fromLTWH(r.center.dx - 9, r.bottom - 3, 18, 18); // 조직도: 아래 가운데
     // 선이 옆 가운데에서 나가면(주가지, 곡선 아닌 선 모양) 버튼도 그 자리
-    if (v.kind == NodeKind.main || connector != Connector.curve) {
+    if (v.kind == NodeKind.main || connector != Connector.curve || [v.id, ...p.children].any((id) => _views[id]?.boxless ?? false)) {
       return Rect.fromLTWH(p.left ? r.left - 10 : r.right - 8, r.center.dy - 9, 18, 18);
     }
     // 곡선: 선이 노드 아래를 지나 나가므로 아래 끝 바깥쪽(.me-parent{padding: 6px 30px} 안에서 아래 끝 -9px, 바깥쪽 5px)
@@ -2313,7 +2332,8 @@ class _NodeLayer extends StatelessWidget {
       final kids = <Widget>[
         if (m.cells.isNotEmpty) IgnorePointer(child: CustomPaint(size: c._box.size, painter: _CellPainter(m, c._box, colors))), // 칸 — 맨 아래, 입력은 통과(노드가 아니다)
         if (m.decos.isNotEmpty) CustomPaint(size: c._box.size, painter: _DecoPainter(m, c._box, colors, c._views)),
-        CustomPaint(size: c._box.size, painter: _EdgePainter(m, c._box, colors.branch, edgeColors, c.connector, c._style.lineWidth.factor, prev: c._prevEdges, prevKind: c._moveKind, t: c._moveT, fx: c._fx)),
+        CustomPaint(size: c._box.size, painter: _EdgePainter(m, c._box, colors.branch, edgeColors, c.connector, c._style.lineWidth.factor, prev: c._prevEdges, prevKind: c._moveKind, t: c._moveT, fx: c._fx,
+            clipRoot: c._views[m.rootId]?.boxless ?? false, textOnly: {for (final v in c._views.values) if (v.boxless) v.id})),
       ];
       for (final d in m.decos) {
         final text = d.summary ? (d.text ?? c._views[d.id]?.deco.summary) : null;
@@ -2367,21 +2387,21 @@ class NodeBox extends StatelessWidget {
     final marked = mark != Mark.none;
     final tinted = v.autoFill != null;
     final fill = v.fillOf(c)?.$1;
-    final plain = v.deco.shape == DecoShape.plain && !v.pending;
+    final boxless = v.boxless && !v.pending;
     // 채우기는 선택·범위 표시 중에도 유지(표시는 바깥 링·아래 줄이 맡는다)
-    final bg = plain ? Colors.transparent : fill ?? (marked && !root ? c.accentWeak : root ? c.root : c.node);
+    final bg = boxless ? Colors.transparent : fill ?? (v.rootBox ? c.root : marked ? c.accentWeak : c.node);
     // 주가지 테두리는 mind-elixir가 가지 색을 인라인으로 준다(선택 클래스보다 우선)
     final border = v.pending
         ? c.accent
         : v.kind == NodeKind.main
         ? (tinted && fill != null ? fill : c.branch)
         : root
-        ? (mark == Mark.sel ? c.accent : c.root)
+        ? (mark == Mark.sel ? c.accent : v.bare ? c.branch : c.root)
         : (marked ? c.accent : c.line);
     final radius = BorderRadius.circular(v.radius);
     final inset = switch (mark) {
       Mark.range => (c.accent, 2.0),
-      Mark.linked => root ? (c.accentWeak, 3.0) : (c.accent, 2.0),
+      Mark.linked => v.rootBox ? (c.accentWeak, 3.0) : (c.accent, 2.0),
       Mark.sel || Mark.none => null,
     };
     Widget content = Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2442,7 +2462,7 @@ class NodeBox extends StatelessWidget {
       ]);
     }
     Widget box = AnimatedContainer(
-      key: ValueKey((v.fillOf(c)?.$2 ?? c.text).computeLuminance() > 0.5), // 글자 밝기가 뒤집히면 바탕도 바로 — 서서히 바꾸면 흰 바탕에 흰 글자가 잠깐 놓인다
+      key: ValueKey(v.badgeColor(c, c.text).computeLuminance() > 0.5), // 글자 밝기가 뒤집히면 바탕도 바로 — 서서히 바꾸면 흰 바탕에 흰 글자가 잠깐 놓인다
       duration: motion,
       curve: Curves.easeOut,
       padding: v.padding,
@@ -2452,9 +2472,7 @@ class NodeBox extends StatelessWidget {
         borderRadius: radius,
         border: v.pending
             ? null
-            : plain
-            ? Border(bottom: BorderSide(color: v.deco.fill != null ? c.deco(v.deco.fill!).$1 : v.hue != null ? c.paint(v.hue!).line : c.branch, width: 2))
-            : Border.all(color: fill != null && !marked && v.kind != NodeKind.main ? fill : border),
+            : Border.all(color: boxless ? Colors.transparent : fill != null && !marked && v.kind != NodeKind.main ? fill : border),
       ),
       foregroundDecoration: inset == null
           ? null
@@ -2726,16 +2744,19 @@ class _EdgePainter extends CustomPainter {
   final double t;
   // 생기고 사라지는 노드의 불투명도·크기: 선도 노드와 같이 흐려지고, 줄어든 노드 크기에 붙는다
   final Map<String, ({double a, double s})> fx;
-  _EdgePainter(this.m, this.box, this.color, this.colors, this.kind, this.width, {this.prev, this.prevKind, this.t = 1, this.fx = const {}});
+  final bool clipRoot; // 루트에 상자가 없다
+  final Set<String> textOnly; // 상자가 없는 토픽(밑줄·없음)
+  _EdgePainter(this.m, this.box, this.color, this.colors, this.kind, this.width, {this.prev, this.prevKind, this.t = 1, this.fx = const {}, this.clipRoot = false, this.textOnly = const {}});
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.translate(-box.left, -box.top);
-    Paint pen(String childId, bool main, [double a = 1]) {
+    if (clipRoot) canvas.clipRect(m.nodes[m.rootId]!.rect, clipOp: ui.ClipOp.difference); // 루트 곡선은 루트 안에서 시작한다 — 가려 줄 상자가 없으면 글자를 지난다
+    Paint pen(String childId, bool main, Connector kind, [double a = 1]) {
       final col = colors[childId] ?? color;
       return Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = (main ? 3 : 2) * width
+        ..strokeWidth = (main && kind != Connector.branch ? 3 : 2) * width // 가지는 메인에서 나가는 선도 같은 굵기
         ..color = a >= 1 ? col : col.withValues(alpha: col.a * a.clamp(0.0, 1.0));
     }
 
@@ -2753,7 +2774,7 @@ class _EdgePainter extends CustomPainter {
 
     if (kind == Connector.brace && !m.spatial) {
       for (final (path, first) in bracePaths(m)) {
-        canvas.drawPath(path, pen(first, m.nodes[m.nodes[first]!.parent]!.parent == null));
+        canvas.drawPath(path, pen(first, m.nodes[m.nodes[first]!.parent]!.parent == null, kind));
       }
       return;
     }
@@ -2764,17 +2785,17 @@ class _EdgePainter extends CustomPainter {
       // 선 모양이 바뀌면(왼쪽 가지 → 오른쪽, 가로 → 세로, 부모 바꿈 등) 옛 모양을 흐리고 새 모양을 진하게. 새로 생긴 선은 그대로 뻗는다
       final fade = old != null && o != null && (oldKind != kind || oldKind == Connector.brace || !sameEdgeStyle(old, o, m, c));
       if (fade && op != null && !old.detached.contains(o.id)) {
-        canvas.drawPath(edgePath(old, op, o, oldKind == Connector.brace ? Connector.elbow : oldKind, box.height), pen(c.id, op.parent == null, 1 - x));
+        canvas.drawPath(edgePath(old, op, o, oldKind == Connector.brace ? Connector.elbow : oldKind, box.height), pen(c.id, op.parent == null, oldKind, 1 - x));
       }
       if (pp == null || m.detached.contains(c.id)) continue; // 떠 있는 토픽은 부모(루트)와 잇지 않는다
       final a = (fade ? x : 1.0) * (fx[c.id]?.a ?? 1);
       if (a <= 0) continue;
-      canvas.drawPath(edgePath(m, seen(pp), seen(c), kind, box.height), pen(c.id, pp.parent == null, a));
+      canvas.drawPath(edgePath(m, seen(pp), seen(c), kind, box.height, textOnly: textOnly.contains(pp.id) || textOnly.contains(c.id)), pen(c.id, pp.parent == null, kind, a));
     }
   }
 
   @override
-  bool shouldRepaint(_EdgePainter old) => old.m != m || old.prev != prev || old.t != t || old.fx != fx || old.color != color || old.box != box || !_sameColors(old.colors, colors) || old.kind != kind || old.width != width;
+  bool shouldRepaint(_EdgePainter old) => old.m != m || old.prev != prev || old.t != t || old.fx != fx || old.color != color || old.box != box || !_sameColors(old.colors, colors) || old.kind != kind || old.width != width || old.clipRoot != clipRoot || !setEquals(old.textOnly, textOnly);
 }
 
 bool _sameColors(Map<String, Color> a, Map<String, Color> b) => a.length == b.length && a.entries.every((e) => b[e.key] == e.value);

@@ -1,6 +1,7 @@
-// 꾸밈 패널(오른쪽 사이드바, XMind식 상시 패널). 선택을 따라 내용이 바뀌고, 누르면 바로 반영한다.
+// 꾸밈 패널(오른쪽 사이드바, XMind식 상시 패널). 탭 둘: 토픽을 고르면 「스타일」, 배경을 고르면 「맵」. 누르면 바로 반영한다.
 // 버튼은 마우스로 눌러도 포커스를 가져가지 않는다(맵이 키 입력을 지킨다). 글자 칸(경계 제목·요약)은 Enter·포커스를 떠날 때 반영.
 // Esc는 맵으로, ⇧⌘K(패널 안)는 닫기. 휴대폰은 같은 패널을 맵 아래쪽 시트로(app.dart).
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mindmap_core/mindmap_core.dart' show RangeSel;
@@ -8,7 +9,7 @@ import 'package:mindmap_core/mindmap_core.dart' show RangeSel;
 import '../map/deco.dart';
 import '../map/layout.dart' show Connector, MapStructure, defaultConnector;
 import '../map/map_style.dart';
-import '../map/map_view.dart' show CheckBoxMark;
+import '../map/map_view.dart' show CheckBoxMark, MapColors;
 import '../map/schedule.dart';
 import '../doc/wh_session.dart' show WhSession;
 import '../input/keymap.dart';
@@ -23,7 +24,7 @@ const decoColorNames = {
   DecoColor.red: '빨강', DecoColor.orange: '주황', DecoColor.yellow: '노랑', DecoColor.green: '초록', //
   DecoColor.teal: '청록', DecoColor.blue: '파랑', DecoColor.purple: '보라', DecoColor.gray: '회색',
 };
-const decoShapeNames = {DecoShape.rect: '상자', DecoShape.pill: '둥근', DecoShape.plain: '밑줄'};
+const decoShapeNames = {DecoShape.rect: '상자', DecoShape.pill: '둥근', DecoShape.plain: '밑줄', DecoShape.none: '없음'};
 
 /// 패널 대상: 노드 하나 또는 .whmind 형제 범위(range — 범위·요약만). why가 있으면 꾸밀 수 없다(이유를 보인다)
 class DecoTarget {
@@ -83,6 +84,10 @@ class _DecoPanelState extends State<DecoPanel> {
   final _sFocus = FocusNode(debugLabel: 'deco-summary');
   String? _key;
   String? _error;
+  bool _one = false; // 스타일 탭의 적용 대상: 이 토픽만(false = 레벨 전체). 다음 토픽을 골라도 유지
+  bool? _oneMulti; // 여러 토픽일 때 고른 대상(null = 고른 토픽만) — 고른 것이 바뀌면 처음으로
+  Set<String> _multiIds = const {}; // 그때 고른 토픽들(대상 key에는 다 들어 있지 않다)
+  int? _level; // 직접 고른 레벨(null = 지금 토픽의 레벨)
   bool _held = false; // 글자 칸에 반영하지 못한(검증에 걸린) 초안이 있다 — 그 글자를 반영하거나 대상이 바뀔 때만 풀린다
 
   @override
@@ -115,6 +120,12 @@ class _DecoPanelState extends State<DecoPanel> {
       _key = t.key;
       _error = null;
       _held = false;
+    }
+    final ids = c.multiActive ? c.multiIds : const <String>{};
+    if (changed || !setEquals(ids, _multiIds)) {
+      _multiIds = ids;
+      _level = null;
+      _oneMulti = null;
     }
     // 반영하지 못한(검증에 걸린) 글자는 포커스를 떠나도·다른 꾸밈을 눌러도 그대로 둔다 — 고치거나 지울 때까지
     final held = _held;
@@ -229,10 +240,11 @@ class _DecoPanelState extends State<DecoPanel> {
     final marker = leadingMarker(t.visible);
     Widget label(String s) => Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: col.muted, letterSpacing: 0.2)));
     Widget row(List<Widget> xs) => Wrap(spacing: 6, runSpacing: 6, children: xs);
+    Widget dim(VoidCallback? run, Widget w) => run == null ? Opacity(opacity: 0.4, child: w) : w; // 지금 누를 수 없다
     // 색 고르기: 둥근 견본만(이름은 올리면 보이는 설명·화면 읽기), 고른 것은 강조 테두리
     // 9개(없음 + 8색)가 패널 한 줄(300 − 여백 32)에 들어가는 크기: 26 × 9 + 간격 4 × 8 = 266
     Widget dots(List<Widget> xs) => Wrap(spacing: 4, runSpacing: 4, children: xs);
-    Widget dot(String key, Color? fill, String name, bool pressed, VoidCallback? run, {bool line = false}) => AppButton(
+    Widget dot(String key, Color? fill, String name, bool pressed, VoidCallback? run, {bool line = false}) => dim(run, AppButton(
           key: ValueKey(key),
           icon: true,
           height: 26,
@@ -245,11 +257,43 @@ class _DecoPanelState extends State<DecoPanel> {
               : line
               ? Container(width: 16, height: 4, decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(2)))
               : Container(width: 16, height: 16, decoration: BoxDecoration(color: fill, shape: BoxShape.circle, border: Border.all(color: col.controlLine.withValues(alpha: 0.5)))),
-        );
+        ));
     Widget btn(String key, String text, VoidCallback? run, {bool? pressed, String? sem, Widget? child}) =>
-        AppButton(key: ValueKey(key), pressed: pressed, semanticsLabel: sem, onPressed: run, height: 28, fontSize: 12, padding: const EdgeInsets.symmetric(horizontal: 8), child: child ?? Text(text));
+        dim(run, AppButton(key: ValueKey(key), pressed: pressed, semanticsLabel: sem, onPressed: run, height: 28, fontSize: 12, padding: const EdgeInsets.symmetric(horizontal: 8), child: child ?? Text(text)));
     if (t.map) return _frame(context, t, col, _mapBody(context, t, label, btn));
+    Widget note(String x) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(x, style: TextStyle(fontSize: 12, color: col.muted)));
+    final own = t.nodeId != null; // 채우기·모양을 따로 줄 수 있는 토픽
+    final one = own && (t.multi ? _oneMulti ?? true : _one);
     final body = <Widget>[
+      if (own) ...[
+        label('어디에 적용할까요'),
+        _segments([
+          ('deco-scope-level', '레벨 전체', !one, () => _setOne(t, false)),
+          ('deco-scope-one', t.multi ? '고른 토픽만' : '이 토픽만', one, () => _setOne(t, true)),
+        ]),
+      ],
+      if (one) ...[
+        label('채우기'),
+        dots([
+          dot('deco-fill-none', null, '채우기 — 레벨 따름', d.fill == null, act(() => _apply((d) => d.copyWith(fill: () => null)))),
+          for (final x in DecoColor.values) dot('deco-fill-${x.name}', mc.deco(x).$1, decoColorNames[x]!, d.fill == x, d.shape == DecoShape.none ? null : act(() => _apply((d) => d.copyWith(fill: () => x)))),
+        ]),
+        if (d.shape == DecoShape.none) note('상자나 둥근 모양일 때 칠해집니다.'),
+        label('모양'),
+        // 상자 = 기본: 레벨 모양을 따른다
+        row([
+          for (final x in DecoShape.values)
+            btn('deco-shape-${x.name}', x == DecoShape.rect ? '레벨 따름' : decoShapeNames[x]!, act(() => _apply((d) => d.copyWith(shape: x))), pressed: d.shape == x, sem: '모양 ${x == DecoShape.rect ? '— 레벨 따름' : decoShapeNames[x]}'),
+        ]),
+        label('가지 색(이 노드와 하위로 가는 선)'),
+        dots([
+          dot('deco-branch-none', null, '가지 색 기본(자동)', d.branch == null, act(() => _apply((d) => d.copyWith(branch: () => null)))),
+          for (final x in DecoColor.values) dot('deco-branch-${x.name}', mc.branchOf(x), '가지 ${decoColorNames[x]}', d.branch == x, act(() => _apply((d) => d.copyWith(branch: () => x))), line: true),
+        ]),
+      ] else
+        ..._levelBody(label, note, row, dots, dot, btn, mc),
+      Padding(padding: const EdgeInsets.only(top: 18), child: Divider(height: 1, color: col.line)),
+      if (!t.multi && !t.range) Padding(padding: const EdgeInsets.only(top: 14), child: Text('이 토픽', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: col.text))),
       if (t.why != null)
         Padding(padding: const EdgeInsets.only(top: 10), child: Text(t.why!, key: const ValueKey('deco-why'), style: TextStyle(fontSize: 13, color: col.muted, height: 1.5))),
       if (!t.key.startsWith('blocked:')) ...[
@@ -303,22 +347,6 @@ class _DecoPanelState extends State<DecoPanel> {
               ]);
             }),
           ],
-          label('채우기'),
-          dots([
-            dot('deco-fill-none', null, '채우기 기본(자동)', d.fill == null, act(() => _apply((d) => d.copyWith(fill: () => null)))),
-            for (final x in DecoColor.values) dot('deco-fill-${x.name}', mc.deco(x).$1, decoColorNames[x]!, d.fill == x, act(() => _apply((d) => d.copyWith(fill: () => x)))),
-          ]),
-          label('모양'),
-          // 상자 = 기본: 맵 토픽 모양을 따른다(루트는 상자 — 계획 D1)
-          row([
-            for (final x in DecoShape.values)
-              btn('deco-shape-${x.name}', x == DecoShape.rect ? '기본' : decoShapeNames[x]!, act(() => _apply((d) => d.copyWith(shape: x))), pressed: d.shape == x, sem: x == DecoShape.rect ? '모양 기본(맵 토픽 모양)' : null),
-          ]),
-          label('가지 색(이 노드와 하위로 가는 선)'),
-          dots([
-            dot('deco-branch-none', null, '가지 색 기본(자동)', d.branch == null, act(() => _apply((d) => d.copyWith(branch: () => null)))),
-            for (final x in DecoColor.values) dot('deco-branch-${x.name}', mc.branchOf(x), '가지 ${decoColorNames[x]}', d.branch == x, act(() => _apply((d) => d.copyWith(branch: () => x))), line: true),
-          ]),
         ],
         label(t.range ? '범위(고른 형제들을 상자로)' : '경계(이 노드와 하위 전체를 상자로)'),
         Row(children: [
@@ -370,11 +398,66 @@ class _DecoPanelState extends State<DecoPanel> {
     return _frame(context, t, col, body);
   }
 
+  void _setOne(DecoTarget t, bool one) => setState(() => t.multi ? _oneMulti = one : _one = one);
+
+  /// 하나만 고르는 버튼 줄(폭을 똑같이 나눈다)
+  Widget _segments(List<(String key, String text, bool on, VoidCallback? run)> xs) => Row(children: [
+        for (final (i, (key, text, on, run)) in xs.indexed) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(child: AppButton(key: ValueKey(key), pressed: on, onPressed: run, expand: true, height: 30, fontSize: 12, padding: EdgeInsets.zero, child: Text(text))),
+        ],
+      ]);
+
+  /// 레벨 공통 꾸밈: 고른 레벨의 토픽 모두에(맵 설정으로 저장, 누를 때마다 실행 취소 한 단계)
+  List<Widget> _levelBody(
+    Widget Function(String) label,
+    Widget Function(String) note,
+    Widget Function(List<Widget>) row,
+    Widget Function(List<Widget>) dots,
+    Widget Function(String, Color?, String, bool, VoidCallback?, {bool line}) dot,
+    Widget Function(String, String, VoidCallback?, {bool? pressed, String? sem, Widget? child}) btn,
+    MapColors mc,
+  ) {
+    final i = _level ?? c.selectedLevel;
+    final name = levelNames[i], v = c.view.style.levels[i];
+    VoidCallback? set(String part, String value) => c.canStyleMap ? () => c.setMapOption(levelKey(i, part), value) : null;
+    final boxed = v.shape == DecoShape.rect || v.shape == DecoShape.pill;
+    final own = c.ownStyledCount(i);
+    return [
+      const SizedBox(height: 8),
+      _segments([for (final (x, n) in levelNames.indexed) ('level-$x', n, x == i, () => setState(() => _level = x))]),
+      label('모양'),
+      row([
+        for (final x in DecoShape.values) btn('level-shape-${x.name}', decoShapeNames[x]!, set('Shape', x.name), pressed: v.shape == x, sem: '$name 모양 ${decoShapeNames[x]}'),
+      ]),
+      label('채우기'),
+      row([
+        for (final x in LevelFill.values)
+          // 메인은 가지 색이 없어 진하게·연하게가 뜻이 없다
+          if (i > 0 || x == LevelFill.auto || x == LevelFill.none) btn('level-fill-${x.name}', x.label, boxed ? set('Fill', x.name) : null, pressed: v.color == null && v.fill == x, sem: '$name 채우기 ${x.label}'),
+      ]),
+      const SizedBox(height: 6),
+      dots([
+        for (final x in DecoColor.values) dot('level-fill-${x.name}', mc.deco(x).$1, '$name 채우기 ${decoColorNames[x]}', v.color == x, boxed ? set('Fill', x.name) : null),
+      ]),
+      if (!boxed) note('상자나 둥근 모양일 때 칠해집니다.'),
+      label('글자 크기'),
+      row([
+        for (final x in LevelSize.values) btn('level-size-${x.name}', x.label, set('Size', x.name), pressed: v.size == x, sem: '$name 글자 크기 ${x.label}'),
+      ]),
+      if (own > 0) ...[
+        label('따로 꾸민 토픽'),
+        Align(alignment: Alignment.centerLeft, child: btn('level-clear-own', '$own개도 이 레벨에 맞추기', c.canStyleMap ? () => c.clearOwnStyle(i) : null)),
+        note('토픽에 직접 준 채우기·모양을 지웁니다.'),
+      ],
+    ];
+  }
+
   /// 맵 선택 상태의 패널: 레이아웃 고르기 · 떠 있는 토픽 추가(맵 설정은 이 자리에 더 들어온다)
   List<Widget> _mapBody(BuildContext context, DecoTarget t, Widget Function(String) label, Widget Function(String, String, VoidCallback?, {bool? pressed, String? sem, Widget? child}) btn) {
     final col = AppColors.of(context);
     final v = c.view;
-    final cur = v.structure, line = v.connector, shape = v.topicShape, st = v.style;
+    final cur = v.structure, line = v.connector, st = v.style;
     final mc = v.colorsFor(context);
     // 체크박스 모양 켜고 끄기: 표시는 CheckBoxMark, 누르기·키보드·화면 읽기(toggled)는 AppButton 하나
     Widget check(String key, String text, bool on, VoidCallback run) => AppButton(
@@ -404,24 +487,16 @@ class _DecoPanelState extends State<DecoPanel> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [thumb, const SizedBox(height: 2), Text(text)]),
         );
     return [
-      Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: Text('토픽을 누르면 그 토픽의 꾸밈으로 돌아갑니다.', style: TextStyle(fontSize: 12, color: col.muted)),
-      ),
       label(keyLabel('구조 ⇧⌘L')),
       Wrap(spacing: 4, runSpacing: 4, children: [
         for (final s in MapStructure.gallery)
           // 그 구조로 바꿨을 때의 선(고른 선이 없으면 그 구조의 기본)
-          card('map-layout-${s.name}', s.label, () => c.setLayout(s), cur == s, StructureThumb(structure: s, connector: v.pickedConnector ?? defaultConnector(s), shape: shape, colors: mc)),
+          card('map-layout-${s.name}', s.label, () => c.setLayout(s), cur == s, StructureThumb(structure: s, connector: v.pickedConnector ?? defaultConnector(s), colors: mc)),
       ]),
       label('선 모양'),
       Wrap(spacing: 4, runSpacing: 4, children: [
         for (final k in Connector.values)
-          card('map-connector-${k.name}', k.label, () => c.setConnector(k), line == k, StructureThumb(structure: cur, connector: k, shape: shape, colors: mc, size: const Size(64, 40))),
-      ]),
-      label('토픽 모양(꾸밈 모양이 「기본」인 토픽)'),
-      Wrap(spacing: 4, runSpacing: 4, children: [
-        for (final x in DecoShape.values) btn('map-shape-${x.name}', decoShapeNames[x]!, () => c.setTopicShape(x), pressed: shape == x, sem: '토픽 모양 ${decoShapeNames[x]}'),
+          card('map-connector-${k.name}', k.label, () => c.setConnector(k), line == k, StructureThumb(structure: cur, connector: k, colors: mc, size: const Size(64, 40))),
       ]),
       // ---- 맵 설정 ----
       label('색 테마'),
@@ -431,10 +506,6 @@ class _DecoPanelState extends State<DecoPanel> {
             if (x != MapTheme.auto) ...[swatch(x.colors(mc).bg, x.colors(mc).branch), const SizedBox(width: 2), swatch(x.colors(mc).root, x.colors(mc).root), const SizedBox(width: 4)],
             Text(x.label),
           ])),
-      ]),
-      label('토픽 채우기(가지 색으로)'),
-      Wrap(spacing: 4, runSpacing: 4, children: [
-        for (final x in TopicFill.values) btn('map-opt-topicFill-${x.name}', x.label, () => c.setMapOption('topicFill', x.name), pressed: st.topicFill == x, sem: '토픽 채우기 ${x.label}'),
       ]),
       label('가지 색'),
       Wrap(spacing: 4, runSpacing: 4, children: [
@@ -538,7 +609,7 @@ class _DecoPanelState extends State<DecoPanel> {
               padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
               decoration: BoxDecoration(border: Border(bottom: BorderSide(color: col.line))),
               child: Row(children: [
-                Icon(t.map ? Icons.map_outlined : Icons.palette_outlined, size: 18, color: col.accent),
+                Icon(Icons.palette_outlined, size: 18, color: col.accent),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Semantics(
@@ -553,8 +624,16 @@ class _DecoPanelState extends State<DecoPanel> {
                 }, child: const Icon(Icons.close_rounded, size: 18)),
               ]),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: _segments([
+                ('deco-tab-style', '스타일', !t.map, c.canStyleMap ? () => c.decoTab(map: false) : null),
+                ('deco-tab-map', '맵', t.map, c.canStyleMap ? () => c.decoTab(map: true) : null),
+              ]),
+            ),
             Flexible(
               child: SingleChildScrollView(
+                key: ValueKey(t.map), // 탭마다 맨 위에서 시작
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: body),
               ),

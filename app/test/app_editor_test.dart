@@ -297,15 +297,17 @@ void main() {
     final e = await openFixture(t);
     final c = e.c;
     final text = c.s!.text;
-    // 상단 구조 버튼 = 맵 선택 + 꾸밈 패널(구조 썸네일)에서 고르기, 한 번 더 누르면 닫힘
-    await t.tap(find.byKey(const ValueKey('btn-layout')));
+    // 상단 「꾸밈」 → 맵 탭 = 맵 선택(구조 썸네일)에서 고르기, 「꾸밈」을 한 번 더 누르면 닫힘
+    expect(find.byKey(const ValueKey('btn-layout')), findsNothing); // 구조 버튼은 「꾸밈」으로 합쳤다
+    await t.tap(find.byKey(const ValueKey('btn-deco')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('deco-tab-map')));
     await t.pumpAndSettle();
     expect([c.decoOpen, c.mapSelected], [true, true]);
     await t.tap(find.byKey(const ValueKey('map-layout-left')));
     await t.pumpAndSettle();
     expect(c.layoutName, '왼쪽 트리');
-    expect(find.bySemanticsLabel('구조 고르기, 현재 왼쪽 트리'), findsOneWidget);
-    await t.tap(find.byKey(const ValueKey('btn-layout')));
+    await t.tap(find.byKey(const ValueKey('btn-deco')));
     await t.pumpAndSettle();
     expect(c.decoOpen, false);
     expect(c.view.layout!.nodes.values.where((p) => p.parent != null).every((p) => p.left), true);

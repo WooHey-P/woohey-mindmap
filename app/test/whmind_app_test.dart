@@ -84,6 +84,8 @@ void main() {
     final c = e.c;
     await press(t, LogicalKeyboardKey.arrowRight);
     await press(t, LogicalKeyboardKey.keyK, meta: true, shift: true);
+    await t.tap(find.byKey(const ValueKey('deco-scope-one')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('deco-fill-blue')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const ValueKey('deco-summary')), '요약');

@@ -527,10 +527,6 @@ class WhSession implements DocSession {
   Connector? get connector => Connector.byName(t.doc.layout['connector']);
   CmdResult setConnector(Connector c) => t.setLayout('connector', c.name);
 
-  /// 맵 토픽 모양(없음·모르는 값 = 상자)
-  DecoShape get topicShape => DecoShape.values.where((v) => v.name == t.doc.layout['topicShape']).firstOrNull ?? DecoShape.rect;
-  CmdResult setTopicShape(DecoShape sh) => t.setLayout('topicShape', sh.name);
-
   /// 맵 설정 한 개(이름·불리언으로 저장, 실행 취소 한 단계 — 해석은 map/map_style.dart)
   CmdResult setLayoutValue(String key, Object value) => t.setLayout(key, value);
 

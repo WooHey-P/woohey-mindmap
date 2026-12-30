@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show Color, EditableText, Key, Slider, TextSpan, ValueKey;
+import 'package:material_ui/material_ui.dart' show AnimatedContainer, Border, BoxDecoration, Color, Colors, EditableText, Key, Slider, TextDecoration, TextSpan, ValueKey;
 import 'package:mindmap_core/model.dart' as m;
 import 'package:woohey_mindmap/app/designs.dart';
 import 'package:woohey_mindmap/doc/wh_session.dart';
@@ -31,8 +31,8 @@ m.TDoc doc([Map<String, Object?>? layout]) => m.TDoc(
       ]),
     );
 
-Future<AppEnv> open(WidgetTester t, {Map<String, Object?>? layout, String? designs, Size size = const Size(1400, 900), bool touch = false}) async {
-  final fa = FakeAccess()..set('map.whmind', m.encodePackage(m.Package(doc(layout), const {})));
+Future<AppEnv> open(WidgetTester t, {m.TDoc? of, Map<String, Object?>? layout, String? designs, Size size = const Size(1400, 900), bool touch = false}) async {
+  final fa = FakeAccess()..set('map.whmind', m.encodePackage(m.Package(of ?? doc(layout), const {})));
   final e = await pumpApp(t, fa: fa, whmind: true, designs: designs, size: size, touch: touch);
   fa.queue.add('map.whmind');
   await press(t, LogicalKeyboardKey.keyO, meta: true);
@@ -48,6 +48,12 @@ Future<void> tap(WidgetTester t, String key) async {
   await t.pumpAndSettle();
 }
 
+/// 상단 「꾸밈」 → 맵 탭
+Future<void> openMap(WidgetTester t) async {
+  await tap(t, 'btn-deco');
+  await tap(t, 'deco-tab-map');
+}
+
 Future<void> save(WidgetTester t, String name) async {
   await tap(t, 'design-save');
   await t.enterText(find.byKey(k('dlg-name')), name);
@@ -55,7 +61,7 @@ Future<void> save(WidgetTester t, String name) async {
 }
 
 void main() {
-  test('대비: 모든 테마 × 바탕 × 색 묶음·임의 색 — 채우기 글자·완료 글자·배지·코드 4.5:1, 선 3:1', () {
+  test('대비: 모든 테마 × 바탕 × 색 묶음·임의 색 — 채우기 글자·완료 글자·배지·코드 4.5:1, 선은 밝은 바탕 2:1·어두운 바탕 3:1', () {
     final r = math.Random(1);
     final hues = <Hue>[
       grayHue,
@@ -69,7 +75,7 @@ void main() {
           final c = MapStyle(theme: th, background: b).apply(sys);
           for (final h in hues) {
             final why = '${sys.isDark} $th $b $h';
-            expect(contrastOf(c.paint(h).line, c.bg), greaterThanOrEqualTo(3), reason: '선 $why');
+            expect(contrastOf(c.paint(h).line, c.bg), greaterThanOrEqualTo(c.isDark ? 3 : 2), reason: '선 $why');
             for (final soft in [false, true]) {
               final v = NodeView('a', NodeKind.main, false, [TitleRun('x'), TitleRun('c', code: true), TitleRun('m', mark: true)], true, true, 0, false, false)
                 ..autoFill = h
@@ -105,7 +111,10 @@ void main() {
     expect([d.name, d.forNew, d.values['theme'], d.values['palette'], d.values['connector'], d.values.length], ['가', true, 'ocean', '#112233', 'elbow', designKeys.length]);
     expect(decodeDesigns('{깨짐'), isEmpty);
     final x = decodeDesigns('[{"name":"나","values":{"theme":9,"topicShape":"x","connector":1}},{"name":3}]').single;
-    expect([x.values['theme'], x.values['topicShape'], x.values['connector'], x.values['topicFill']], ['auto', 'rect', null, 'two']);
+    expect([x.values['theme'], x.values['level1Shape'], x.values['connector'], x.values['level2Fill']], ['auto', 'rect', null, 'auto']);
+    // 레벨 값이 없던 때 저장한 디자인: 옛 값으로 레벨을 정한다
+    final old = Design('옛', {'topicShape': 'pill', 'topicFill': 'main'}).values;
+    expect([for (var i = 0; i < 4; i++) (old['level${i}Shape'], old['level${i}Fill'])], [('rect', 'auto'), ('pill', 'auto'), ('pill', 'none'), ('pill', 'auto')]);
   });
 
   testWidgets('기존 맵(값 없음): 열면 바로 새 모습 — 1단계 진하게·2단계 연하게·3단계 흰 상자, 파일은 그대로', (t) async {
@@ -132,14 +141,18 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
-  testWidgets('입구: 상단 구조 버튼 → 토픽 채우기·가지 색 → 직접 고르기', (t) async {
+  testWidgets('입구: 꾸밈 → 레벨 채우기, 맵 탭 → 가지 색 → 직접 고르기', (t) async {
     final e = await open(t);
     final s = e.c.s as WhSession;
-    await tap(t, 'btn-layout');
-    await tap(t, 'map-opt-topicFill-none');
-    expect([s.t.doc.layout['topicFill'], view(e, 'A').fillOf(MapColors.light)], ['none', null]);
-    await tap(t, 'map-opt-topicFill-main');
+    await tap(t, 'btn-deco');
+    await tap(t, 'level-1');
+    await tap(t, 'level-fill-none');
+    expect([s.t.doc.layout['level1Fill'], view(e, 'A').fillOf(MapColors.light)], ['none', null]);
+    await tap(t, 'level-fill-auto');
+    await tap(t, 'level-2');
+    await tap(t, 'level-fill-none');
     expect([view(e, 'A').autoFill != null, view(e, 'A1').autoFill], [true, null]);
+    await tap(t, 'deco-tab-map');
     await tap(t, 'map-opt-palette-vivid');
     expect(view(e, 'A').fillOf(MapColors.light)!.$1, parseHex('#d13438'));
 
@@ -178,7 +191,7 @@ void main() {
 
   testWidgets('내 디자인: 저장 → 다른 모습 → 적용(실행 취소 한 단계) → 새 맵에 쓰기 → 이름 바꾸기 → 지우기', (t) async {
     final e = await open(t, layout: {'theme': 'ocean', 'palette': '#123456', 'connector': 'elbow'});
-    await tap(t, 'btn-layout');
+    await openMap(t);
     await save(t, '바다');
     expect(decodeDesigns(e.platform.designs).single.name, '바다');
     e.c.setMapOption('theme', 'night');
@@ -216,7 +229,7 @@ void main() {
 
   testWidgets('다른 창이 저장한 디자인을 지우지 않고, 저장 실패는 알리고 목록 그대로', (t) async {
     final e = await open(t);
-    await tap(t, 'btn-layout');
+    await openMap(t);
     e.platform.designs = encodeDesigns([Design('다른 창', {})]);
     await save(t, '내 것');
     expect([for (final d in e.c.designs) d.name], ['다른 창', '내 것']);
@@ -250,11 +263,15 @@ void main() {
     await close(t, e);
   }, variant: mac);
 
-  testWidgets('밑줄 모양은 단계와 상관없이 가지 선 색', (t) async {
+  testWidgets('밑줄 모양은 상자가 아니라 제목 글자에, 단계와 상관없이 가지 선 색', (t) async {
     final e = await open(t, layout: {'topicShape': 'plain'});
     final c = MapColors.light;
     for (final x in ['A', 'A1', 'A11']) {
       expect([view(e, x).fillOf(c), c.paint(view(e, x).hue!).line], [null, c.branchOf(DecoColor.red)]);
+      final text = (view(e, x).span(c).children!.single as TextSpan).style!;
+      expect([text.decoration, text.decorationColor], [TextDecoration.underline, c.branchOf(DecoColor.red)]);
+      final box = t.widget<AnimatedContainer>(find.descendant(of: find.byWidgetPredicate((w) => w is NodeBox && w.view == view(e, x)), matching: find.byType(AnimatedContainer)).first);
+      expect(((box.decoration as BoxDecoration).border as Border).bottom.color, Colors.transparent);
     }
     await close(t, e);
   }, variant: mac);
@@ -268,10 +285,10 @@ void main() {
       expect(e.c.s is WhSession, wh);
       final text = e.c.s!.text;
       expect(e.c.view.viewOf(e.c.s!.idOf(e.c.s!.tree.children.first)!)!.autoFill, isNotNull);
-      await tap(t, 'btn-layout');
+      await openMap(t);
       expect(find.byKey(k('design-new-숲')), wh ? findsOneWidget : findsNothing);
       await tap(t, 'design-숲');
-      expect([e.c.view.style.theme, e.c.view.topicShape], [MapTheme.forest, DecoShape.pill]);
+      expect([e.c.view.style.theme, e.c.view.style.levels[1].shape], [MapTheme.forest, DecoShape.pill]);
       expect(e.c.s!.text, text);
       await close(t, e);
     }
@@ -281,8 +298,11 @@ void main() {
     final e = await open(t, size: const Size(390, 800), touch: true);
     await tap(t, 'btn-more');
     await tap(t, 'touch-more-design');
-    await tap(t, 'map-opt-topicFill-main');
-    expect(e.c.view.style.topicFill, TopicFill.main);
+    await tap(t, 'deco-tab-style');
+    await tap(t, 'level-2');
+    await tap(t, 'level-fill-none');
+    expect(e.c.view.style.levels[2].fill, LevelFill.none);
+    await tap(t, 'deco-tab-map');
     await tap(t, 'map-palette-custom');
     await tap(t, 'dlg-ok');
     await save(t, '아주아주아주아주아주 긴 디자인 이름을 가진 디자인');

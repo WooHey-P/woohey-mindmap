@@ -34,7 +34,7 @@
 
 ## 플랫폼
 
-현재 버전(v0.2.5)은 [다운로드 페이지](https://mindmap.woohey-p.com/download)나
+현재 버전(v0.2.7)은 [다운로드 페이지](https://mindmap.woohey-p.com/download)나
 [GitHub Releases](https://github.com/WooHey-P/woohey-mindmap/releases/latest)에서 받습니다.
 
 | 플랫폼 | 상태 |
