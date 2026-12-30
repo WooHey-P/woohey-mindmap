@@ -61,10 +61,11 @@ class WelcomeScreen extends StatefulWidget {
   final WelcomeRequest request;
   final String storeError;
   final WelcomeCloud? cloud;
+  final bool touch; // Tab·Enter 키가 없는 기기: 그림에 키 이름을 쓰지 않는다
 
   /// 다시 그리기 요청
   final void Function({bool focusNew, String? missing}) rerender;
-  const WelcomeScreen({super.key, required this.flow, required this.store, required this.request, required this.storeError, required this.rerender, this.cloud});
+  const WelcomeScreen({super.key, required this.flow, required this.store, required this.request, required this.storeError, required this.rerender, required this.touch, this.cloud});
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
@@ -420,11 +421,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       padding: EdgeInsets.fromLTRB(10, wide ? 40 : 0, 10, 0),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // 소개 페이지와 같은 첫 문장(꾸밈 글 — 같은 뜻을 아래 설명이 말한다)
-        ExcludeSemantics(child: Text('Tab을 누르면\n생각이 자랍니다', style: TextStyle(fontSize: wide ? 46 : 32, fontWeight: FontWeight.w800, color: c.text, height: 1.15, letterSpacing: wide ? -1.8 : -1.2))),
+        ExcludeSemantics(child: Text('떠오르는 대로\n적어 보세요', style: TextStyle(fontSize: wide ? 46 : 32, fontWeight: FontWeight.w800, color: c.text, height: 1.15, letterSpacing: wide ? -1.8 : -1.2))),
         const SizedBox(height: 12),
-        Text(first ? '${FileFlow.whmindDefault ? '' : '내 .md 파일을 '}키보드로 펼치는 마인드맵입니다. 연 파일은 여기에 쌓입니다. 새 맵부터 만들어 보세요.' : '새 맵을 만들고 Tab과 Enter로 펼쳐 보세요.', style: TextStyle(fontSize: 15, color: c.muted, height: 1.55)),
+        Text(first ? '${FileFlow.whmindDefault ? '' : '내 .md 파일을 '}키보드로 펼치는 마인드맵입니다. 최근에 연 파일은 여기에 표시됩니다. 새 맵부터 만들어 보세요.' : '새 맵을 만들고 가지를 늘려 보세요.', style: TextStyle(fontSize: 15, color: c.muted, height: 1.55)),
         const SizedBox(height: 28),
-        MapSketch(root: '새 생각', kids: [('Tab 자식', m.branchOf(DecoColor.blue)), ('Enter 형제', m.branchOf(DecoColor.green)), ('', m.branchOf(DecoColor.purple))], width: wide ? 340 : 234),
+        MapSketch(root: '새 생각', kids: [(widget.touch ? '자식' : 'Tab 자식', m.branchOf(DecoColor.blue)), (widget.touch ? '형제' : 'Enter 형제', m.branchOf(DecoColor.green)), ('', m.branchOf(DecoColor.purple))], width: wide ? 340 : 234),
       ]),
     );
   }
@@ -480,7 +481,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         AppButton(key: const ValueKey('cloud-signin'), height: 38, expand: true, onPressed: a.canSignIn ? cl.signIn : null, child: const Text('클라우드 로그인…', style: TextStyle(fontWeight: FontWeight.w600))),
         if (a.revoke.isNotEmpty) ...[
           const SizedBox(height: 14),
-          Semantics(liveRegion: true, child: Text('지난 로그아웃을 아직 서버에 보내지 못했습니다. 그 로그인의 마감일 알림은 서버에 닿을 때 멈춥니다.', key: const ValueKey('cloud-revoke'), style: small.copyWith(color: c.danger))),
+          Semantics(liveRegion: true, child: Text('로그아웃이 아직 서버에 전달되지 않았습니다. 전달될 때까지 이 기기로 마감일 알림이 올 수 있습니다.', key: const ValueKey('cloud-revoke'), style: small.copyWith(color: c.danger))),
           const SizedBox(height: 8),
           Align(alignment: Alignment.centerLeft, child: AppButton(key: const ValueKey('cloud-revoke-retry'), onPressed: a.busy ? null : cl.retry, child: const Text('다시 보내기'))),
         ],

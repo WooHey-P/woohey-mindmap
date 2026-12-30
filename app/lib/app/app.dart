@@ -114,7 +114,7 @@ class _Home extends StatelessWidget {
           Screen.loading => const SizedBox.expand(),
           Screen.unsupported => notice(unsupportedTitle, unsupportedBody),
           Screen.busy => notice(c.files.instance.busyTitle, c.files.instance.busyBody, live: true, extra: c.files.instance.canHandOver ? handOver() : const []),
-          Screen.welcome => _withToast(c, WelcomeScreen(flow: c.flow, store: c.files.store, request: c.welcomeRequest, storeError: c.ui.storeError, rerender: c.renderWelcome, cloud: c.welcomeCloud)),
+          Screen.welcome => _withToast(c, WelcomeScreen(flow: c.flow, store: c.files.store, request: c.welcomeRequest, storeError: c.ui.storeError, rerender: c.renderWelcome, touch: c.touch, cloud: c.welcomeCloud)),
           Screen.editor => _withToast(c, EditorScreen(c: c)),
         };
       },

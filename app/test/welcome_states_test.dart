@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:woohey_mindmap/app/map_sketch.dart';
 import 'package:woohey_mindmap/app/widgets.dart' show AppButton;
 import 'package:woohey_mindmap/cloud/push.dart';
 import 'package:woohey_mindmap/file/cloud_access.dart' show CloudFile;
@@ -34,7 +35,7 @@ void main() {
 
   // 상태 이름 → (저장소, 로그인, 켬 뒤 할 일, 있어야 할 것, 없어야 할 것)
   final states = <String, ({FakeStore Function() st, bool? signedIn, Future<void> Function(WidgetTester, AppEnv, FakeCloud, FakePort)? act, List<Finder> has, List<Finder> no})>{
-    '클라우드가 꺼진 빌드 · 파일 없음': (st: store, signedIn: null, act: null, has: [find.textContaining('연 파일은 여기에 쌓입니다')], no: [k('welcome-cloud'), k('cloud-signin'), find.text('최근 파일')]),
+    '클라우드가 꺼진 빌드 · 파일 없음': (st: store, signedIn: null, act: null, has: [find.textContaining('최근에 연 파일은 여기에 표시됩니다')], no: [k('welcome-cloud'), k('cloud-signin'), find.text('최근 파일')]),
     '로그아웃 · 최근 파일 많음': (st: () => store(recents: 12), signedIn: false, act: null, has: [k('cloud-signin'), k('recent-r0'), k('recent-r11')], no: [k('welcome-hero'), k('cloud-menu'), find.text('클라우드 맵')]),
     '복구 · 원본 사본': (
       st: () => store(recents: 1, untitled: true, guard: true),
@@ -107,6 +108,15 @@ void main() {
       }
     }, variant: mac);
   }
+
+  testWidgets('첫 화면 그림: 터치 기기는 키 이름 없이, 키보드 기기는 Tab·Enter와 함께', (t) async {
+    for (final (touch, labels) in [(true, ['자식', '형제', '']), (false, ['Tab 자식', 'Enter 형제', ''])]) {
+      final e = await pumpApp(t, whmind: true, touch: touch, size: const Size(390, 844));
+      await settle(t);
+      expect([for (final (label, _) in t.widget<MapSketch>(find.byType(MapSketch)).kids) label], labels);
+      await close(t, e);
+    }
+  }, variant: mac);
 
   testWidgets('로그인 · 한도를 다 씀: 안내, 맵마다 「⋯」 삭제, 계정 「⋯」 로그아웃·계정 삭제, Esc면 포커스가 「⋯」로', (t) async {
     final cloud = FakeCloud()..limit = 1;
