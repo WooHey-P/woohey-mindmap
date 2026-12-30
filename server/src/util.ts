@@ -6,6 +6,8 @@ export interface Env {
   MAX_MAP_BYTES: string;
   /** 제공자 redirect_uri의 앞부분(https://도메인, 로컬은 http://localhost:8787) */
   AUTH_ORIGIN: string;
+  /** 페이지를 AUTH_ORIGIN으로 옮긴 옛 호스트. 없으면 이동 안 함 */
+  OLD_HOST?: string;
   /** "true"이고 AUTH_ORIGIN이 로컬일 때만 개발용 로그인(제공자 없이) */
   AUTH_DEV?: string;
   GOOGLE_CLIENT_ID?: string;

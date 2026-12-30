@@ -7,8 +7,8 @@
   "name": "woohey-mindmap",
   "compatibility_date": "2026-12-01",
   "main": "./server/src/index.ts",
-  "assets": { "directory": "./build/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  // The old address stays: installed apps call its /api. Its pages redirect to the new one (Cloudflare redirect rule).
+  "assets": { "directory": "./build/site", "binding": "ASSETS", "run_worker_first": ["/api/*", "/", "/download", "/privacy", "/app/"] },
+  // The old address stays: installed apps call its /api. Its pages redirect to the new one (server/src/index.ts, OLD_HOST).
   "routes": [
     { "pattern": "mindmap.woohey-p.com", "custom_domain": true },
     { "pattern": "woohey-mindmap.woohey-p.com", "custom_domain": true }
@@ -20,5 +20,5 @@
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "MapRoom" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MapRoom"] }],
   "triggers": { "crons": ["*/15 * * * *"] },
-  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "AUTH_ORIGIN": "https://mindmap.woohey-p.com", "LIVE": "true" }
+  "vars": { "FREE_MAPS": "3", "MAX_MAP_BYTES": "26214400", "AUTH_ORIGIN": "https://mindmap.woohey-p.com", "OLD_HOST": "woohey-mindmap.woohey-p.com", "LIVE": "true" }
 }
